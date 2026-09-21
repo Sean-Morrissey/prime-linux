@@ -96,6 +96,27 @@ backend_apply_updates() {
     rm -f "$SANDBOX_W/fail_next_update"
     touch "$SANDBOX_W/health_broken"   # the update "succeeded" and broke the machine
   fi
+  touch "$SANDBOX_W/reboot_pending"    # an image update needs a restart to take effect
+  return 0
+}
+
+backend_restore_last_good() { # the newest rollback point — used by post-boot recovery
+  sb_init
+  local d
+  d="$(find "$SANDBOX_W/snapshots" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1)"
+  [ -n "$d" ] || return 1
+  backend_restore "$(basename "$d")"
+}
+
+backend_pending_reboot() { # 1 = an update is installed but needs a restart
+  sb_init
+  [ -e "$SANDBOX_W/reboot_pending" ] && echo 1 || echo 0
+}
+
+backend_reboot() { # in the sandbox a restart just records that it happened
+  sb_init
+  date -u +%FT%TZ > "$SANDBOX_W/last_reboot"
+  rm -f "$SANDBOX_W/reboot_pending"
   return 0
 }
 
@@ -137,3 +158,6 @@ backend_health_snapshot() {
 sb_break_next_update() { sb_init; touch "$SANDBOX_W/fail_next_update"; }
 sb_fail_next_apply()   { sb_init; touch "$SANDBOX_W/fail_next_apply"; }
 sb_set_pending()       { sb_init; echo "$1" > "$SANDBOX_W/pending"; }
+sb_set_facts()         { sb_init; printf '%s\n' "$1" > "$SANDBOX_W/facts.json"; }
+sb_rebooted()          { sb_init; [ -e "$SANDBOX_W/last_reboot" ] && echo 1 || echo 0; }
+sb_pending_now()       { sb_pending; }

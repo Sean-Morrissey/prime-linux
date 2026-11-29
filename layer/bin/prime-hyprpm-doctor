@@ -25,6 +25,9 @@ set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 STAMP="$STATE_DIR/hyprland-commit"
+ABI_STAMP="$STATE_DIR/hyprland-abi"
+TRY_STAMP="$STATE_DIR/hyprpm-last-try"
+LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
 LOG="$STATE_DIR/hyprpm-doctor.log"
 mkdir -p "$STATE_DIR"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -34,6 +37,12 @@ log()    { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
 notify() { "$BIN/prime-notify" "$@" >/dev/null 2>&1 || true; }
 plain()  { sed 's/\x1b\[[0-9;]*m//g'; }
 commit() { hyprctl version 2>/dev/null | grep -oE 'commit [0-9a-f]+' | awk '{print $2}' | head -1; }
+abi()    {
+    local a
+    a="$(hyprctl version 2>/dev/null | sed -n 's/^Version ABI string: *//p' | head -1)"
+    [ -n "$a" ] && printf '%s\n' "$a" || commit
+}
+bars_loaded() { hyprctl plugin list 2>/dev/null | grep -qi hyprbars; }
 
 CHECK_ONLY=0 GATE=0
 for arg in "$@"; do
@@ -51,53 +60,61 @@ if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
 fi
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0       # no session: nothing to load into
 
-# the cheap gate: same Hyprland as at the last healthy load means nothing to do
+# the cheap gate: same Hyprland commit + ABI as at the last healthy load AND
+# hyprbars still loaded means nothing to do
 if [ "$GATE" = 1 ]; then
     CUR="$(commit)"
+    CUR_ABI="$(abi)"
     [ -n "$CUR" ] || exit 0
-    [ "$(cat "$STAMP" 2>/dev/null)" = "$CUR" ] && exit 0
-    log "hyprland commit changed: $(cat "$STAMP" 2>/dev/null || echo none) -> $CUR"
+    if [ "$(cat "$STAMP" 2>/dev/null)" = "$CUR" ] \
+        && [ "$(cat "$ABI_STAMP" 2>/dev/null)" = "$CUR_ABI" ] \
+        && bars_loaded; then
+        exit 0
+    fi
+    # if a rebuild for this exact ABI just failed, wait 30 min before retrying
+    if [ -r "$TRY_STAMP" ]; then
+        read -r last_try last_abi <"$TRY_STAMP" || true
+        now="$(date +%s)"
+        if [ "${last_abi:-}" = "$CUR_ABI" ] && [ $((now - ${last_try:-0})) -lt 1800 ]; then
+            exit 0
+        fi
+    fi
+    log "hyprland changed or hyprbars unloaded (commit=$(cat "$STAMP" 2>/dev/null || echo none)->$CUR abi=$(cat "$ABI_STAMP" 2>/dev/null || echo none)->$CUR_ABI)"
+fi
+
+if [ "$CHECK_ONLY" = 0 ]; then
+    mkdir -p "$(dirname "$LOCK")"
+    exec 9>"$LOCK"
+    if ! flock -n 9; then
+        log "another hyprpm rebuild is already running — skipping"
+        exit 0
+    fi
 fi
 
 out="$(hyprpm reload 2>&1)"
 log "reload: $(printf '%s' "$out" | plain | tr '\n' ' ' | cut -c1-200)"
 
-if printf '%s' "$out" | grep -qi "headers are not up-to-date"; then
+if printf '%s' "$out" | grep -qi "headers are not up-to-date" || ! bars_loaded; then
     if [ "$CHECK_ONLY" = 1 ]; then echo "needs rebuild"; exit 10; fi
-    log "headers stale — rebuilding plugins"
-    if yes | hyprpm update >>"$LOG" 2>&1; then
-        out2="$(hyprpm reload 2>&1)"
-        log "reload after rebuild: $(printf '%s' "$out2" | plain | tr '\n' ' ' | cut -c1-200)"
-        if printf '%s' "$out2" | grep -qi "error\|fail"; then
-            notify -u critical -t "Title bars" -b "The plugin was rebuilt but still won't load — the health check can repair it" \
-                -a "$BIN/prime-doctor"
-            exit 1
-        fi
-        notify -t "Title bars" -b "Rebuilt for the new Hyprland — the window buttons are back" -a "xdg-open '$LOG'"
-    else
-        log "rebuild FAILED — disabling hyprbars to keep the desktop usable"
-        hyprpm disable hyprbars >>"$LOG" 2>&1 || true
-        notify -u critical -t "Title bars" -b "Couldn't rebuild them for the new Hyprland, so they're off for now — windows still work. The health check retries." \
-            -a "$BIN/prime-doctor"
-        exit 1
+    CUR_ABI="$(abi)"
+    printf '%s %s\n' "$(date +%s)" "$CUR_ABI" >"$TRY_STAMP"
+    log "hyprbars not loaded — delegating rebuild to prime-titlebars --rebuild"
+    if PRIME_HYPRPM_LOCKED=1 "$BIN/prime-titlebars" --rebuild >>"$LOG" 2>&1; then
+        echo ok
+        exit 0
     fi
+    notify -u critical -t "Title bars" -b "Couldn't rebuild them for the new Hyprland — windows still work. The health check retries." \
+        -a "$BIN/prime-doctor"
+    exit 1
 fi
 
-# a plugin enabled in the manifest but not loaded is the silent failure mode
-enabled=0
-hyprpm list 2>/dev/null | plain | grep -qiE 'enabled: *(true|yes)' && enabled=1
-loaded="$(hyprctl plugin list 2>/dev/null | grep -c '^Plugin')"
-if [ "$enabled" = 1 ]; then
-    log "enabled plugins present, loaded count: $loaded"
-    [ "${loaded:-0}" -eq 0 ] && [ "$CHECK_ONLY" = 0 ] && \
-        notify -t "Title bars" -b "The title-bar plugin is switched on but didn't load" -a "$BIN/prime-doctor"
-fi
-
-# remember which Hyprland this state belongs to, so the timer stays silent until
-# the compositor moves again: after a healthy load, or when no plugin is wanted
+# remember which Hyprland commit + ABI this healthy state belongs to
 CUR="$(commit)"
-if [ -n "$CUR" ] && [ "$CHECK_ONLY" = 0 ] && { [ "${loaded:-0}" -gt 0 ] || [ "$enabled" = 0 ]; }; then
+CUR_ABI="$(abi)"
+if [ -n "$CUR" ] && [ "$CHECK_ONLY" = 0 ] && bars_loaded; then
     printf '%s\n' "$CUR" >"$STAMP"
-    log "stamped hyprland commit $CUR"
+    [ -n "$CUR_ABI" ] && printf '%s\n' "$CUR_ABI" >"$ABI_STAMP"
+    rm -f "$TRY_STAMP"
+    log "stamped hyprland commit $CUR ($CUR_ABI)"
 fi
 echo ok

@@ -1,0 +1,438 @@
+diff --git a/include/modules/hyprland/workspace.hpp b/include/modules/hyprland/workspace.hpp
+index 58f97ee..2825824 100644
+--- a/include/modules/hyprland/workspace.hpp
++++ b/include/modules/hyprland/workspace.hpp
+@@ -96,6 +96,8 @@ class Workspace {
+   bool m_isVisible = false;
+ 
+   sigc::connection m_hoverCheckConnection;
++  sigc::connection drag_hover_timer_;
++  bool drag_hover_activated_ = false;
+ 
+   std::vector<WindowRepr> m_windowMap;
+ 
+@@ -105,6 +107,12 @@ class Workspace {
+   Gtk::Label m_labelAfter;
+ 
+   bool isEmpty() const;
++  bool activate() const;
++  bool activateFromDrag();
++  bool handleDragMotion(const Glib::RefPtr<Gdk::DragContext>& context, int x, int y, guint time);
++  void handleDragLeave(const Glib::RefPtr<Gdk::DragContext>& context, guint time);
++  bool handleDragDrop(const Glib::RefPtr<Gdk::DragContext>& context, int x, int y, guint time);
++  void resetDragHover();
+   void updateTaskbar(const std::string& workspace_icon);
+   bool handleClick(const GdkEventButton* event_button, WindowAddress const& addr) const;
+   bool shouldSkipWindow(const WindowRepr& window_repr) const;
+diff --git a/include/modules/hyprland/workspaces.hpp b/include/modules/hyprland/workspaces.hpp
+index 058cd78..01bbdcd 100644
+--- a/include/modules/hyprland/workspaces.hpp
++++ b/include/modules/hyprland/workspaces.hpp
+@@ -48,6 +48,7 @@ class Workspaces : public AModule, public EventHandler {
+   auto enableTaskbar() const -> bool { return m_enableTaskbar; }
+   auto taskbarWithIcon() const -> bool { return m_taskbarWithIcon; }
+   auto barScroll() const -> bool { return m_barScroll; }
++  auto dragHoverDelay() const -> uint { return drag_hover_delay_; }
+ 
+   auto getBarOutput() const -> std::string { return m_bar.output->name; }
+   auto formatBefore() const -> std::string { return m_formatBefore; }
+@@ -140,6 +141,11 @@ class Workspaces : public AModule, public EventHandler {
+   // scroll events
+   bool handleScroll(GdkEventScroll* e) override;
+ 
++  // drag-and-drop & geometry export
++  bool handleBoxDragMotion(const Glib::RefPtr<Gdk::DragContext>& context, int x, int y, guint time);
++  void scheduleGeomExport();
++  void exportWorkspaceGeometry();
++
+   // Update methods
+   void doUpdate();
+   void removeWorkspacesToRemove();
+@@ -165,6 +171,7 @@ class Workspaces : public AModule, public EventHandler {
+   bool m_moveToMonitor = false;
+   bool m_uniqueIcons = false;
+   bool m_barScroll = false;
++  uint drag_hover_delay_ = 200;
+   Json::Value m_persistentWorkspaceConfig;
+ 
+   // Map for windows stored in workspaces not present in the current bar.
+@@ -237,6 +244,10 @@ class Workspaces : public AModule, public EventHandler {
+   sigc::connection m_debounceTimer;
+   // When the oldest event still waiting for m_debounceTimer arrived.
+   std::chrono::steady_clock::time_point m_debounceStart;
++
++  sigc::connection m_geomIdle_;
++  std::string m_lastGeomJson_;
++  std::string m_geomPath_;
+ };
+ 
+ }  // namespace waybar::modules::hyprland
+diff --git a/man/waybar-hyprland-workspaces.5.scd b/man/waybar-hyprland-workspaces.5.scd
+index e1a8510..b2d5ed7 100644
+--- a/man/waybar-hyprland-workspaces.5.scd
++++ b/man/waybar-hyprland-workspaces.5.scd
+@@ -164,6 +164,13 @@ This setting is ignored if *workspace-taskbar.enable* is set to true.
+ 	Otherwise, the workspace will open on the monitor where it was previously assigned.
+ 	Analog to using `focusworkspaceoncurrentmonitor` dispatcher instead of `workspace` in Hyprland.
+ 
++*drag-hover-delay*: ++
++	typeof: int ++
++	default: 0 ++
++	Switch to a workspace after hovering over its button for this many milliseconds while dragging an item. ++
++	This makes it possible to drag files, images, or text into a window on another workspace. ++
++	Set to 0 to disable.
++
+ *unique-icons*: ++
+ 	typeof: bool ++
+ 	default: false ++
+@@ -260,6 +267,14 @@ Additional to workspace name matching, the following *format-icons* can be set.
+ 
+ # EXAMPLES
+ 
++Drag an item across workspaces after hovering over a workspace button for 350 milliseconds:
++
++```
++"hyprland/workspaces": {
++	"drag-hover-delay": 350
++}
++```
++
+ ```
+ "hyprland/workspaces": {
+ 	"format": "{name}: {icon}",
+@@ -379,6 +394,7 @@ Additional to workspace name matching, the following *format-icons* can be set.
+ - *#workspaces button.special*
+ - *#workspaces button.urgent*
+ - *#workspaces button.workspace-hover* (applied while the pointer is over the button)
++- *#workspaces button.drag-hover* (applied while a dragged item is waiting to switch workspaces)
+ - *#workspaces button.<workspace-name>* (per-workspace class derived from the workspace name, sanitized to a valid CSS class name, e.g. a workspace named "1" yields '.ws-1'; special workspaces also get the raw name class)
+ - *#workspaces button.hosting-monitor* (gets applied if workspace-monitor == waybar-monitor)
+ - *#workspaces .workspace-label*
+diff --git a/src/modules/hyprland/workspace.cpp b/src/modules/hyprland/workspace.cpp
+index 9212593..07a10b1 100644
+--- a/src/modules/hyprland/workspace.cpp
++++ b/src/modules/hyprland/workspace.cpp
+@@ -64,6 +64,15 @@ Workspace::Workspace(const Json::Value& workspace_data, Workspaces& workspace_ma
+   m_button.signal_button_press_event().connect(sigc::mem_fun(*this, &Workspace::handleClicked),
+                                                false);
+ 
++  if (m_workspaceManager.dragHoverDelay() > 0) {
++    m_button.drag_dest_set(Gtk::DestDefaults(0),
++                           Gdk::ACTION_COPY | Gdk::ACTION_MOVE | Gdk::ACTION_LINK);
++    m_button.signal_drag_motion().connect(sigc::mem_fun(*this, &Workspace::handleDragMotion),
++                                          false);
++    m_button.signal_drag_leave().connect(sigc::mem_fun(*this, &Workspace::handleDragLeave), false);
++    m_button.signal_drag_drop().connect(sigc::mem_fun(*this, &Workspace::handleDragDrop), false);
++  }
++
+   m_button.set_relief(Gtk::RELIEF_NONE);
+   if (m_workspaceManager.enableTaskbar()) {
+     m_content.set_orientation(m_workspaceManager.taskbarOrientation());
+@@ -80,6 +89,7 @@ Workspace::~Workspace() {
+   // Disconnect the hover-check timeout so it can't fire on this destroyed
+   // instance (Workspaces are removed at runtime while a check may be armed).
+   stopHoverCheck();
++  resetDragHover();
+ }
+ 
+ void addOrRemoveClass(const Glib::RefPtr<Gtk::StyleContext>& context, bool condition,
+@@ -199,34 +209,85 @@ bool Workspace::handleLeave(GdkEventCrossing* /*event*/) {
+ }
+ bool Workspace::handleClicked(GdkEventButton* bt) const {
+   if (bt->type == GDK_BUTTON_PRESS) {
+-    try {
+-      if (kind() == WorkspaceKind::Numbered) {  // normal
+-        if (m_workspaceManager.moveToMonitor()) {
+-          IPC::dispatch("focusworkspaceoncurrentmonitor", address());
+-        } else {
+-          IPC::dispatch("workspace", address());
+-        }
+-      } else if (!isSpecial()) {  // named (this includes persistent)
+-        if (m_workspaceManager.moveToMonitor()) {
+-          IPC::dispatch("focusworkspaceoncurrentmonitor", "name:" + name());
+-        } else {
+-          IPC::dispatch("workspace", "name:" + name());
+-        }
+-      } else {  // special
+-        // `togglespecialworkspace <name>` re-adds the namespace, so the display
+-        // name is the right argument for every special workspace -- the generic
+-        // one included, which Hyprland calls `special:special` and displays as
+-        // `special`.
+-        IPC::dispatch("togglespecialworkspace", name());
++    return activate();
++  }
++  return false;
++}
++
++bool Workspace::activate() const {
++  try {
++    if (kind() == WorkspaceKind::Numbered) {  // normal
++      if (m_workspaceManager.moveToMonitor()) {
++        IPC::dispatch("focusworkspaceoncurrentmonitor", address());
++      } else {
++        IPC::dispatch("workspace", address());
+       }
+-      return true;
+-    } catch (const std::exception& e) {
+-      spdlog::error("Failed to dispatch workspace: {}", e.what());
++    } else if (!isSpecial()) {  // named (this includes persistent)
++      if (m_workspaceManager.moveToMonitor()) {
++        IPC::dispatch("focusworkspaceoncurrentmonitor", "name:" + name());
++      } else {
++        IPC::dispatch("workspace", "name:" + name());
++      }
++    } else {  // special
++      // `togglespecialworkspace <name>` re-adds the namespace, so the display
++      // name is the right argument for every special workspace -- the generic
++      // one included, which Hyprland calls `special:special` and displays as
++      // `special`.
++      IPC::dispatch("togglespecialworkspace", name());
+     }
++    return true;
++  } catch (const std::exception& e) {
++    spdlog::error("Failed to dispatch workspace: {}", e.what());
++  }
++  return false;
++}
++
++bool Workspace::handleDragMotion(const Glib::RefPtr<Gdk::DragContext>& context, int, int,
++                                 guint time) {
++  auto actions = context->get_actions();
++  auto status_action = (actions & Gdk::ACTION_COPY)
++                           ? Gdk::ACTION_COPY
++                           : ((actions & Gdk::ACTION_LINK)
++                                  ? Gdk::ACTION_LINK
++                                  : ((actions & Gdk::ACTION_MOVE)
++                                         ? Gdk::ACTION_MOVE
++                                         : context->get_suggested_action()));
++  context->drag_status(status_action ? status_action : Gdk::ACTION_COPY, time);
++
++  if (!isActive() && !drag_hover_activated_ && !drag_hover_timer_.connected()) {
++    m_button.get_style_context()->add_class("drag-hover");
++    drag_hover_timer_ = Glib::signal_timeout().connect(
++        sigc::mem_fun(*this, &Workspace::activateFromDrag), m_workspaceManager.dragHoverDelay());
++  }
++  return true;
++}
++
++void Workspace::handleDragLeave(const Glib::RefPtr<Gdk::DragContext>&, guint) { resetDragHover(); }
++
++bool Workspace::handleDragDrop(const Glib::RefPtr<Gdk::DragContext>& context, int, int,
++                               guint time) {
++  resetDragHover();
++  context->drag_finish(false, false, time);
++  return true;
++}
++
++bool Workspace::activateFromDrag() {
++  m_button.get_style_context()->remove_class("drag-hover");
++  drag_hover_activated_ = true;
++  if (!isActive()) {
++    activate();
+   }
+   return false;
+ }
+ 
++void Workspace::resetDragHover() {
++  if (drag_hover_timer_.connected()) {
++    drag_hover_timer_.disconnect();
++  }
++  drag_hover_activated_ = false;
++  m_button.get_style_context()->remove_class("drag-hover");
++}
++
+ void Workspace::setAddress(std::string const& value) { m_identity.renumber(value); }
+ 
+ void Workspace::initializeWindowMap(const Json::Value& clients_data) {
+diff --git a/src/modules/hyprland/workspaces.cpp b/src/modules/hyprland/workspaces.cpp
+index 3e2b0a2..03e6c35 100644
+--- a/src/modules/hyprland/workspaces.cpp
++++ b/src/modules/hyprland/workspaces.cpp
+@@ -1,11 +1,17 @@
+ #include "modules/hyprland/workspaces.hpp"
+ 
++#include <glibmm/main.h>
+ #include <glibmm/markup.h>
+ #include <json/value.h>
++#include <json/writer.h>
+ #include <spdlog/spdlog.h>
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <chrono>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
+ #include <memory>
+ #include <sstream>
+ #include <string>
+@@ -30,6 +36,14 @@ Workspaces::Workspaces(const std::string& id, const Bar& bar, const Json::Value&
+   m_box.get_style_context()->add_class(MODULE_CLASS);
+   event_box_.add(m_box);
+ 
++  if (dragHoverDelay() > 0) {
++    m_box.drag_dest_set(Gtk::DestDefaults(0),
++                        Gdk::ACTION_COPY | Gdk::ACTION_MOVE | Gdk::ACTION_LINK);
++    m_box.signal_drag_motion().connect(sigc::mem_fun(*this, &Workspaces::handleBoxDragMotion),
++                                       false);
++  }
++  m_box.signal_size_allocate().connect([this](Gtk::Allocation&) { scheduleGeomExport(); });
++
+   setCurrentMonitorId();
+   init();
+ 
+@@ -42,9 +56,17 @@ Workspaces::Workspaces(const std::string& id, const Bar& bar, const Json::Value&
+   }
+ 
+   registerIpc();
++  scheduleGeomExport();
+ }
+ 
+ Workspaces::~Workspaces() {
++  if (m_geomIdle_.connected()) {
++    m_geomIdle_.disconnect();
++  }
++  if (!m_geomPath_.empty()) {
++    std::error_code ec;
++    std::filesystem::remove(m_geomPath_, ec);
++  }
+   if (m_scrollEventConnection_.connected()) {
+     m_scrollEventConnection_.disconnect();
+   }
+@@ -184,6 +206,7 @@ void Workspaces::doUpdate() {
+   if (anyWindowCreated) {
+     dp.emit();
+   }
++  scheduleGeomExport();
+ }
+ 
+ void Workspaces::extendOrphans(const std::string& workspaceAddress,
+@@ -714,6 +737,13 @@ auto Workspaces::parseConfig(const Json::Value& config) -> void {
+   populateBoolConfig(config, "unique-icons", m_uniqueIcons);
+   populateBoolConfig(config, "enable-bar-scroll", m_barScroll);
+ 
++  const auto& drag_hover_delay = config["drag-hover-delay"];
++  if (drag_hover_delay.isUInt()) {
++    drag_hover_delay_ = drag_hover_delay.asUInt();
++  } else if (drag_hover_delay.isInt()) {
++    drag_hover_delay_ = drag_hover_delay.asInt() > 0 ? static_cast<uint>(drag_hover_delay.asInt()) : 0;
++  }
++
+   m_persistentWorkspaceConfig = config.get("persistent-workspaces", Json::Value());
+   populateSortByConfig(config);
+   populateIgnoreWorkspacesConfig(config);
+@@ -1286,4 +1316,114 @@ bool Workspaces::handleScroll(GdkEventScroll* e) {
+   return true;
+ }
+ 
++bool Workspaces::handleBoxDragMotion(const Glib::RefPtr<Gdk::DragContext>& context, int, int,
++                                     guint time) {
++  auto actions = context->get_actions();
++  auto status_action = (actions & Gdk::ACTION_COPY)
++                           ? Gdk::ACTION_COPY
++                           : ((actions & Gdk::ACTION_LINK)
++                                  ? Gdk::ACTION_LINK
++                                  : ((actions & Gdk::ACTION_MOVE)
++                                         ? Gdk::ACTION_MOVE
++                                         : context->get_suggested_action()));
++  context->drag_status(status_action ? status_action : Gdk::ACTION_COPY, time);
++  return true;
++}
++
++void Workspaces::scheduleGeomExport() {
++  if (m_geomIdle_.connected()) {
++    return;
++  }
++  m_geomIdle_ = Glib::signal_idle().connect([this]() {
++    exportWorkspaceGeometry();
++    return false;
++  });
++}
++
++void Workspaces::exportWorkspaceGeometry() {
++  const char* rt = std::getenv("XDG_RUNTIME_DIR");
++  if (!rt || !*rt) {
++    return;
++  }
++  if (!m_bar.output || m_bar.output->name.empty()) {
++    return;
++  }
++  const std::string& out = m_bar.output->name;
++  std::string safe_out;
++  safe_out.reserve(out.size());
++  for (unsigned char c : out) {
++    if (std::isalnum(c) || c == '-' || c == '_') {
++      safe_out.push_back(static_cast<char>(c));
++    } else {
++      safe_out.push_back('_');
++    }
++  }
++  const std::string dir = std::string(rt) + "/prime-bar";
++  m_geomPath_ = dir + "/workspaces-geom-" + safe_out + ".json";
++
++  auto& win = const_cast<Bar&>(m_bar).window;
++  int bar_h = win.get_allocated_height();
++  if (bar_h <= 0) {
++    bar_h = 34;
++  }
++
++  Json::Value root(Json::objectValue);
++  root["output"] = out;
++  root["bar_h"] = bar_h;
++  Json::Value buttons(Json::arrayValue);
++
++  for (const auto& ws : m_workspaces) {
++    if (!ws || ws->isSpecial() || !ws->button().is_visible()) {
++      continue;
++    }
++    const auto alloc = ws->button().get_allocation();
++    if (alloc.get_width() <= 0 || alloc.get_height() <= 0) {
++      continue;
++    }
++    int bx = 0;
++    int by = 0;
++    if (!ws->button().translate_coordinates(win, 0, 0, bx, by)) {
++      continue;
++    }
++    Json::Value entry(Json::objectValue);
++    entry["ws"] = ws->name();
++    entry["addr"] = ws->address();
++    entry["x"] = bx;
++    entry["y"] = by;
++    entry["w"] = alloc.get_width();
++    entry["h"] = alloc.get_height();
++    buttons.append(entry);
++  }
++  root["buttons"] = buttons;
++
++  Json::StreamWriterBuilder builder;
++  builder["indentation"] = "";
++  const std::string payload = Json::writeString(builder, root);
++  if (payload == m_lastGeomJson_) {
++    return;
++  }
++
++  std::error_code ec;
++  std::filesystem::create_directories(dir, ec);
++  if (ec) {
++    return;
++  }
++  const std::string tmp_path = m_geomPath_ + ".tmp";
++  {
++    std::ofstream ofs(tmp_path, std::ios::out | std::ios::trunc);
++    if (!ofs) {
++      return;
++    }
++    ofs << payload;
++    ofs.flush();
++    if (!ofs) {
++      return;
++    }
++  }
++  std::filesystem::rename(tmp_path, m_geomPath_, ec);
++  if (!ec) {
++    m_lastGeomJson_ = payload;
++  }
++}
++
+ }  // namespace waybar::modules::hyprland

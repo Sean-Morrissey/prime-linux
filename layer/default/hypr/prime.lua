@@ -743,6 +743,14 @@ function M.load_conf(path)
       for _, c in ipairs(cmds) do pcall(hl.exec_cmd, c) end
     end)
   end
+  if hl and hl.bind and hl.get_cursor_pos and hl.get_monitor_at_cursor and hl.get_active_window then
+    local dnd = M.home .. "/.local/share/prime-linux/layer/default/hypr/window-dnd.lua"
+    local fh = io.open(dnd, "r")
+    if fh then
+      fh:close()
+      try("window-dnd.lua", dofile, dnd)
+    end
+  end
   M.report()
   return r
 end

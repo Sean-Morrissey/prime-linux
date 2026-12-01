@@ -82,6 +82,13 @@ def _cmd(*argv):
 _clicks_broken = None
 
 
+def waybar_bin():
+    dnd = os.path.join(HOME, ".local/lib/waybar-dnd/waybar")
+    if os.access(dnd, os.X_OK) and "not found" not in _cmd("ldd", dnd):
+        return dnd
+    return "waybar"
+
+
 def workspace_clicks_broken():
     """Can waybar's hyprland/workspaces still switch workspace by click?
 
@@ -94,7 +101,7 @@ def workspace_clicks_broken():
     global _clicks_broken
     if _clicks_broken is None:
         hypr = _version(_cmd("hyprctl", "version"))
-        bar = _version(_cmd("waybar", "--version"))
+        bar = _version(_cmd(waybar_bin(), "--version"))
         _clicks_broken = bool(hypr and bar and hypr >= (0, 57) and bar <= (0, 15, 0))
     return _clicks_broken
 
@@ -143,7 +150,7 @@ def use_ext_workspaces(cfg):
     # are its own too — persistent-workspaces became real workspaces just above, and
     # the on-scroll handlers already do what disable-scroll governs.
     ext = {k: v for k, v in mod.items()
-           if k not in ("persistent-workspaces", "disable-scroll", "move-to-monitor")}
+           if k not in ("persistent-workspaces", "disable-scroll", "move-to-monitor", "drag-hover-delay")}
     ext["format-icons"] = {k: v for k, v in mod.get("format-icons", {}).items()
                            if k in ("active", "default")} or {"default": "●"}
     ext["on-click"] = "activate"
@@ -289,7 +296,8 @@ def main():
     _, cfg_out, css_out = build(arg)
     if arg == "side" and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         wait_for_top_bar()
-    os.execvp("waybar", ["waybar", "-c", cfg_out, "-s", css_out])
+    wb = waybar_bin()
+    os.execvp(wb, [wb, "-c", cfg_out, "-s", css_out])
 
 
 if __name__ == "__main__":

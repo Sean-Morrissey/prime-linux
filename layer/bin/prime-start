@@ -258,14 +258,15 @@ def user_name() -> str:
     return os.environ.get("USER") or os.path.basename(HOME) or "You"
 
 
-def enter_action(query: str, apps: list) -> tuple:
+def enter_action(query: str, apps: list, settings: list = ()) -> tuple:
     """What Enter does in the search field: open the top match, or hand the text to Spotlight."""
     q = query.strip()
     if not q:
         return ("none", "")
-    hits = spot.rank_apps(q, apps, 1)
+    hits = spot.rank_apps(q, apps, 4) + spot.rank_settings(q, settings, 3)
     if hits:
-        return ("launch", hits[0][2])
+        hit = spot.top_hit(hits, q)
+        return ("setting" if hit[0] == "setting" else "launch", hit[2])
     return ("spotlight", q)
 
 
@@ -308,6 +309,7 @@ class Start:
     def __init__(self, offscreen: bool = False):
         self.offscreen = offscreen
         self.apps = spot.load_apps()
+        self.settings = spot.load_settings()
         self.by_id = {did: (FRIENDLY.get(did, name), comment) for name, _exe, did, comment in self.apps}
         self.installed = set(self.by_id)
         self.pins = read_pins(self.installed)
@@ -407,7 +409,7 @@ class Start:
         self.first_focus = grid
         return grid
 
-    def app_list(self, rows: list, letters: bool) -> Gtk.Widget:
+    def app_list(self, rows: list, letters: bool, setting_ids: set = frozenset()) -> Gtk.Widget:
         lb = Gtk.ListBox()
         lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
         lb.set_activate_on_single_click(True)
@@ -418,7 +420,12 @@ class Start:
             row.did = did
             row.get_style_context().add_class("item")
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            box.pack_start(app_image(did, 28 if letters else 32), False, False, 0)
+            if did in setting_ids:
+                glyph = Gtk.Image.new_from_gicon(spot.icon_for("setting", did), Gtk.IconSize.DND)
+                glyph.set_pixel_size(32)
+            else:
+                glyph = app_image(did, 28 if letters else 32)
+            box.pack_start(glyph, False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             text.set_valign(Gtk.Align.CENTER)
             n = Gtk.Label(label=name, xalign=0.0)
@@ -432,15 +439,17 @@ class Start:
                 text.pack_start(d, False, False, 0)
             box.pack_start(text, True, True, 0)
             row.add(box)
-            named(row, name)
-            self._context(row, did)
+            named(row, f"Settings, {name}" if did in setting_ids else name)
+            if did not in setting_ids:
+                self._context(row, did)
             lb.add(row)
             initial = (name[:1].upper() if name[:1].isalpha() else "#")
             row.letter = initial if letters and initial != last else None
             last = initial if letters else last
         if letters:
             lb.set_header_func(self._letter_header)
-        lb.connect("row-activated", lambda _l, r: self.launch(r.did))
+        lb.connect("row-activated", lambda _l, r: self.run(spot.setting_command(r.did))
+                   if r.did in setting_ids else self.launch(r.did))
         self.first_focus = lb
         return lb
 
@@ -551,15 +560,19 @@ class Start:
             self.body.remove(c)
         self.link_button = None
         if self.page == "search":
-            hits = spot.rank_apps(q, self.apps, 7)
+            hits = spot.rank_apps(q, self.apps, 4) + spot.rank_settings(q, self.settings, 3)
             self.body.pack_start(self.heading("Best matches"), False, False, 0)
             if hits:
-                rows = [(main, did, self.by_id.get(did, ("", ""))[1]) for _k, main, did, _c in hits]
-                lb = self.app_list(rows, letters=False)
+                top = spot.top_hit(hits, q)
+                ordered = [top] + [hit for hit in hits if hit is not top]
+                setting_ids = {did for kind, _name, did, _detail in hits if kind == "setting"}
+                rows = [(name, did, spot.SETTING_HINTS.get(did, "Settings") if kind == "setting"
+                         else self.by_id.get(did, ("", ""))[1]) for kind, name, did, _detail in ordered[:7]]
+                lb = self.app_list(rows, letters=False, setting_ids=setting_ids)
                 lb.select_row(lb.get_row_at_index(0))
                 self.body.pack_start(lb, False, False, 0)
             else:
-                lab = Gtk.Label(label=f"No app called “{q}” — press Enter to search everything for it")
+                lab = Gtk.Label(label=f"No app or setting matches “{q}”. Press Enter to search files and the web.")
                 lab.set_name("empty")
                 lab.set_line_wrap(True)
                 self.body.pack_start(lab, False, False, 0)
@@ -612,9 +625,11 @@ class Start:
         self.run(["xdg-open", path])
 
     def on_enter(self):
-        action, payload = enter_action(self.entry.get_text(), self.apps)
+        action, payload = enter_action(self.entry.get_text(), self.apps, self.settings)
         if action == "launch":
             self.launch(payload)
+        elif action == "setting":
+            self.run(spot.setting_command(payload))
         elif action == "spotlight":
             self.run([os.path.join(BIN, "prime-spotlight"), "--prefill", payload])
 
@@ -793,6 +808,8 @@ def selftest() -> int:
         act = enter_action(name[:4], apps)
         check("Enter opens the top match", act[0] == "launch" and act[1] in installed, str(act))
     check("Enter with no match goes to Spotlight", enter_action("zzqxv no such app", apps) == ("spotlight", "zzqxv no such app"))
+    check("Settings tasks open their native page from Start",
+          enter_action("refresh rate", apps, spot.load_settings()) == ("setting", "page:display"))
     check("Enter on an empty field does nothing", enter_action("   ", apps) == ("none", ""))
     shared = os.path.join(tmp, "shared"); os.mkdir(shared); os.chmod(shared, 0o777)
     mine = os.path.join(tmp, "mine"); os.mkdir(mine, 0o700)

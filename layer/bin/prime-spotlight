@@ -338,30 +338,57 @@ def looks_like_sum(q: str) -> bool:
 
 # ── ranking + routing (pure, so the self-test can assert them) ─────────────────
 
-SETTING_HINTS: dict = {}      # menu row id -> its hint (filled by load_settings)
+SETTING_HINTS: dict = {}
+PAGE_KEYWORDS: dict = {}
 
 
 def load_settings() -> list:
-    """[(label, id)] for every row of the Prime menu except the app list: Wi-Fi,
-    Bluetooth, wallpaper, updates, power… so typing "wifi" finds the setting, not
-    only apps and files. Reads the menu prime-menu last built (with add-ons and
-    your own rows), else Prime's own."""
+    """Settings pages first, followed by Prime menu actions and add-ons."""
     import json
+
+    out = []
+    SETTING_HINTS.clear()
+    PAGE_KEYWORDS.clear()
+    try:
+        pages = subprocess.run([os.path.join(LAYER, "bin", "prime-system-settings"), "--list-pages"],
+                               capture_output=True, text=True, timeout=2, check=True)
+        for line in pages.stdout.splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) == 3 and re.fullmatch(r"[a-z][a-z0-9-]*", parts[0]) and parts[0] != "home":
+                pid, title, keywords = parts
+                sid = f"page:{pid}"
+                PAGE_KEYWORDS[sid] = keywords
+                SETTING_HINTS[sid] = "System Settings"
+                out.append((title, sid))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
     rt = os.environ.get("XDG_RUNTIME_DIR", "")
     for path in (os.path.join(rt, "prime-menu.json") if rt else "",
                  os.path.join(LAYER, "default", "menu.json")):
         try:
-            data = json.load(open(path))
+            with open(path, encoding="utf-8") as source:
+                data = json.load(source)
         except (OSError, ValueError):
             continue
-        out = []
         for sec in data.get("sections", []):
             for it in sec.get("items", []):
                 if it.get("kind") in ("run", "panel", "term") and it.get("id") and it.get("label"):
+                    page_link = re.search(r"prime-system-settings --page ([a-z0-9-]+)$", str(it.get("cmd", "")))
+                    if page_link and f"page:{page_link[1]}" in PAGE_KEYWORDS:
+                        continue
                     SETTING_HINTS[it["id"]] = it.get("hint") or sec.get("label", "")
                     out.append((it["label"], it["id"]))
-        return out
-    return []
+        break
+    return out
+
+
+def setting_command(sid: str) -> list:
+    """Use the native page when a result came from Settings, or the existing menu action."""
+    pid = sid.removeprefix("page:")
+    if sid.startswith("page:") and re.fullmatch(r"[a-z][a-z0-9-]*", pid):
+        return [os.path.join(LAYER, "bin", "prime-system-settings"), "--page", pid]
+    return [os.path.join(LAYER, "bin", "prime-menu"), "--run", sid]
 
 
 def _norm(t: str) -> str:
@@ -374,24 +401,34 @@ def rank_settings(query: str, settings: list, limit: int = 3) -> list:
     q = _norm(query)
     if len(q) < 3:
         return []
-    scored, seen = [], set()
+    scored = []
+    terms = re.findall(r"[a-z0-9]+", query.lower().replace("wi-fi", "wifi"))
     for label, sid in settings:
         n, h = _norm(label), _norm(SETTING_HINTS.get(sid, ""))
         words = [_norm(w) for w in re.split(r"[\s/·—,&()-]+", label)]
-        if n.startswith(q) or any(w.startswith(q) for w in words if w):
+        page = sid in PAGE_KEYWORDS
+        searchable = f"{label} {PAGE_KEYWORDS.get(sid, '')}".lower().replace("wi-fi", "wifi")
+        if n == q:
             score = 0
+        elif n.startswith(q) or any(w.startswith(q) for w in words if w):
+            score = 1 if page else 3
         elif q in n:
-            score = 1
+            score = 2 if page else 4
+        elif page and all(term in searchable for term in terms):
+            score = 3
         elif q in h:
-            score = 2
+            score = 5
         else:
             continue
-        if n in seen:
+        scored.append((score, not page, len(label), label, sid))
+    seen, rows = set(), []
+    for _, _, _, label, sid in sorted(scored):
+        name = _norm(label)
+        if name in seen:
             continue
-        seen.add(n)
-        scored.append((score, len(label), label, sid))
-    scored.sort()
-    return [("setting", s[2], s[3], "") for s in scored[:limit]]
+        seen.add(name)
+        rows.append(("setting", label, sid, ""))
+    return rows[:limit]
 
 
 def rank_do(query: str, limit: int = 2) -> list:
@@ -483,17 +520,18 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
             rows.append(("math", f"= {value}", q.lstrip("=").strip(), "copy"))
     if not asked_only_apps and not asked_only_web and not is_sum:
         rows += rank_do(body)
+        rows += rank_settings(body, settings)
     if not asked_only_web and not q.startswith("="):
         rows += rank_apps(body, apps, 5 if not asked_only_apps else MAX_ROWS)
     if not asked_only_apps and not asked_only_web and not is_sum:
-        rows += rank_settings(body, settings)
         hits = find_paths(body, timeout=timeout)
         rows += rank_paths(body, hits, set(recents), 5)
+    rows = rows[:MAX_ROWS]
     if ASKER and not asked_only_web:
         rows.append(("ask", f"Ask Prime “{body}”", "the assistant answers in a window", "enter"))
     else:
         rows.append(("ask", f"Search the web for “{body}”", "opens in your browser", "enter"))
-    return rows[:MAX_ROWS + 1]
+    return rows
 
 
 def top_hit(rows: list, query: str):
@@ -502,12 +540,16 @@ def top_hit(rows: list, query: str):
     q = query.strip().lstrip(">/=").strip().lower()
     def named(r):
         return bool(q) and any(w.startswith(q) for w in [r[1].lower()] + re.split(r"[\s\-_.]+", r[1].lower()))
+    bare_setting = len(q.split()) == 1 and any(r[0] == "setting" and r[2] in PAGE_KEYWORDS for r in rows)
     tests = [lambda r: r[0] == "math",
-             lambda r: r[0] == "do" and r[3] == "sure",                 # "wifi off" → do it
-             lambda r: r[0] == "setting" and _norm(r[1]) == _norm(q),   # "bluetooth" → Bluetooth
+             lambda r: r[0] == "setting" and _norm(r[1]) == _norm(q),
+             lambda r: r[0] == "do" and r[3] == "sure" and not bare_setting,
              lambda r: r[0] == "app" and named(r),
-             lambda r: r[0] == "setting" and named(r),
+             lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and named(r),
+             lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and bare_setting,
              lambda r: r[0] == "path" and named(r),
+             lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS,
+             lambda r: r[0] == "setting" and named(r),
              lambda r: r[0] == "app",
              lambda r: r[0] == "path"]
     for t in tests:
@@ -865,7 +907,7 @@ class Spotlight(Gtk.Window):
         elif action == "open_path":
             detached(["xdg-open", payload])
         elif action == "run_setting":
-            detached([os.path.join(LAYER, "bin", "prime-menu"), "--run", payload])
+            detached(setting_command(payload))
         elif action == "do":
             detached([os.path.join(LAYER, "bin", "prime-do"), "--id", payload])
         elif action == "copy":
@@ -1010,7 +1052,20 @@ def selftest() -> int:
     st = load_settings()
     hits = rank_settings("wifi", st)
     check("settings: 'wifi' finds Wi-Fi & network", any(h[1].startswith("Wi-Fi") for h in hits), str(hits))
-    check("settings: 'wallpaper' finds the theme", bool(rank_settings("wallpaper", st)))
+    check("settings: 'wallpaper' opens Appearance", any(hit[2] == "page:appearance" for hit in rank_settings("wallpaper", st, 1)))
+    appearance = ("setting", "Appearance", "page:appearance", "")
+    wallpaper_action = ("do", "Change the wallpaper", "wallpaper", "sure")
+    wallpaper_file = ("path", "Wallpapers", "/tmp/Wallpapers", "")
+    check("a bare setting name opens Settings; an explicit action remains available",
+          top_hit([wallpaper_action, wallpaper_file, appearance], "wallpaper") == appearance
+          and top_hit([wallpaper_action, appearance], "change wallpaper") == wallpaper_action)
+    check("settings: exact Display title resolves to System Settings",
+          rank_settings("displays", st, 1)[0][2] == "page:display")
+    check("settings: a task finds its canonical page",
+          top_hit(results_for("refresh rate", [], [], settings=st), "refresh rate")[2] == "page:display")
+    check("native settings page and custom menu actions use the right launchers",
+          setting_command("page:display")[-2:] == ["--page", "display"]
+          and setting_command("set.shortcuts")[-2:] == ["--run", "set.shortcuts"])
     check("settings: two letters find nothing (no noise)", rank_settings("wi", st) == [])
     check("router opens a setting through the menu", route("setting", "", "set.network", "") == ("run_setting", "set.network"))
     check("router copies a sum", route("math", "= 28", "", "=16*7/4") == ("copy", "28"))

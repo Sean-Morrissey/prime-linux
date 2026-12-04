@@ -54,8 +54,8 @@ status_json() {
     local icons="" tips=""
     if is_on idle;       then icons+="󰅶 "; tips+="Keep awake is on\\n"; fi
     if is_on nightlight; then icons+="󰖔 "; tips+="Night light is on\\n"; fi
-    if [ -z "$icons" ]; then echo '{"text":""}'; return; fi
-    printf '{"text":"%s","tooltip":"%sClick for the quick switches","class":"active"}\n' "${icons% }" "$tips"
+    if [ -z "$icons" ]; then echo '{"text":"󰒓","tooltip":"Quick Settings (Super+Shift+A)"}'; return; fi
+    printf '{"text":"󰒓 %s","tooltip":"%sClick for Quick Settings","class":"active"}\n' "${icons% }" "$tips"
 }
 
 case "${1:-}" in

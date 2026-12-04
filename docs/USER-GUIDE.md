@@ -151,6 +151,10 @@ Everything in this guide is also in Settings or Spotlight, so you never *need* a
 - **The dock**: move the pointer to the bottom edge of the screen. Click an app to open or
   switch to it; right-click to pin or unpin it; the grid button opens Start.
 
+### Quick Settings
+
+Click the Quick Settings icon in the top bar or press **Super+Shift+A**. Check or change Wi-Fi, Bluetooth, microphone mute, Do not disturb, sound volume, and power mode. Use the arrow next to a control for its full Settings page. **Esc** closes the panel.
+
 ### Settings
 - **Super+I** (or Start → **Settings**) opens Settings Home. The Home cards take you to common controls for the desktop, connections, apps and maintenance. Press **Ctrl+F** to find a setting by what you want to change, such as **refresh rate**, **touchpad** or **firewall**, then press **Enter** to open the best match. Start and Spotlight also find these Settings pages, so **refresh rate** takes you straight to Displays from any of the three search boxes.
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.

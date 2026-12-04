@@ -1,0 +1,366 @@
+#!/usr/bin/python3
+# prime:summary=quick controls for sound, wireless, notifications and power
+"""A compact panel backed by the same system tools as Prime Settings."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+import re
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+SINK = "@DEFAULT_AUDIO_SINK@"
+SOURCE = "@DEFAULT_AUDIO_SOURCE@"
+POWER = {"power-saver": "Battery saver", "balanced": "Balanced", "performance": "Performance"}
+
+
+def command(*args):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=2,
+                                env={**os.environ, "LC_ALL": "C"})
+        return result.stdout.strip() if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def audio_state(output):
+    match = re.fullmatch(r"Volume: ([0-9]+(?:\.[0-9]+)?)( \[MUTED\])?", output or "")
+    return (round(float(match[1]) * 100), bool(match[2])) if match else (None, None)
+
+
+def read_state(run=command):
+    devices = (run("nmcli", "-t", "-f", "TYPE", "device", "status") or "").splitlines()
+    wifi = run("nmcli", "radio", "wifi") if "wifi" in devices else None
+    bluetooth = re.search(r"^\s*Powered: (yes|no)\s*$", run("bluetoothctl", "show") or "", re.MULTILINE)
+    dnd = run("swaync-client", "-D")
+    volume, muted = audio_state(run("wpctl", "get-volume", SINK))
+    _, microphone = audio_state(run("wpctl", "get-volume", SOURCE))
+    profile = run("powerprofilesctl", "get")
+    available = (run("powerprofilesctl", "list") or "") if profile else ""
+    profiles = [key for key in POWER if re.search(rf"^\s*\*?\s*{key}:\s*$", available, re.MULTILINE)]
+    return {
+        "wifi": wifi == "enabled" if wifi in ("enabled", "disabled") else None,
+        "bluetooth": bluetooth[1] == "yes" if bluetooth else None,
+        "dnd": dnd == "true" if dnd in ("true", "false") else None,
+        "microphone": microphone,
+        "volume": volume,
+        "mute": muted,
+        "power": profile,
+        "profiles": profiles,
+    }
+
+
+def change_command(key, value):
+    if key == "volume":
+        if type(value) is not int or not 0 <= value <= 100:
+            raise ValueError("Invalid volume")
+        return ("wpctl", "set-volume", SINK, f"{value / 100:.2f}")
+    if key == "power":
+        if value not in POWER:
+            raise ValueError("Invalid power mode")
+        return ("powerprofilesctl", "set", value)
+    if type(value) is not bool:
+        raise ValueError("Expected an on/off value")
+    on_off = "on" if value else "off"
+    return {
+        "wifi": ("nmcli", "radio", "wifi", on_off),
+        "bluetooth": ("bluetoothctl", "power", on_off),
+        "dnd": (os.path.join(BIN, "prime-toggle"), "dnd", on_off),
+        "microphone": ("wpctl", "set-mute", SOURCE, str(int(value))),
+        "mute": ("wpctl", "set-mute", SINK, str(int(value))),
+    }[key]
+
+
+def change_state(key, value, run=command):
+    result = run(*change_command(key, value))
+    state = read_state(run)
+    return state, result is not None and state[key] == value
+
+
+def gtk_app(selftest=False):
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+    tiles = (
+        ("wifi", "Wi-Fi", "network-wireless-symbolic", "network"),
+        ("bluetooth", "Bluetooth", "bluetooth-symbolic", "bluetooth"),
+        ("microphone", "Mute microphone", "microphone-sensitivity-muted-symbolic", "camera"),
+        ("dnd", "Do not disturb", "notifications-disabled-symbolic", "notifications"),
+    )
+
+    class Panel(Adw.ApplicationWindow):
+        def __init__(self, app, worker):
+            super().__init__(application=app, title="Quick Settings")
+            self.set_default_size(435, -1)
+            self.worker = worker
+            self.job = None
+            self.state = {}
+            self.painting = False
+            self.pending_volume = None
+            self.volume_timer = 0
+            self.closed = False
+
+            self.overlay = Adw.ToastOverlay()
+            view = Adw.ToolbarView()
+            header = Adw.HeaderBar()
+            header.pack_end(self.settings_button("home", "Open all Settings"))
+            view.add_top_bar(header)
+            self.overlay.set_child(view)
+            self.set_content(self.overlay)
+            self.connect("close-request", self.closed_window)
+            close = Gio.SimpleAction.new("close", None)
+            close.connect("activate", lambda *_: self.close())
+            self.add_action(close)
+            app.set_accels_for_action("win.close", ["Escape"])
+
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=14,
+                              margin_bottom=18, margin_start=16, margin_end=16)
+            view.set_content(content)
+            grid = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8)
+            self.switches = {}
+            for index, (key, title, icon, page) in enumerate(tiles):
+                tile = Gtk.Box(spacing=4)
+                button = Gtk.ToggleButton(hexpand=True)
+                button.add_css_class("quick-tile")
+                row = Gtk.Box(spacing=10)
+                image = Gtk.Image.new_from_icon_name(icon)
+                image.set_pixel_size(19)
+                row.append(image)
+                labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+                heading = Gtk.Label(label=title, xalign=0, wrap=True)
+                heading.add_css_class("heading")
+                labels.append(heading)
+                status = Gtk.Label(label="Checking…", xalign=0)
+                status.add_css_class("dim-label")
+                labels.append(status)
+                row.append(labels)
+                button.set_child(row)
+                button.update_property([Gtk.AccessibleProperty.LABEL], [title])
+                button.connect("toggled", self.toggle, key)
+                tile.append(button)
+                tile.append(self.settings_button(page, f"Open {title} settings"))
+                grid.attach(tile, index % 2, index // 2, 1, 1)
+                self.switches[key] = (button, status)
+            content.append(grid)
+
+            audio = self.control_row(content, "Sound", "sound")
+            self.mute = Gtk.ToggleButton(icon_name="audio-volume-muted-symbolic", tooltip_text="Mute sound")
+            self.mute.update_property([Gtk.AccessibleProperty.LABEL], ["Mute sound"])
+            self.mute.connect("toggled", self.toggle, "mute")
+            audio.append(self.mute)
+            self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            self.volume.set_hexpand(True)
+            self.volume.update_property([Gtk.AccessibleProperty.LABEL], ["Volume"])
+            self.volume.connect("value-changed", self.volume_changed)
+            audio.append(self.volume)
+            self.volume_label = Gtk.Label(label="—", width_chars=5, xalign=1)
+            self.volume_label.add_css_class("dim-label")
+            audio.append(self.volume_label)
+
+            power = self.control_row(content, "Power mode", "power")
+            self.profile_ids = []
+            self.profiles = Gtk.DropDown(hexpand=True)
+            self.profiles.update_property([Gtk.AccessibleProperty.LABEL], ["Power mode"])
+            self.profiles.connect("notify::selected", self.profile_changed)
+            power.append(self.profiles)
+            self.paint({})
+            self.poll = GLib.timeout_add_seconds(4, self.refresh) if not selftest else 0
+
+        def control_row(self, box, title, page):
+            group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            heading = Gtk.Label(label=title, xalign=0)
+            heading.add_css_class("heading")
+            group.append(heading)
+            row = Gtk.Box(spacing=8)
+            row.append(self.settings_button(page, f"Open {title} settings"))
+            group.append(row)
+            box.append(group)
+            return row
+
+        def settings_button(self, page, label):
+            icon = "preferences-system-symbolic" if page == "home" else "go-next-symbolic"
+            button = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=label)
+            button.add_css_class("flat")
+            button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            button.connect("clicked", lambda *_: self.open_settings(page))
+            return button
+
+        def open_settings(self, page):
+            try:
+                subprocess.Popen([os.path.join(BIN, "prime-system-settings"), "--page", page],
+                                 start_new_session=True)
+            except OSError:
+                self.overlay.add_toast(Adw.Toast(title="Could not open Settings"))
+            else:
+                self.close()
+
+        def closed_window(self, *_args):
+            self.closed = True
+            for timer in (self.poll, self.volume_timer):
+                if timer:
+                    GLib.source_remove(timer)
+            return False
+
+        def paint(self, state):
+            self.painting = True
+            ready = self.job is None
+            for key, (button, label) in self.switches.items():
+                value = state.get(key)
+                button.set_active(value is True)
+                button.set_sensitive(ready and value is not None)
+                caption = "Unavailable" if value is None else "On" if value else "Off"
+                if state == {}:
+                    caption = "Checking…"
+                if key == "microphone" and value is not None:
+                    caption = "Muted" if value else "Unmuted"
+                label.set_text(caption)
+                if value:
+                    button.add_css_class("suggested-action")
+                else:
+                    button.remove_css_class("suggested-action")
+            mute = state.get("mute")
+            self.mute.set_active(mute is True)
+            self.mute.set_sensitive(ready and mute is not None)
+            volume = state.get("volume")
+            if self.pending_volume is None:
+                self.volume.set_value(volume if volume is not None else 0)
+                self.volume_label.set_text(f"{volume}%" if volume is not None else "—")
+            self.volume.set_sensitive(volume is not None and ready)
+            profiles = state.get("profiles", [])
+            if profiles != self.profile_ids or self.profiles.get_model() is None:
+                self.profile_ids = profiles
+                self.profiles.set_model(Gtk.StringList.new([POWER[key] for key in profiles] or ["Unavailable"]))
+            if profiles:
+                current = state.get("power")
+                self.profiles.set_selected(profiles.index(current) if current in profiles else Gtk.INVALID_LIST_POSITION)
+            self.profiles.set_sensitive(ready and bool(profiles))
+            self.painting = False
+
+        def submit(self, operation, is_change=False):
+            if self.job is None and not self.closed:
+                self.job = self.worker.submit(operation)
+                if is_change:
+                    self.paint(self.state)
+                self.job.add_done_callback(lambda job: GLib.idle_add(self.complete, job, is_change))
+
+        def complete(self, job, is_change):
+            if self.closed:
+                return False
+            self.job = None
+            try:
+                result = job.result()
+                self.state, changed = result if is_change else (result, True)
+            except Exception:
+                changed = False
+            if not changed:
+                self.overlay.add_toast(Adw.Toast(title="The setting didn’t change. Check it in Settings."))
+            self.paint(self.state)
+            return False
+
+        def refresh(self):
+            if self.pending_volume is None:
+                self.submit(read_state)
+            return True
+
+        def toggle(self, button, key):
+            if not self.painting:
+                desired = button.get_active()
+                if self.job is None:
+                    self.submit(lambda: change_state(key, desired), is_change=True)
+                else:
+                    self.paint(self.state)
+
+        def profile_changed(self, dropdown, _property):
+            index = dropdown.get_selected()
+            if not self.painting and index < len(self.profile_ids):
+                key = self.profile_ids[index]
+                if self.job is None:
+                    self.submit(lambda: change_state("power", key), is_change=True)
+                else:
+                    self.paint(self.state)
+
+        def volume_changed(self, scale):
+            if self.painting:
+                return
+            self.pending_volume = round(scale.get_value())
+            self.volume_label.set_text(f"{self.pending_volume}%")
+            if self.volume_timer:
+                GLib.source_remove(self.volume_timer)
+            self.volume_timer = GLib.timeout_add(180, self.apply_volume)
+
+        def apply_volume(self):
+            if self.job is not None:
+                return True
+            self.volume_timer = 0
+            value, self.pending_volume = self.pending_volume, None
+            self.submit(lambda: change_state("volume", value), is_change=True)
+            return False
+
+    app = Adw.Application(application_id="org.primelinux.QuickSettings",
+                          flags=Gio.ApplicationFlags.NON_UNIQUE if selftest else Gio.ApplicationFlags.DEFAULT_FLAGS)
+    css = """
+    .quick-tile { padding: 12px; border-radius: 12px; }
+    .quick-tile .dim-label { font-weight: normal; }
+    """
+    result = 0
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def activate(application):
+            nonlocal result
+            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            panel = application.get_active_window()
+            if not panel:
+                provider = Gtk.CssProvider()
+                provider.load_from_data(css.encode())
+                display = Gdk.Display.get_default()
+                Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                path = os.path.expanduser("~/.config/prime/theme/adw.css")
+                if os.path.isfile(path):
+                    theme = Gtk.CssProvider()
+                    theme.load_from_path(path)
+                    Gtk.StyleContext.add_provider_for_display(display, theme, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                panel = Panel(application, worker)
+            if selftest:
+                try:
+                    panel.paint(fixture_state())
+                    assert panel.switches["wifi"][0].get_active()
+                    assert not panel.switches["bluetooth"][0].get_sensitive()
+                    assert panel.volume.get_value() == 37
+                    assert panel.profiles.get_selected_item().get_string() == "Balanced"
+                    print("Quick Settings controls reflect active, unavailable and current values.")
+                except Exception as exc:
+                    print(f"Quick Settings UI check failed: {exc}", file=sys.stderr)
+                    result = 1
+                application.quit()
+                return
+            panel.present()
+            panel.refresh()
+        app.connect("activate", activate)
+        code = app.run([sys.argv[0]])
+    return result or code
+
+
+def fixture_state():
+    def fake(*args):
+        return {
+            ("nmcli", "-t", "-f", "TYPE", "device", "status"): "ethernet\nwifi",
+            ("nmcli", "radio", "wifi"): "enabled",
+            ("swaync-client", "-D"): "false",
+            ("wpctl", "get-volume", SINK): "Volume: 0.37",
+            ("wpctl", "get-volume", SOURCE): "Volume: 0.60 [MUTED]",
+            ("powerprofilesctl", "get"): "balanced",
+            ("powerprofilesctl", "list"): "* balanced:\n  power-saver:",
+        }.get(args)
+    return read_state(fake)
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        state = fixture_state()
+        assert state["wifi"] is True and state["bluetooth"] is None and state["dnd"] is False
+        assert state["microphone"] is True and state["mute"] is False and state["volume"] == 37
+        assert state["profiles"] == ["power-saver", "balanced"]
+        assert change_command("microphone", True) == ("wpctl", "set-mute", SOURCE, "1")
+        assert change_command("volume", 37) == ("wpctl", "set-volume", SINK, "0.37")
+        assert not change_state("wifi", False, lambda *_: None)[1]
+    sys.exit(gtk_app("--selftest" in sys.argv))

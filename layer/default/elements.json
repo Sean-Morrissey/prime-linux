@@ -375,10 +375,14 @@
       "no_copy": true
     },
     "bar.toggles": {
-      "label": "Quick switches",
+      "label": "Quick Settings",
       "state": "printf 'night light %s · keep awake %s · do not disturb %s' \"$(~/.local/share/prime-linux/layer/bin/prime-toggle status nightlight)\" \"$(~/.local/share/prime-linux/layer/bin/prime-toggle status idle)\" \"$(~/.local/share/prime-linux/layer/bin/prime-toggle status dnd)\"",
       "ask": "My quick switches: {state}. What do these do?",
       "items": [
+        {
+          "label": "󰒓  Open Quick Settings",
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-quick-settings"
+        },
         {
           "label": "󰖔  Night light on / off",
           "cmd": "~/.local/share/prime-linux/layer/bin/prime-toggle nightlight"

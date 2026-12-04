@@ -365,14 +365,8 @@ lock_wait() { # lock_wait <seconds>: 0 when pacman's lock is free
   local waited=0 who
   while [ -e "$PACMAN_LOCK" ]; do
     who="$(pkg_busy)"
-    if [ -z "$who" ]; then
-      # nothing is running, so the lock was left behind by a crash or a power cut
-      local age=$(( $(now) - $(stat -c %Y "$PACMAN_LOCK" 2>/dev/null || now) ))
-      if [ "$age" -ge 300 ] || [ "${1:-0}" -gt 0 ]; then
-        rm -f "$PACMAN_LOCK" && { say "    removed a leftover lock from an earlier, interrupted run"; hist "removed stale pacman lock (age ${age}s)"; }
-        return 0
-      fi
-    fi
+    # A process name cannot establish ownership of a libalpm lock.
+    [ -n "$who" ] || return 1
     [ "$waited" -ge "${1:-0}" ] && return 1
     [ $((waited % 60)) = 0 ] && say "    another program is installing software (${who:-pacman}) — waiting for it to finish…"
     sleep 5; waited=$((waited + 5))
@@ -391,6 +385,20 @@ pkg_state()    { pacman -Q 2>/dev/null | md5sum | cut -c1-32; }
 # ── the update itself ────────────────────────────────────────────────────────
 # Sets these for the caller's report:
 R_STATUS=""; R_SUMMARY=""; R_COUNT=0; R_SNAP=""; R_REBOOT=no; R_PACNEW=0; R_FLATPAK=""; R_PROBLEMS=()
+snapshot_for_update() {
+  if can_snapshot; then
+    if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
+    else
+      R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
+      bad "$R_SUMMARY"; dim "check: sudo snapper -c root list"; return 1
+    fi
+  elif [ "$SNAPSHOTS" = require ]; then
+    R_STATUS=skipped; R_SUMMARY="Snapshots are required but this computer can't take one, so nothing was changed."
+    bad "$R_SUMMARY"; return 2
+  else
+    warn "no snapshot possible on this disk — continuing with every other safety check"
+  fi
+}
 apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   local mode="$1"; shift
   local extra=("$@") stamp before_units before_state rc
@@ -400,7 +408,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
 
   step "1. Getting ready"
   if ! lock_wait "$([ "$mode" = manual ] && echo 600 || echo 0)"; then
-    R_STATUS=skipped; R_SUMMARY="Another program was installing software, so nothing was changed."
+    R_STATUS=skipped; R_SUMMARY="The package database is locked, so no packages were changed."
     bad "$R_SUMMARY"; return 2
   fi
   local fg bf; fg="$(free_gb)"; bf="$(boot_free_mb)"
@@ -418,7 +426,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   if ! run_logged sync pacman -Sy "${PACMAN_FLAGS[@]}"; then
     if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}" || rc=1; else rc=1; fi
     if [ "${rc:-0}" = 1 ]; then
-      R_STATUS=skipped; R_SUMMARY="Couldn't reach the update servers (no internet?), so nothing was changed."
+      R_STATUS=skipped; R_SUMMARY="Couldn't refresh the package database. No packages were installed."
       bad "$R_SUMMARY"; return 2
     fi
   fi
@@ -431,42 +439,34 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     # signing keys first: an outdated keyring makes every later download "invalid"
     local keys; keys="$(printf '%s\n' "$pending" | awk '{print $1}' | grep -Ex '(archlinux|cachyos)-keyring' | tr '\n' ' ')"
     if [ -n "$keys" ]; then
+      say "    taking a safety snapshot before the keyring update"
+      snapshot_for_update || return $?
       say "    updating the package signing keys first"
       # shellcheck disable=SC2086
       run_logged keyring pacman -S --needed "${PACMAN_FLAGS[@]}" $keys \
         || { R_STATUS=failed; R_SUMMARY="Couldn't update the package signing keys, so nothing else was changed."; bad "$R_SUMMARY"; return 1; }
     fi
 
-    step "3. Downloading (nothing is installed until everything is here)"
+    step "3. Downloading the remaining packages"
     if ! run_logged download pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}"; fi
       if ! run_logged download-retry pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
-        R_STATUS=skipped; R_SUMMARY="Some updates couldn't be downloaded, so nothing was changed. It will try again later."
-        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its safety signature check, so nothing was changed. This usually fixes itself within a day."
+        R_STATUS=skipped; R_SUMMARY="Some updates couldn't be downloaded. Prime will try again later."
+        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its signature check. Prime will try again later."
+        if [ -n "$keys" ]; then R_SUMMARY="$R_SUMMARY The package signing keys were already updated."; fi
         bad "$R_SUMMARY"; return 2
       fi
     fi
     ok "everything downloaded"
 
     step "4. Safety snapshot"
-    if can_snapshot; then
-      if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
-      else
-        R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
-        bad "$R_SUMMARY"; dim "check: sudo snapper -c root list"; return 1
-      fi
-    elif [ "$SNAPSHOTS" = require ]; then
-      R_STATUS=skipped; R_SUMMARY="Snapshots are required but this computer can't take one, so nothing was changed."
-      bad "$R_SUMMARY"; return 2
-    else
-      warn "no snapshot possible on this disk — continuing with every other safety check"
-    fi
+    if [ -z "$keys" ]; then snapshot_for_update || return $?; fi
 
     step "5. Installing — please keep the computer on"
     before_units="$(failed_units)"; before_state="$(pkg_state)"
     if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if [ "$(pkg_state)" = "$before_state" ]; then
-        R_STATUS=failed; R_SUMMARY="The update stopped before changing anything. Nothing was changed."
+        R_STATUS=failed; R_SUMMARY="The rest of the package update stopped before changing the installed package set."
         grep -q 'conflicting files\|are in conflict\|exists in filesystem' "$LOG" && R_SUMMARY="$R_SUMMARY Two packages want the same file — this usually needs a person (see the log)."
         bad "$R_SUMMARY"; dim "details: $LOG"; return 1
       fi
@@ -670,6 +670,8 @@ due_reason() { # prints why a run is due now, or returns 1
 
 cmd_cycle() {
   need_root; real_guard; test_guard; ensure_state
+  exec 9>"$STATE/apply.lock" || return 1
+  flock -n 9 || { say "another Prime update is running"; return 0; }
   [ "$POLICY" = off ] && { say "automatic updates are off"; return 0; }
   if [ -e "$STATE/PAUSED" ]; then
     local until; until="$(sget PAUSED)"
@@ -728,7 +730,9 @@ cmd_cycle() {
 }
 
 cmd_apply() {
-  need_root; real_guard; test_guard
+  need_root; real_guard; test_guard; ensure_state
+  exec 9>"$STATE/apply.lock" || return 1
+  flock -n 9 || { bad "Another Prime update is running. Try again when it finishes."; return 2; }
   local mode=nightly ensure="" extra=()
   while [ $# -gt 0 ]; do
     case "$1" in

@@ -740,6 +740,8 @@ def show_error_dialog(parent, title, message):
 # ─────────────────────────────────────────────────────────────────────────────
 class PrimeControl(Gtk.Window):
     TABS = ["Overview", "Performance", "Display", "Gaming", "Storage"]
+    SETTINGS_PAGES = {"Overview": "home", "Performance": "processor", "Display": "display",
+                      "Gaming": "gaming", "Storage": "storage"}
 
     def __init__(self, show=True, offscreen=False):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -752,6 +754,11 @@ class PrimeControl(Gtk.Window):
         hb.set_title("Prime Control")
         hb.set_subtitle("Hardware, Display, Gaming & Performance")
         hb.set_show_close_button(True)
+        settings = Gtk.Button.new_from_icon_name("preferences-system-symbolic", Gtk.IconSize.BUTTON)
+        settings.set_tooltip_text("Open this section in System Settings")
+        settings.get_accessible().set_name("Open System Settings")
+        settings.connect("clicked", self._open_settings)
+        hb.pack_end(settings)
         self.set_titlebar(hb)
 
         self.root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -813,6 +820,14 @@ class PrimeControl(Gtk.Window):
             return
         idx = row.get_index()
         self.stack.set_visible_child_name(self.TABS[idx])
+
+    def _open_settings(self, *_args):
+        page = self.SETTINGS_PAGES.get(self.stack.get_visible_child_name(), "home")
+        settings = os.path.join(os.path.dirname(os.path.realpath(__file__)), "prime-system-settings")
+        try:
+            subprocess.Popen([settings, "--page", page], start_new_session=True)
+        except OSError as exc:
+            show_error_dialog(self, "Could not open System Settings", str(exc))
 
     # ── Overview ───────────────────────────────────────────────────────────
     def _build_overview(self):

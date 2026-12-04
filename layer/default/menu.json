@@ -92,7 +92,7 @@
       "items": [
         {
           "id": "set.all",
-          "label": "All settings — Wi-Fi, sound, display, mouse, gaming, storage…",
+          "label": "All settings",
           "hint": "Super+I",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings"
@@ -123,14 +123,14 @@
           "label": "Theme — wallpaper, accent colour, text size",
           "hint": "Super+Shift+W",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-theme"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page appearance"
         },
         {
           "id": "set.text",
           "label": "Text size",
           "hint": "one size for the whole desktop",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-theme --text"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page accessibility"
         },
         {
           "id": "set.saver",
@@ -144,20 +144,20 @@
           "label": "Displays",
           "hint": "arrange screens, resolution, refresh rate, and scale (make everything bigger)",
           "kind": "run",
-          "cmd": "exec nwg-displays"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page display"
         },
         {
           "id": "set.network",
           "label": "Wi-Fi & network",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-wifi",
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page network",
           "hint": "join a network, turn Wi-Fi on or off"
         },
         {
           "id": "set.bluetooth",
           "label": "Bluetooth",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-bluetooth",
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page bluetooth",
           "hint": "connect headphones, mice, speakers"
         },
         {
@@ -165,28 +165,28 @@
           "label": "Sound",
           "hint": "speakers, headphones, microphone",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-sound"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page sound"
         },
         {
           "id": "set.keyboard",
           "label": "Keyboard layout",
           "hint": "languages — Super+Ctrl+Space switches",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-keyboard"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page keyboard"
         },
         {
           "id": "set.power",
-          "label": "Power mode",
+          "label": "Power & Battery",
           "hint": "battery saver · balanced · performance",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-power-profile"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page power"
         },
         {
           "id": "set.printers",
           "label": "Printers",
           "hint": "add a printer, see what's printing",
           "kind": "run",
-          "cmd": "exec system-config-printer"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page printers"
         },
         {
           "id": "set.netadv",
@@ -200,7 +200,7 @@
           "label": "Default apps",
           "hint": "browser and file manager",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-default-apps"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-system-settings --page apps"
         },
         {
           "id": "set.store",
@@ -272,7 +272,7 @@
         },
         {
           "id": "tog.power",
-          "label": "Power mode",
+          "label": "Power & Battery",
           "hint": "battery saver · balanced · performance",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-power-profile"

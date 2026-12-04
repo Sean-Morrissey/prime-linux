@@ -408,7 +408,7 @@ else
 fi
 if [ -e /var/lib/pacman/db.lck ] && ! pgrep -x 'pacman|paru|yay|pamac|packagekitd' >/dev/null; then
     [ $(( $(date +%s) - $(stat -c %Y /var/lib/pacman/db.lck) )) -gt 600 ] \
-        && { bad "An update that crashed left a lock behind — Update everything clears it safely"; need_update=1; }
+        && bad "The package database is still locked — check for an active package manager before recovering the lock"
 fi
 pn="$(find /etc -name '*.pacnew' 2>/dev/null | wc -l)"
 [ "$pn" -gt 0 ] && tip "$pn settings file(s) have a newer version from an update (*.pacnew) — not urgent; compare with: sudo DIFFPROG=meld pacdiff"

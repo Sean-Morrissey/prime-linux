@@ -58,12 +58,15 @@ ck "a filling disk is a tip"                    "doc | grep -q 'getting full (7 
 rm -f "$FIX/df"
 
 : > "$FIX/notified"; printf 'cups.service loaded failed failed CUPS\nprime-x.service loaded failed failed X\n' > "$FIX/failed-user"
-doc --daily >/dev/null; first=$(notes)
+doc --daily >/dev/null
+for ((i=0; i<50 && $(notes)==0; i++)); do sleep 0.02; done
+first=$(notes)
 ck "the daily check tells you about a problem"  "[ $first -ge 1 ]"
 doc --daily >/dev/null
 ck "…and stays quiet the next day if nothing changed" "[ \$(notes) = $first ]"
 printf 'prime-y.service loaded failed failed Y\n' >> "$FIX/failed-user"
 doc --daily >/dev/null
+for ((i=0; i<50 && $(notes)==first; i++)); do sleep 0.02; done
 ck "…but speaks up when something new goes wrong" "[ \$(notes) -gt $first ]"
 ck "the timer is part of the desktop session"   "grep -q prime-checkup.timer $L/systemd/prime-session.target && grep -q 'prime-doctor --daily' $L/systemd/prime-checkup.service"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

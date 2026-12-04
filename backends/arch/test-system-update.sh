@@ -92,7 +92,7 @@ world night; eng cycle
 check "cycle exits cleanly" 0 "$rc"
 check "packages installed once" 1 "$(installed)"
 order="$(grep -oE 'pacman -Sy |pacman -S --needed|pacman -Suw|snapper|pacman -Su --needed' "$FAKE/calls" | tr '\n' ',' )"
-check "order: sync, keyring, download, snapshot, install" "pacman -Sy ,pacman -S --needed,pacman -Suw,snapper,pacman -Su --needed," "$order"
+check "order: sync, snapshot, keyring, download, install" "pacman -Sy ,snapper,pacman -S --needed,pacman -Suw,pacman -Su --needed," "$order"
 has "keyring packages updated on their own first" "pacman -S --needed .*archlinux-keyring" "$FAKE/calls"
 check "result recorded" ok "$(status_of)"
 has "restart advised (new kernel)" '"restart": "yes"' "$W/state/last-run.json"
@@ -140,17 +140,25 @@ world sec-old; sed -i 's/^POLICY=.*/POLICY=security/' "$W/updates.conf"; echo $(
 check "security, 40 days since the last update: full update anyway" 1 "$(installed)"
 
 section "8. a download fails → nothing installed, no snapshot, mirrors refreshed, retried later"
-world dl; touch "$FAKE/fail_download"; eng cycle
+world dl; sed -i '/^archlinux-keyring /d' "$FAKE/pending"; touch "$FAKE/fail_download"; eng cycle
 check "nothing installed" 0 "$(installed)"
 hasnt "no snapshot taken for nothing" "snapper" "$FAKE/calls"
 has "faster mirrors picked" "cachyos-rate-mirrors" "$FAKE/calls"
-check "result: skipped (machine untouched)" skipped "$(status_of)"
+check "result: skipped" skipped "$(status_of)"
 check "not counted as a failure" "" "$(cat "$W/state/failcount" 2>/dev/null)"
+
+world key-download; touch "$FAKE/fail_download"; eng cycle
+has "keyring update is disclosed when downloads fail" "signing keys were already updated" "$W/out"
+fake snapper 'exit 1'
+world key-no-snapshot; eng cycle
+check "snapshot failure aborts the update" failed "$(status_of)"
+hasnt "snapshot failure prevents keyring installation" "pacman -S --needed" "$FAKE/calls"
+fake snapper 'echo 42'
 
 section "9. install fails before changing anything → failure counted; stops after FAIL_LIMIT"
 world inst; touch "$FAKE/fail_install"; eng cycle
 check "result: failed" failed "$(status_of)"; check "failure count 1" 1 "$(cat "$W/state/failcount")"
-has "plain words: nothing was changed" "Nothing was changed" "$W/state/last-run.json"
+has "plain words: remaining packages stayed unchanged" "stopped before changing the installed package set" "$W/state/last-run.json"
 echo 0 > "$W/state/last-attempt"; eng cycle; check "failure count 2" 2 "$(cat "$W/state/failcount")"
 echo 0 > "$W/state/last-attempt"; : > "$FAKE/calls"; eng cycle
 has "third night: stops and waits for a person" "waiting for a person" "$W/out"
@@ -180,9 +188,19 @@ has "tried restarting it" "systemctl restart bluetooth.service" "$FAKE/calls"
 fake systemctl '[ "${1:-}" = --failed ] && { cat "$FAKE/failed" 2>/dev/null; exit 0; }; exit 1'
 
 section "13. manual run (prime-update) and safety refusals"
-world manual; HOUR=14; fact away_minutes=0; touch "$W/db.lck"; eng apply --manual
+world locked; HOUR=14; touch "$W/db.lck"; eng apply --manual
+check "manual run skips an ambiguous lock" 2 "$rc"
+check "ambiguous lock stays in place" yes "$(test -f "$W/db.lck" && echo yes)"
+check "ambiguous lock prevents installation" 0 "$(installed)"
+world concurrent; HOUR=14
+{
+  flock -n 9
+  eng apply --manual
+  check "a simultaneous Prime update is skipped" 2 "$rc"
+  has "a simultaneous Prime update is explained" "Another Prime update is running" "$W/out"
+} 9>"$W/state/apply.lock"
+world manual; HOUR=14; fact away_minutes=0; eng apply --manual
 check "manual run installs even while you work" 1 "$(installed)"
-has "removed a lock left by a crash" "leftover lock" "$W/out"
 has "machine-readable result for prime-update" "RESULT ok" "$W/out"
 world guard; ALLOW=no eng cycle
 check "without the consent flag: refuses (exit 3)" 3 "$rc"

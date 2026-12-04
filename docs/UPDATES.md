@@ -1,5 +1,11 @@
 # How Prime updates the machine
 
+On an existing CachyOS installation, Prime uses the package updater described
+in [Updates and safety](UPDATES-AND-SAFETY.md). That updater runs through
+`prime-system-update.timer`, records what happened, and asks you to restart
+when needed. The automatic restart and boot rollback described below belong to
+the image-based build.
+
 Written for the person using the computer, not for the person who built it. The
 short version: **you never update this thing.** It updates itself every three days,
 at a moment that costs you nothing, and if the new version is broken it puts itself

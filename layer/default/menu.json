@@ -238,9 +238,10 @@
       "items": [
         {
           "id": "tog.menu",
-          "label": "All switches, with what's on now",
+          "label": "Quick Settings",
+          "hint": "Super+Shift+A",
           "kind": "run",
-          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-toggle menu"
+          "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-quick-settings"
         },
         {
           "id": "tog.night",

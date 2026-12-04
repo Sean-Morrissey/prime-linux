@@ -83,6 +83,8 @@ jobs:
         run: bash tests/check-checkup.sh
       - name: Settings app (every page, mouse/keyboard toolbox, password change)
         run: bash tests/check-settings-app.sh
+      - name: Quick Settings reflects system state and unavailable hardware
+        run: GDK_BACKEND=x11 xvfb-run -a layer/bin/prime-quick-settings --selftest
       - name: Prime does everyday requests without AI; screenshots never ask first
         run: bash tests/check-prime-do.sh
       - name: Title bars rebuild themselves after a Hyprland update

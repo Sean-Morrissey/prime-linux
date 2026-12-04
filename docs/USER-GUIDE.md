@@ -152,7 +152,7 @@ Everything in this guide is also in Settings or Spotlight, so you never *need* a
   switch to it; right-click to pin or unpin it; the grid button opens Start.
 
 ### Settings
-- **Super+I** (or Start → **Settings**) opens one window for everything about the computer, like Settings on Windows or a Mac: Wi-Fi, Bluetooth, sound, displays, appearance, notifications, power and battery, mouse and touchpad, keyboard, processor, graphics, storage, gaming, the AI assistant, apps, updates, privacy and security, date and time, language, your account and password, accessibility, and About & Help. Type in the search box to find a setting.
+- **Super+I** (or Start → **Settings**) opens Settings Home. The Home cards take you to common controls for the desktop, connections, apps and maintenance. Press **Ctrl+F** to find a setting by what you want to change, such as **refresh rate**, **touchpad** or **firewall**, then press **Enter** to open the best match.
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.
 - Mouse, keyboard, look and the other saved settings can be undone: About & Help → **Undo the last change made here**.
 

@@ -18,7 +18,7 @@ done
 ck "every Prime tool Settings opens is in layer/bin${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
 ck "the pack tools it uses are in their packs" \
    "[ -x '$REPO/layer/addons/gaming/bin/prime-gaming' ] && [ -x '$REPO/layer/addons/ai/bin/prime-ai-setup' ]"
-ck "lists 22 pages, each with search words" \
+ck "lists the Settings pages with search words" \
    "[ \$(python3 '$APP' --list-pages | awk -F'\t' 'NF==3 && \$3!=\"\"' | wc -l) -ge 22 ]"
 ck "an unknown page is refused, not opened blank" "! python3 '$APP' --page nope"
 ck "mouse, keyboard, processor, graphics, storage, gaming and AI pages exist" \
@@ -80,7 +80,7 @@ ck "it's in the app list as Settings"        "grep -q '^Name=Settings$' '$REPO/l
 PY="${PRIME_TEST_PY:-python3}"
 if "$PY" -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1')" 2>/dev/null && command -v xvfb-run >/dev/null; then
     HOME="$H" PRIME_SETTINGS_DRY=1 timeout 120 xvfb-run -a "$PY" "$APP" --selftest > "$T/st" 2>&1
-    ck "all 22 pages build, search finds Mouse & Touchpad" "grep -q '^0 failure' '$T/st' && [ \$(grep -c '  PASS  ' '$T/st') -ge 23 ]"
+    ck "all pages build, Home navigation and search work" "grep -q '^0 failure' '$T/st' && [ \$(grep -c '  PASS  ' '$T/st') -ge 23 ]"
     grep -q '^0 failure' "$T/st" || grep -E 'FAIL|Error|Traceback' "$T/st" | head -20
 else
     echo "  SKIP  page build (no GTK 4 / libadwaita / Xvfb here)"

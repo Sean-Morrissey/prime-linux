@@ -19,6 +19,9 @@
 #   prime-theme --set-wall <file>   set a wallpaper without asking
 #   prime-theme --set-accent <hex>  set an accent without asking (e.g. 60a5fa)
 #   prime-theme --set-text <size>   small | default | large | larger
+#   prime-theme --studio-state      read appearance and recovery availability
+#   prime-theme --studio-apply <wallpaper> <hex> <size>   apply together
+#   prime-theme --studio-restore    restore the previous appearance
 #   prime-theme --apply             regenerate the theme files (installer, update)
 #
 # Wallpapers come from Prime Linux's own set and from ~/Pictures/Wallpapers —
@@ -28,11 +31,25 @@ BIN="$(dirname "$(readlink -f "$0")")"
 LAYER="$(readlink -f "$BIN/..")"
 STATE="$HOME/.config/prime/theme.conf"
 OUT="$HOME/.config/prime/theme"
+PREVIOUS="$HOME/.config/prime/theme.previous.json"
 WALLDIRS=("$LAYER/wallpapers" "$HOME/Pictures/Wallpapers")
 
 WALL="$LAYER/wallpapers/prime-tide.jpg"; ACCENT="60a5fa"; TEXT="default"
-[ -f "$STATE" ] && . "$STATE"
-[ -f "$WALL" ] || WALL="$(ls "$LAYER"/wallpapers/*.jpg 2>/dev/null | head -1)"
+read_theme() {
+  [ ! -f "$STATE" ] || . "$STATE"
+  [ -f "$WALL" ] || WALL="$(ls "$LAYER"/wallpapers/*.jpg 2>/dev/null | head -1)"
+}
+read_theme
+theme_lock() {
+  mkdir -p "$(dirname "$STATE")" || return 1
+  exec 9>"$STATE.lock" || return 1
+  flock -n 9 || { echo "Another appearance change is in progress." >&2; return 1; }
+  read_theme
+}
+with_theme_lock() (
+  theme_lock || return 1
+  "$@"
+)
 
 # text size → the base point size; every other size is a multiple of it
 TEXT_NAMES=(small default large larger)
@@ -42,7 +59,16 @@ base_pt() { case "$1" in small) echo 9;; large) echo 11.5;; larger) echo 13;; *)
 size()  { awk -v b="$(base_pt "$TEXT")" -v k="$1" 'BEGIN { s = sprintf("%.1f", b * k / 10); sub(/\.0$/, "", s); print s }'; }
 isize() { awk -v b="$(base_pt "$TEXT")" -v k="$1" 'BEGIN { printf "%d", b * k / 10 + 0.5 }'; }
 
-save()   { mkdir -p "$(dirname "$STATE")"; printf 'WALL=%q\nACCENT=%s\nTEXT=%s\n' "$WALL" "$ACCENT" "$TEXT" > "$STATE"; }
+save() {
+  local tmp
+  mkdir -p "$(dirname "$STATE")" || return 1
+  tmp="$(mktemp "$STATE.XXXXXX")" || return 1
+  if printf 'WALL=%q\nACCENT=%s\nTEXT=%s\n' "$WALL" "$ACCENT" "$TEXT" > "$tmp" && mv -f -- "$tmp" "$STATE"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
 notify() { notify-send -a Prime -t 4000 ${2:+-i "$2"} "Theme" "$1" >/dev/null 2>&1 || true; }
 # only touch the running desktop when this is the real session's own home —
 # never from a test or a second HOME (that once swapped a live wallpaper)
@@ -53,13 +79,13 @@ live()   { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${PRIME_NO_LIVE:-}
 generate() {
   local a="$ACCENT" r g b
   r=$((16#${a:0:2})); g=$((16#${a:2:2})); b=$((16#${a:4:2}))
-  mkdir -p "$OUT"
+  mkdir -p "$OUT" || return 1
 
-  cat > "$OUT/colors.css" <<EOF
+  cat > "$OUT/colors.css" <<EOF || return 1
 /* written by prime-theme — change it with Super+Shift+W */
 @define-color accent #$a;
 EOF
-  cat > "$OUT/colors.rasi" <<EOF
+  cat > "$OUT/colors.rasi" <<EOF || return 1
 /* written by prime-theme */
 * {
     fg-accent:    #$a;
@@ -68,7 +94,7 @@ EOF
 }
 EOF
   # every rofi font, as a step on the one text-size ladder (menus, pickers)
-  cat > "$OUT/fonts.rasi" <<EOF
+  cat > "$OUT/fonts.rasi" <<EOF || return 1
 /* written by prime-theme from the text size ($TEXT) — change it in Theme → Text size */
 * {
     prime-font-s:        "Inter $(size 11)";
@@ -82,7 +108,7 @@ EOF
     prime-font-mono-s:   "JetBrainsMono Nerd Font $(size 10)";
 }
 EOF
-  cat > "$OUT/hyprland.conf" <<EOF
+  cat > "$OUT/hyprland.conf" <<EOF || return 1
 # written by prime-theme
 \$accent = rgb($a)
 \$accent_border = rgba(${a}66)
@@ -91,13 +117,13 @@ EOF
   # window layout (Settings → Appearance → Window layout): free = new windows float and
   # open centred, like a Mac or Windows (the default); tidy = Hyprland tiles them
   if [ "$(jq -r '.settings.window_layout // "free"' "$HOME/.config/prime/settings.json" 2>/dev/null || echo free)" != tidy ]; then
-    cat >> "$OUT/hyprland.conf" <<EOF
+    cat >> "$OUT/hyprland.conf" <<EOF || return 1
 # window layout: free — Settings → Appearance → Window layout switches to tidy (tiled)
 windowrule = float on, match:class .*
 windowrule = center on, match:class .*
 EOF
   fi
-  cat > "$OUT/hyprlock.conf" <<EOF
+  cat > "$OUT/hyprlock.conf" <<EOF || return 1
 # written by prime-theme
 \$wallpaper = $WALL
 \$accent = rgb($r, $g, $b)
@@ -107,7 +133,7 @@ EOF
 \$prime_font_hint = $(isize 12)
 EOF
   # hyprpaper 0.8+ syntax (it ignores the old "preload =" / "wallpaper = ,path" lines)
-  cat > "$OUT/hyprpaper.conf" <<EOF
+  cat > "$OUT/hyprpaper.conf" <<EOF || return 1
 # written by prime-theme
 splash = false
 wallpaper {
@@ -116,7 +142,7 @@ wallpaper {
     fit_mode = cover
 }
 EOF
-  cat > "$OUT/kitty.conf" <<EOF
+  cat > "$OUT/kitty.conf" <<EOF || return 1
 # written by prime-theme
 cursor               #$a
 selection_background #$a
@@ -129,7 +155,7 @@ font_size            $(size 12)
 shell                "$LAYER/bin/prime-terminal-shell"
 EOF
   # the emblem in the accent colour: bar logo, lock screen, notifications, app icon
-  sed "s/#f87171/#$a/g" "$LAYER/branding/mark.svg" > "$OUT/mark.svg"
+  sed "s/#f87171/#$a/g" "$LAYER/branding/mark.svg" > "$OUT/mark.svg" || return 1
   magick -background none -density 384 "$OUT/mark.svg" -resize 256x256 "$OUT/mark.png" 2>/dev/null || true
   local icons="$HOME/.local/share/icons/hicolor/scalable/apps"
   mkdir -p "$icons" && cp "$OUT/mark.svg" "$icons/prime-linux.svg"
@@ -144,7 +170,7 @@ EOF
 
   # Prime's own GTK 4 windows (Settings, Welcome): the exact accent and the same
   # blue-black surfaces as Start, Spotlight and the menus — not libadwaita's grey
-  cat > "$OUT/adw.css" <<EOF
+  cat > "$OUT/adw.css" <<EOF || return 1
 /* written by prime-theme — loaded by Prime's GTK 4 windows */
 @define-color accent_color #$a;
 @define-color accent_bg_color #$a;
@@ -162,7 +188,7 @@ EOF
 @define-color popover_bg_color #14141a;
 EOF
   # the dock (prime-dock → nwg-dock-hyprland): the same glass as the bar and menus
-  cat > "$OUT/dock.css" <<EOF
+  cat > "$OUT/dock.css" <<EOF || return 1
 /* written by prime-theme — the dock at the bottom of the screen */
 window { background: transparent; }
 #box {
@@ -193,7 +219,7 @@ button:focus { box-shadow: inset 0 0 0 2px rgba($r, $g, $b, 0.85); }
 /* an open app has a small accent bar under it, like the dot on a Mac */
 #active { border-bottom: 3px solid rgba($r, $g, $b, 0.90); border-radius: 10px 10px 6px 6px; }
 EOF
-  cat > "$OUT/swaync.css" <<EOF
+  cat > "$OUT/swaync.css" <<EOF || return 1
 @import url("file://$OUT/colors.css");
 @import url("file://$LAYER/default/swaync/style.css");
 EOF
@@ -244,14 +270,101 @@ apply_wall() {
   hyprctl hyprpaper unload unused >/dev/null 2>&1
 }
 
-set_wall()   { [ -f "$1" ] || { echo "no such file: $1" >&2; return 1; }
-               WALL="$(readlink -f "$1")"; save; generate; apply_wall; }
-set_text()   { local t="${1,,}" n
-               for n in "${TEXT_NAMES[@]}"; do [ "$n" = "$t" ] && { TEXT="$t"; save; generate; reload_live; return 0; }; done
+write_wall() { [ -f "$1" ] || { echo "no such file: $1" >&2; return 1; }
+               WALL="$(readlink -f "$1")"; save && generate && apply_wall; }
+write_text() { local t="${1,,}" n
+               for n in "${TEXT_NAMES[@]}"; do [ "$n" = "$t" ] && { TEXT="$t"; save && generate && reload_live 9>&-; return $?; }; done
                echo "not a text size: $1 (small, default, large or larger)" >&2; return 1; }
-set_accent() { local n="${1#\#}"; n="${n,,}"
+write_accent() { local n="${1#\#}"; n="${n,,}"
                [[ "$n" =~ ^[0-9a-f]{6}$ ]] || { echo "not a colour: $1 (use 6 hex digits)" >&2; return 1; }
-               ACCENT="$n"; save; generate; reload_live; }
+               ACCENT="$n"; save && generate && reload_live 9>&-; }
+
+set_wall()   { with_theme_lock write_wall "$@" && read_theme; }
+set_text()   { with_theme_lock write_text "$@" && read_theme; }
+set_accent() { with_theme_lock write_accent "$@" && read_theme; }
+regenerate() { save && generate; }
+
+studio_state() {
+  python3 - "$WALL" "$ACCENT" "$TEXT" "$PREVIOUS" <<'PYTHON'
+import json
+import sys
+try:
+    with open(sys.argv[4], encoding="utf-8") as source:
+        history = json.load(source)
+except (OSError, ValueError):
+    history = {}
+if not isinstance(history, dict):
+    history = {}
+print(json.dumps({"wallpaper": sys.argv[1], "accent": sys.argv[2],
+                  "text": sys.argv[3], "previous": bool(history.get("previous")),
+                  "original": history.get("original")}))
+PYTHON
+}
+
+studio_apply() (
+  local wallpaper="${1:-}" accent="${2:-}" text="${3:-}"
+  local old_wall old_accent old_text previous_tmp
+  theme_lock || return 1
+  if [ "$wallpaper" = --restore ]; then
+    local -a previous
+    mapfile -d '' -t previous < <(studio_previous)
+    [ "${#previous[@]}" = 3 ] || { echo "No previous appearance is available." >&2; return 1; }
+    wallpaper="${previous[0]}"; accent="${previous[1]}"; text="${previous[2]}"
+  fi
+  [[ -f "$wallpaper" && -r "$wallpaper" ]] || { echo "Choose a wallpaper that still exists." >&2; return 1; }
+  wallpaper="$(readlink -f -- "$wallpaper")" || return 1
+  case "$wallpaper" in *$'\n'*|*$'\r'*|*,*|*'#'*|*'$'*) echo "Choose an image with a simpler file name." >&2; return 1 ;; esac
+  accent="${accent,,}"
+  [[ "$accent" =~ ^[0-9a-f]{6}$ ]] || { echo "Choose a six-digit accent colour." >&2; return 1; }
+  case "$text" in small|default|large|larger) ;; *) echo "Choose one of the four text sizes." >&2; return 1 ;; esac
+  [ "$WALL" != "$wallpaper" ] || [ "$ACCENT" != "$accent" ] || [ "$TEXT" != "$text" ] || return 0
+  old_wall="$WALL"; old_accent="$ACCENT"; old_text="$TEXT"
+  previous_tmp="$(mktemp "$PREVIOUS.XXXXXX")" || return 1
+  trap 'rm -f -- "$previous_tmp"' EXIT
+  python3 - "$PREVIOUS" "$old_wall" "$old_accent" "$old_text" > "$previous_tmp" <<'PYTHON' || return 1
+import json
+import sys
+
+previous = sys.argv[2:]
+original = previous
+try:
+    with open(sys.argv[1], encoding="utf-8") as source:
+        saved = json.load(source).get("original")
+    if isinstance(saved, list) and len(saved) == 3 and all(isinstance(v, str) for v in saved):
+        original = saved
+except (AttributeError, OSError, ValueError):
+    pass
+print(json.dumps({"original": original, "previous": previous}))
+PYTHON
+  WALL="$wallpaper"; ACCENT="$accent"; TEXT="$text"
+  if ! save || ! generate || ! mv -f -- "$previous_tmp" "$PREVIOUS"; then
+    WALL="$old_wall"; ACCENT="$old_accent"; TEXT="$old_text"
+    if save && generate; then
+      echo "Prime could not save that look. The previous settings were restored." >&2
+    else
+      echo "Prime could not save or restore the appearance files. Open Check and fix for help." >&2
+    fi
+    return 1
+  fi
+  apply_wall
+  reload_live 9>&-
+  return 0
+)
+
+studio_previous() {
+  python3 - "$PREVIOUS" <<'PYTHON'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as source:
+        values = json.load(source).get("previous")
+    if isinstance(values, list) and len(values) == 3 and all(isinstance(v, str) and "\0" not in v for v in values):
+        sys.stdout.write("\0".join(values) + "\0")
+except (AttributeError, OSError, ValueError):
+    pass
+PYTHON
+}
 
 # the most vivid colour in the wallpaper that is still readable on dark glass
 wall_accent() {
@@ -330,7 +443,10 @@ pick_text() {
 }
 
 case "${1:-}" in
-  --apply)      save; generate ;;
+  --apply)      with_theme_lock regenerate ;;
+  --studio-state) studio_state ;;
+  --studio-apply)   [ "$#" = 4 ] && studio_apply "$2" "$3" "$4" ;;
+  --studio-restore) studio_apply --restore ;;
   --set-text)   set_text "${2:?size}" ;;
   --text)       pick_text ;;
   --set-wall)   set_wall "${2:?file}" ;;

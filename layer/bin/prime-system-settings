@@ -565,7 +565,7 @@ PAGES = [
     ("bluetooth", "Bluetooth", "bluetooth-symbolic", "headphones mouse speaker pair devices"),
     ("sound", "Sound", "audio-volume-high-symbolic", "volume speakers headphones microphone mute output input hdmi headset mode per app mixer"),
     ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light refresh rate hz screenshot snip print capture"),
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme wallpaper background accent colour color dark text size corners animations window layout tiling tile float floating tidy"),
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent colour color dark text size corners animations window layout tiling tile float floating tidy"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
     ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop"),
     ("camera", "Camera & Microphone", "camera-web-symbolic", "camera webcam microphone mic test check call video meeting zoom teams meet discord"),
@@ -592,10 +592,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
 
     CSS = """
     .settings-sidebar row { padding: 2px 0; }
+    .appearance-preview { border-radius: 14px; background: #101218; }
     .settings-home-card {
         padding: 16px;
         border-radius: 14px;
@@ -810,7 +813,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g.add(r)
         return r
 
-    def background(win, work, yes, no="That didn't work", refresh=True):
+    def background(win, work, yes, no="That didn't work", refresh=True, on_complete=None):
         """Run a slow change (connecting, adding a printer) without freezing the window;
         say how it went, then show the page again."""
         win.toast("Working on it…")
@@ -824,6 +827,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 win.toast(yes if good else f"{no}{' — ' + why[:120] if why else ''}")
                 if refresh:
                     win.refresh()
+                if on_complete is not None:
+                    on_complete(good)
                 return False
             GLib.idle_add(report)
         threading.Thread(target=run, daemon=True).start()
@@ -1314,15 +1319,207 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g4, "Pick a colour from the screen", "Copies its code (Super+Shift+C)", ["prime-colour"], "Pick")
         return page
 
+    def appearance_studio(win, page):
+        theme_tool = os.path.join(BIN, "prime-theme")
+        try:
+            original = json.loads(sh(theme_tool, "--studio-state"))
+        except ValueError:
+            group(page, "Appearance Studio", "Could not read the current appearance.")
+            return
+
+        draft = dict(original)
+        presets = [
+            ("Tide", "prime-tide.jpg", "60a5fa"),
+            ("Aurora", "prime-aurora.jpg", "34d399"),
+            ("Ember", "prime-ember.jpg", "fb923c"),
+        ]
+        g = group(page, "Appearance Studio", "Changes stay in the preview until you select Apply.")
+        preview = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN)
+        preview.add_css_class("appearance-preview")
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+        preview.set_child(picture)
+        scene = Gtk.DrawingArea()
+        scene.update_property([Gtk.AccessibleProperty.LABEL], ["Desktop preview with bar, Start, notifications and dock"])
+        preview.add_overlay(scene)
+        frame = Gtk.AspectFrame(ratio=2.52, obey_child=False, child=preview)
+        frame.set_size_request(-1, 216)
+        g.add(frame)
+        g = group(page)
+
+        def draw(_area, cr, width, height):
+            if width < 1 or height < 1:
+                return
+            sx, sy = width / 600, height / 238
+            cr.scale(sx, sy)
+            colour = draft.get("accent", "60a5fa")
+            accent = [int(colour[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            scale = {"small": 0.9, "default": 1, "large": 1.15, "larger": 1.3}.get(draft.get("text"), 1)
+
+            def panel(x, y, w, h, radius=10, alpha=0.92):
+                cr.new_sub_path()
+                for cx, cy, start in ((x + w - radius, y + radius, -90), (x + w - radius, y + h - radius, 0),
+                                      (x + radius, y + h - radius, 90), (x + radius, y + radius, 180)):
+                    cr.arc(cx, cy, radius, start * 0.01745329252, (start + 90) * 0.01745329252)
+                cr.close_path()
+                cr.set_source_rgba(0.06, 0.06, 0.08, alpha)
+                cr.fill()
+
+            def label(x, y, value, w, muted=False, coloured=False, size=12):
+                text = PangoCairo.create_layout(cr)
+                text.set_text(value, -1)
+                font = Pango.FontDescription.from_string("Inter")
+                font.set_absolute_size(int(size * scale * Pango.SCALE))
+                text.set_font_description(font)
+                text.set_width(int(w * Pango.SCALE))
+                text.set_ellipsize(Pango.EllipsizeMode.END)
+                cr.set_source_rgb(*(accent if coloured else (0.68, 0.68, 0.72) if muted else (0.94, 0.94, 0.96)))
+                cr.move_to(x, y)
+                PangoCairo.show_layout(cr, text)
+
+            cr.set_source_rgba(0.03, 0.04, 0.07, 0.22)
+            cr.paint()
+            panel(14, 12, 572, 26, radius=8)
+            label(25, 18, "Prime", 90, coloured=True)
+            label(267, 18, "Friday · 9:41", 115)
+            label(496, 18, "Quick Settings", 84)
+            panel(22, 48, 222, 124)
+            label(35, 59, "Start", 185, size=14)
+            panel(34, 83, 197, 25, radius=6, alpha=0.75)
+            label(44, 88, "Find an app or setting", 181, muted=True)
+            for y, title in ((115, "Files"), (134, "Settings")):
+                label(44, y, "●", 14, coloured=True)
+                label(64, y, title, 144)
+            panel(355, 48, 224, 67)
+            label(369, 58, "Updates", 195, coloured=True)
+            label(369, 79, "You’re up to date", 195)
+            panel(194, 188, 212, 36)
+            for x, name in ((210, "Files"), (267, "Web"), (323, "Settings")):
+                label(x, 198, name, 76)
+                cr.set_source_rgb(*accent)
+                cr.arc(x + 9, 217, 2, 0, 6.283185307)
+                cr.fill()
+
+        scene.set_draw_func(draw)
+        wallpaper_row = Adw.ActionRow(title="Wallpaper", use_markup=False)
+        choose = Gtk.Button(label="Browse…", valign=Gtk.Align.CENTER)
+        wallpaper_row.add_suffix(choose)
+        wallpaper_row.set_activatable_widget(choose)
+        g.add(wallpaper_row)
+        original_accent = original["accent"]
+        accents = list(ACCENTS)
+        pinned = original.get("original")
+        if not (isinstance(pinned, list) and len(pinned) == 3 and all(isinstance(v, str) for v in pinned)
+                and re.fullmatch(r"[0-9a-f]{6}", pinned[1]) and pinned[2] in dict(TEXT_SIZES).values()):
+            pinned = [original["wallpaper"], original_accent, original["text"]]
+        for value in (original_accent, pinned[1]):
+            if value not in dict(accents).values():
+                accents.append((f"Custom · #{value}", value))
+        syncing = False
+        current_wallpaper = None
+
+        def update_preview():
+            nonlocal current_wallpaper
+            path = draft["wallpaper"]
+            if path != current_wallpaper:
+                try:
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 960, 600, True)
+                    pixels = Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
+                    texture = Gdk.MemoryTexture.new(pixbuf.get_width(), pixbuf.get_height(), pixels,
+                                                    pixbuf.read_pixel_bytes(), pixbuf.get_rowstride())
+                    picture.set_paintable(texture)
+                except GLib.Error:
+                    picture.set_paintable(None)
+                current_wallpaper = path
+            wallpaper_row.set_subtitle(os.path.basename(path) or "Unavailable")
+            scene.queue_draw()
+            dirty = any(draft[key] != original[key] for key in ("wallpaper", "accent", "text"))
+            apply_button.set_sensitive(dirty)
+            cancel_button.set_sensitive(dirty)
+
+        def changed(key, value):
+            if not syncing:
+                draft[key] = value
+                update_preview()
+            return True, ""
+
+        accent_row = choice(win, g, "Accent colour", "", accents, original_accent,
+                            lambda value: changed("accent", value))
+        size_row = choice(win, g, "Text size", "", TEXT_SIZES, original["text"],
+                          lambda value: changed("text", value))
+
+        def pick(path):
+            if not path:
+                return
+            try:
+                GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 32, 32, True)
+            except GLib.Error:
+                win.toast("Choose a readable image for the wallpaper.")
+            else:
+                changed("wallpaper", path)
+
+        choose.connect("clicked", lambda *_: pick_file(win, "Choose a wallpaper", pick))
+
+        def choose_look(wallpaper, accent, text):
+            nonlocal syncing
+            draft.update(wallpaper=wallpaper, accent=accent, text=text)
+            syncing = True
+            accent_row.set_selected(next(i for i, (_, value) in enumerate(accents) if value == accent))
+            size_row.set_selected(next(i for i, (_, value) in enumerate(TEXT_SIZES) if value == text))
+            syncing = False
+            update_preview()
+
+        preset_looks = {name: (os.path.join(LAYER, "wallpapers", wallpaper), accent)
+                        for name, wallpaper, accent in presets}
+
+        def choose_preset(name):
+            if name == "Current look":
+                choose_look(original["wallpaper"], original_accent, original["text"])
+            elif name == "Original look":
+                choose_look(*pinned)
+            else:
+                choose_look(*preset_looks[name], draft["text"])
+            return True, ""
+
+        preset_row = choice(win, g, "Preset", "Preview a wallpaper and accent",
+                            [(name, name) for name in ("Current look", *preset_looks, "Original look")],
+                            "Current look", choose_preset)
+
+        def run_change(args, done_message):
+            g.set_sensitive(False)
+            def finished(success):
+                g.set_sensitive(True)
+                if success and win.content_view.get_content() is page:
+                    win.show("appearance")
+            background(win, lambda: act(theme_tool, *args), done_message,
+                       "Could not change the appearance", refresh=False, on_complete=finished)
+
+        controls = Adw.ActionRow(title="Desktop appearance")
+        cancel_button = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
+
+        def cancel(*_args):
+            preset_row.set_selected(0)
+            choose_preset("Current look")
+
+        cancel_button.connect("clicked", cancel)
+        controls.add_suffix(cancel_button)
+        apply_button = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER)
+        apply_button.add_css_class("suggested-action")
+        apply_button.connect("clicked", lambda *_: run_change(
+            ("--studio-apply", draft["wallpaper"], draft["accent"], draft["text"]), "Appearance applied"))
+        controls.add_suffix(apply_button)
+        g.add(controls)
+        recovery = Adw.ActionRow(title="Previous appearance")
+        restore = Gtk.Button(label="Restore previous", valign=Gtk.Align.CENTER, sensitive=original["previous"])
+        restore.connect("clicked", lambda *_: run_change(("--studio-restore",), "Previous appearance restored"))
+        recovery.add_suffix(restore)
+        g.add(recovery)
+        update_preview()
+
     def p_appearance(win):
         page = Adw.PreferencesPage()
-        th, st = theme_conf(), managed()
-        g = group(page, "Look")
-        opener(g, "Wallpaper", os.path.basename(th.get("WALL", "")) or "Prime's own", ["prime-theme", "--wallpaper"], "Choose")
-        choice(win, g, "Accent colour", "Used across the bar, menus, borders and the lock screen", ACCENTS, th.get("ACCENT", ""),
-               lambda h: done(ok("prime-theme", "--set-accent", h), "Accent colour changed"))
-        choice(win, g, "Text size", "One size for the whole desktop", TEXT_SIZES, th.get("TEXT", "default"),
-               lambda t: done(ok("prime-theme", "--set-text", t), "Text size changed"))
+        appearance_studio(win, page)
+        st = managed()
+        g = group(page, "Window behaviour")
         choice(win, g, "Window layout", "Free: windows float and open in the middle, like a Mac or Windows. "
                "Tidy: they sit side by side. Super+Shift+V flips one window either way.",
                [("Free (like a Mac or Windows)", "free"), ("Tidy (side by side)", "tidy")],
@@ -2016,21 +2213,39 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 fails.append(pid)
         win.show("home")
         home = win.built["home"]
-        def find_card(widget):
-            if isinstance(widget, Gtk.Button) and widget.has_css_class("settings-home-card"):
+        def find_widget(widget, matches):
+            if matches(widget):
                 return widget
             child = widget.get_first_child()
             while child:
-                card = find_card(child)
-                if card is not None:
-                    return card
+                match = find_widget(child, matches)
+                if match is not None:
+                    return match
                 child = child.get_next_sibling()
             return None
-        card = find_card(home)
+        card = find_widget(home, lambda w: isinstance(w, Gtk.Button) and w.has_css_class("settings-home-card"))
         if card is not None:
             card.emit("clicked")
         if win.list.get_selected_row().pid != "appearance":
             fails.append("home navigation")
+        appearance = win.built["appearance"]
+        preset_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Preset")
+        apply_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Apply")
+        cancel_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Cancel")
+        if all((preset_row, apply_button, cancel_button)):
+            initial = sh(os.path.join(BIN, "prime-theme"), "--studio-state")
+            preset_row.set_selected(3)   # Ember
+            if not apply_button.get_sensitive():
+                preset_row.set_selected(2)   # Aurora, if Ember is already applied
+            good = apply_button.get_sensitive()
+            cancel_button.emit("clicked")
+            good = good and not apply_button.get_sensitive() and preset_row.get_selected() == 0
+            good = good and sh(os.path.join(BIN, "prime-theme"), "--studio-state") == initial
+        else:
+            good = False
+        print(f"  {'PASS' if good else 'FAIL'}  Appearance preset preview and Cancel leave the saved theme alone")
+        if not good:
+            fails.append("appearance preview")
         win.search.set_text("sound")
         win.open_first_match()
         if win.list.get_selected_row().pid != "sound":

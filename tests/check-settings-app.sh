@@ -52,6 +52,23 @@ ck "a layout that isn't free or tidy is refused"         "run window_layout '\"s
 ck "windows are solid (no see-through unfocused windows)" "grep -q 'inactive_opacity = 1.0' '$REPO/layer/default/hypr/looknfeel.conf'"
 ck "games: tearing allowed and adaptive sync on"         "grep -q 'allow_tearing = true' '$REPO/layer/default/hypr/looknfeel.conf' && grep -q 'vrr = 2' '$REPO/layer/default/hypr/looknfeel.conf'"
 
+# ── Appearance Studio: one saved update, recovery, and an original preset ───
+theme_studio() { HOME="$H" PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 "$REPO/layer/bin/prime-theme" "$@"; }
+wall="$REPO/layer/wallpapers"
+ck "invalid Studio values leave the theme alone" \
+   'before="$(theme_studio --studio-state)"; ! theme_studio --studio-apply "$wall/prime-ember.jpg" invalid large && [ "$(theme_studio --studio-state)" = "$before" ]'
+ck "Studio applies wallpaper, accent and size together" \
+   'theme_studio --studio-apply "$wall/prime-ember.jpg" fb923c large &&
+    theme_studio --studio-state | jq -e ".accent == \"fb923c\" and .text == \"large\" and (.wallpaper | endswith(\"prime-ember.jpg\")) and .previous" &&
+    grep -q "#fb923c" "$H/.config/prime/theme/adw.css"'
+ck "a second Apply preserves the original preset and updates the previous look" \
+   'theme_studio --studio-apply "$wall/prime-aurora.jpg" 34d399 small &&
+    theme_studio --studio-state | jq -e ".original[1] == \"60a5fa\" and .original[2] == \"default\"" &&
+    jq -e ".previous[1] == \"fb923c\" and .previous[2] == \"large\"" "$H/.config/prime/theme.previous.json"'
+ck "Restore previous puts the complete last look back" \
+   'theme_studio --studio-restore &&
+    theme_studio --studio-state | jq -e ".accent == \"fb923c\" and .text == \"large\" and (.wallpaper | endswith(\"prime-ember.jpg\"))"'
+
 # ── password change: never on a command line, plain answers ───────────────
 cat > "$T/fakepasswd" <<'EOF'
 #!/usr/bin/env bash

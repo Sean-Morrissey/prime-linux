@@ -157,6 +157,7 @@ Click the Quick Settings icon in the top bar or press **Super+Shift+A**. Check o
 
 ### Settings
 - **Super+I** (or Start → **Settings**) opens Settings Home. The Home cards take you to common controls for the desktop, connections, apps and maintenance. Press **Ctrl+F** to find a setting by what you want to change, such as **refresh rate**, **touchpad** or **firewall**, then press **Enter** to open the best match. Start and Spotlight also find these Settings pages, so **refresh rate** takes you straight to Displays from any of the three search boxes.
+- **Settings → Appearance** previews a wallpaper, accent and text size together on a sample desktop. Choose a built-in preset or use **Browse** for your own picture. **Apply** saves all three choices, and **Cancel** resets the draft. **Restore previous** brings back the last look. The **Original look** preset keeps your starting wallpaper, accent and text size available after later changes.
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.
 - Mouse, keyboard, look and the other saved settings can be undone: About & Help → **Undo the last change made here**.
 

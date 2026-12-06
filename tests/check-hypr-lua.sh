@@ -64,12 +64,13 @@ O="$T/out"
 
 echo "== Prime's .conf files read through prime.lua"
 ck "every line is understood (no errors)"           "grep -qx 'errors=0' $O"
-ck "sections become dotted options"                 "grep -qF 'config({general.gaps_in=6})' $O"
+ck "sections become dotted options"                 "grep -qF 'config({general.gaps_in=4})' $O"
 ck "nested sections close properly"                 "grep -qF 'config({decoration.blur.size=8})' $O && grep -qF 'config({dwindle.preserve_split=true})' $O"
-ck "\$variables are filled in (theme accent)"       "grep -qF 'colors={1=\"rgba(ffffff44)\",2=\"rgba(d4d4d866)\"}' $O"
-ck "a gradient becomes colours + angle"             "grep -qF 'angle=45' $O"
+ck "\$variables are filled in (theme accent)"       "grep -qF 'general.col.active_border=\"rgba(d4d4d866)\"' $O"
 ck "hyphenated keys are renamed (tap-to-click)"     "grep -qF 'input.touchpad.tap_to_click=true' $O"
 ck "bindd → bind with description"                  "grep -qF 'bind(\"SUPER + Q\",{args={},dsp=\"window.close\"},{description=\"Close window\"})' $O"
+ck "Super+Space routes once to the deployed Spotlight" \
+   "test \"\$(grep -Fc 'bind(\"SUPER + space\",' $O)\" = 1 && grep -F 'bind(\"SUPER + space\",' $O | grep -Fq '/layer/bin/prime-spotlight'"
 ck "bind flags (e, l) → repeating, locked"          "grep -F 'XF86AudioRaiseVolume' $O | grep -q 'locked=true,repeating=true'"
 ck "mouse binds drag and resize"                    "grep -F 'mouse:272' $O | grep -q 'window.drag' && grep -F 'mouse:273' $O | grep -q 'window.resize'"
 ck "fullscreen 1 is maximise"                       "grep -F '\"SUPER + F\"' $O | grep -q 'mode=\"maximized\"'"
@@ -87,6 +88,14 @@ ck "monitors from monitors.conf"                    "grep -qF 'output=\"HDMI-A-1
 ck "keyboard.conf wins over the default layout"     "[ \"\$(grep -F 'input.kb_layout' $O | tail -1)\" = 'config({input.kb_layout=\"us,de\"})' ]"
 ck "exec-once runs at start, bar session included"  "awk '/^on\\(hyprland.start\\)/{f=1;next} /^end_on/{f=0} f' $O | grep -q 'prime-session.target'"
 ck "title-bar options wait for the plugin"          "! grep -q 'plugin.hyprbars' $O"
+
+echo; echo "== explicit gradient override"
+(
+  printf '\ngeneral:col.active_border = rgba(ffffff44) $accent_border 45deg\n' >> "$H/.config/hypr/hyprland.conf"
+  HOME="$H" XDG_RUNTIME_DIR="$T/run" "$LUA" "$T/mock.lua" > "$T/gradient" 2>&1
+)
+sed -i '$d' "$H/.config/hypr/hyprland.conf"
+ck "a gradient becomes colours + angle" "grep -F 'colors={1=\"rgba(ffffff44)\",2=\"rgba(d4d4d866)\"}' $T/gradient | grep -qF 'angle=45'"
 
 echo; echo "== a line it can't use is skipped, not fatal"
 printf 'source = ~/.local/share/prime-linux/layer/default/hypr/prime.conf\nnonsense line\nbindd = SUPER, Z, x, nosuchdispatcher, 1\ngeneral {\n    gaps_out = 3\n}\n' > "$H/.config/hypr/hyprland.conf"

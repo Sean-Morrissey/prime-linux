@@ -10,7 +10,7 @@
 #     armored). The copy that decides is the one ALREADY INSTALLED on this
 #     computer — read before the update is applied — so a new key can only
 #     arrive inside an update the old key signed.
-#   * On the `stable` channel every update must be a commit carrying a v* tag
+#   * On `stable` and `stable-managed` every update must be a commit carrying a v* tag
 #     signed by one of those keys. Unsigned, wrongly-signed or untagged: refused,
 #     whoever managed to push it.
 #   * Other channels (main, edge, a feature branch) are for testers and follow the
@@ -24,11 +24,15 @@ repo="${1:?repo}"; commit="${2:?commit}"
 keys="${PRIME_RELEASE_KEYS:-$repo/layer/system/release/release-keys.asc}"
 channel="$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null || echo detached)"
 
-if [ "$channel" != stable ] && [ "${PRIME_REQUIRE_SIGNED:-0}" != 1 ]; then
-    echo "not checked: the $channel channel follows the branch (only stable must be signed)"
+if [ "$channel" != stable ] && [ "$channel" != stable-managed ] && [ "${PRIME_REQUIRE_SIGNED:-0}" != 1 ]; then
+    echo "not checked: the $channel channel follows the branch (stable channels must be signed)"
     exit 0
 fi
 if ! grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$keys" 2>/dev/null; then
+    if [ "$channel" = stable-managed ]; then
+        echo "refused: the managed channel has no configured release key" >&2
+        exit 3
+    fi
     echo "not checked: no release key is published yet (layer/system/release/release-keys.asc is empty)"
     exit 0
 fi

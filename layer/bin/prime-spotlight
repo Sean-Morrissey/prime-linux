@@ -527,6 +527,11 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
         hits = find_paths(body, timeout=timeout)
         rows += rank_paths(body, hits, set(recents), 5)
     rows = rows[:MAX_ROWS]
+    if asked_only_apps or q.startswith("="):
+        if rows:
+            return rows[:MAX_ROWS]
+        message = "No matching applications" if asked_only_apps else "Enter a valid calculation"
+        return [("hint", message, "", "")]
     if ASKER and not asked_only_web:
         rows.append(("ask", f"Ask Prime “{body}”", "the assistant answers in a window", "enter"))
     else:
@@ -1049,6 +1054,13 @@ def selftest() -> int:
     check("router opens a file hit",
           any(r[0] == "path" for r in rows) and route("path", "", "/tmp/x", "")[0] == "open_path")
     check("router launches an app hit", route("app", "", "firefox", "") == ("launch_app", "firefox"))
+    local_apps = [("Firefox", "firefox", "firefox", "Web browser")]
+    check("application mode stays local", [r[0] for r in results_for("> fire", local_apps, [])] == ["app"])
+    check("application mode has a local empty state",
+          results_for("> no-such-app", local_apps, ["/tmp/test"])[0][0] == "hint")
+    check("calculator mode stays local", [r[0] for r in results_for("=2+2", local_apps, [])] == ["math"])
+    check("calculator mode has a local invalid-input state",
+          results_for("=oops", local_apps, [])[0][0] == "hint")
     st = load_settings()
     hits = rank_settings("wifi", st)
     check("settings: 'wifi' finds Wi-Fi & network", any(h[1].startswith("Wi-Fi") for h in hits), str(hits))

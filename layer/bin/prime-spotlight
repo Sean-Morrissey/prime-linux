@@ -540,6 +540,22 @@ def route(kind: str, main: str, sub: str, query: str) -> tuple:
     return ("ask", query)
 
 
+def result_actions(kind: str, path: str) -> list:
+    if kind == "project":
+        return [
+            ("project", "Open in 3D Studio", path, ""),
+            ("path", "Open project folder", path, ""),
+            ("copy_path", "Copy path", path, ""),
+        ]
+    if kind in ("path", "asset"):
+        return [
+            ("path", "Open", path, ""),
+            ("path", "Open containing folder", os.path.dirname(path), ""),
+            ("copy_path", "Copy path", path, ""),
+        ]
+    return []
+
+
 def results_for(query: str, apps: list, recents: list, timeout: int = 4, settings: list = ()) -> list:
     """The whole list for a query: [(kind, main, sub, right)] + the always-ask row."""
     q = query.strip()
@@ -701,6 +717,8 @@ class Spotlight(Gtk.Window):
         self.settings = load_settings()
         self.recents = load_recent()
         self.rows: list = []
+        self.search_rows: list = []
+        self.action_index: int | None = None
         self.seq = 0                       # guards against out-of-order searches
         self.mapped_at = 0.0
 
@@ -755,7 +773,11 @@ class Spotlight(Gtk.Window):
 
         foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         foot.set_name("footer")
-        foot.pack_start(keycaps([("↑↓", "move"), ("↵", "open"), ("esc", "close")]), False, False, 0)
+        self.search_footer = keycaps([("↑↓", "move"), ("↵", "open"), ("Tab", "file actions"), ("esc", "close")])
+        self.action_footer = keycaps([("↑↓", "move"), ("↵", "run action"), ("esc", "back")])
+        self.action_footer.set_no_show_all(True)
+        foot.pack_start(self.search_footer, False, False, 0)
+        foot.pack_start(self.action_footer, False, False, 0)
         foot.pack_end(keycaps([(">", "apps only"), ("/", "web"), ("=", "maths")]), False, False, 0)
         card.pack_start(foot, False, False, 0)
 
@@ -790,6 +812,7 @@ class Spotlight(Gtk.Window):
 
     # ── results ──────────────────────────────────────────────────────────────
     def on_changed(self, _entry):
+        self.close_actions()
         self.seq += 1
         seq = self.seq
         GLib.timeout_add(60, self._search, seq)
@@ -815,7 +838,11 @@ class Spotlight(Gtk.Window):
         return False
 
     def render(self, rows: list):
-        self.rows = grouped(rows, self.entry.get_text())
+        self.search_rows = rows
+        self.render_rows(grouped(rows, self.entry.get_text()))
+
+    def render_rows(self, rows: list):
+        self.rows = rows
         for child in self.listbox.get_children():
             self.listbox.remove(child)
         for i, (section, row) in enumerate(self.rows):
@@ -867,7 +894,7 @@ class Spotlight(Gtk.Window):
         title.get_style_context().add_class("answer" if kind == "math" else "title")
         text.pack_start(title, False, False, 0)
         detail = {"app": sub and "", "path": pretty_path(sub), "setting": SETTING_HINTS.get(sub, ""),
-                  "do": "Prime does it now", "project": right, "asset": right}.get(kind, sub)
+                  "do": "Prime does it now", "project": right, "asset": right, "copy_path": ""}.get(kind, sub)
         if kind == "app":
             detail = sub_comment = next((c for (_n, _e, d, c) in self.apps if d == sub), "")
             detail = sub_comment or "Application"
@@ -880,7 +907,7 @@ class Spotlight(Gtk.Window):
             text.pack_start(st, False, False, 0)
         box.pack_start(text, True, True, 0)
 
-        verb = {"do": "Do", "app": "Open", "path": "Open", "asset": "Open", "project": "Open", "setting": "Open", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
+        verb = {"do": "Do", "app": "Open", "path": "Open", "asset": "Open", "project": "Open", "setting": "Open", "copy_path": "Copy", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
         if verb:
             cap = Gtk.Label(label=f"{verb}  ↵")
             cap.get_style_context().add_class("keycap")
@@ -920,13 +947,46 @@ class Spotlight(Gtk.Window):
                 self.listbox.select_row(row)
                 return
 
+    def open_actions(self) -> bool:
+        if self.action_index is not None:
+            return False
+        selected = self.listbox.get_selected_row()
+        if selected is None:
+            return False
+        kind, _title, path, _detail = self.rows[selected.idx][1]
+        actions = result_actions(kind, path)
+        if not actions:
+            return False
+        self.seq += 1
+        self.action_index = selected.idx
+        self.search_footer.hide()
+        self.action_footer.show()
+        self.render_rows([("Actions", row) for row in actions])
+        return True
+
+    def close_actions(self) -> bool:
+        if self.action_index is None:
+            return False
+        index = self.action_index
+        self.action_index = None
+        self.action_footer.hide()
+        self.search_footer.show()
+        self.render(self.search_rows)
+        selected = self.listbox.get_row_at_index(index)
+        if selected is not None:
+            self.listbox.select_row(selected)
+        return True
+
     def on_key(self, _w, event) -> bool:
         key = event.keyval
         ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
         if (time.monotonic() - self.mapped_at) < 0.3 and key == Gdk.KEY_Escape:
             return True                    # a stray key at map time is not an intent
         if key == Gdk.KEY_Escape:
-            self.hide_now()
+            if not self.close_actions():
+                self.hide_now()
+            return True
+        if key == Gdk.KEY_Tab and self.open_actions():
             return True
         if key in (Gdk.KEY_Down, Gdk.KEY_Tab) or (ctrl and key in (Gdk.KEY_n, Gdk.KEY_j)):
             self.move(1)
@@ -950,6 +1010,10 @@ class Spotlight(Gtk.Window):
             return
         kind, main, sub, _right = self.rows[idx][1]
         if kind == "hint":
+            return
+        if kind == "copy_path":
+            self.hide_now()
+            copy_to_clipboard(sub)
             return
         action, payload = route(kind, main, sub, self.entry.get_text().strip())
         self.hide_now()
@@ -1179,6 +1243,22 @@ def selftest() -> int:
         names = [r.get_accessible().get_name() for r in win.listbox.get_children()]
         check("search field and every result have an accessible name",
               win.entry.get_accessible().get_name() == "Spotlight search" and all(names), str(names[:3]))
+        from unittest.mock import patch
+        win.render([("project", "Asta", "/tmp/example-art", "3D Studio project")])
+        check("project actions open with Tab",
+              win.on_key(win.entry, type("Key", (), {"keyval": Gdk.KEY_Tab, "state": 0})())
+              and [row[1][1] for row in win.rows] == ["Open in 3D Studio", "Open project folder", "Copy path"])
+        check("back restores the project result", win.close_actions() and win.rows[0][1][1] == "Asta")
+        win.render([("asset", "Asta.png", "/tmp/example-art/Asta.png", "Asta")])
+        win.open_actions()
+        with patch.object(win, "hide_now"), patch(__name__ + ".detached") as launch:
+            win.run_row(1)
+            check("containing folder opens through the file manager",
+                  launch.call_args.args == (["xdg-open", "/tmp/example-art"],))
+        with patch.object(win, "hide_now"), patch(__name__ + ".copy_to_clipboard") as copy:
+            win.run_row(2)
+            check("copy uses the selected file's exact path",
+                  copy.call_args.args == ("/tmp/example-art/Asta.png",))
         check("nothing was mapped (no window on screen)",
               not win.get_mapped() and not win.get_visible(), "built but never shown, then destroyed")
         win.destroy()

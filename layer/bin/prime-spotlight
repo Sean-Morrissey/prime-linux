@@ -112,7 +112,7 @@ MAX_ROWS = 9
 APP_ICONS: dict = {}          # desktop id -> Icon= value (filled by load_apps)
 
 SECTION = {"do": "Do it", "app": "Applications", "setting": "Settings", "path": "Files", "recent": "Recent",
-           "math": "Calculator", "ask": "Ask Prime" if ASKER else "Web", "hint": ""}
+           "project": "Projects", "asset": "Files", "math": "Calculator", "ask": "Ask Prime" if ASKER else "Web", "hint": ""}
 
 CSS = """
 window, .background { background: transparent; }
@@ -481,11 +481,53 @@ def rank_paths(query: str, paths: list, existing: set, limit: int = 6) -> list:
     return [("path", r[4], r[3], "") for r in rows[:limit]]
 
 
+def studio_results(query: str, root: str | None = None) -> list:
+    """Discover existing project folders and supported files without the Hub."""
+    words = re.findall(r"[^\W_]+", query.casefold())
+    if not words or sum(map(len, words)) < 3:
+        return []
+    root = root or os.path.join(HOME, "3d-studio", "projects")
+    supported = {".png", ".jpg", ".jpeg", ".webp", ".stl", ".3mf", ".gcode", ".scad", ".svg"}
+    projects, assets = [], []
+    try:
+        folders = sorted(os.scandir(root), key=lambda entry: entry.name.casefold())
+    except OSError:
+        return []
+    for folder in folders:
+        if folder.name.startswith(".") or not folder.is_dir(follow_symlinks=False):
+            continue
+        title = re.sub(r"[-_]+", " ", folder.name).title()
+        base = title.casefold()
+        project_match = all(word in base for word in words)
+        hits = []
+        for directory, subfolders, filenames in os.walk(folder.path):
+            subfolders[:] = sorted(name for name in subfolders if not name.startswith(".") and name not in SKIP_DIRS)
+            for filename in sorted(filenames):
+                if filename.startswith(".") or os.path.splitext(filename)[1].casefold() not in supported:
+                    continue
+                path = os.path.join(directory, filename)
+                label = filename.casefold()
+                if not all(word in f"{base} {label}" for word in words) or os.path.islink(path):
+                    continue
+                score = (0 if all(word in label for word in words) else 1,
+                         0 if os.path.splitext(label)[1] in {".png", ".jpg", ".jpeg", ".webp"} else 1,
+                         0 if label.startswith(words[0]) else 1, len(label), label)
+                hits.append((score, ("asset", filename, path, title)))
+        if project_match or hits:
+            projects.append((not project_match, title, ("project", title, folder.path, "3D Studio project")))
+        assets.extend(hits)
+    projects.sort()
+    assets.sort()
+    return [row for _, _, row in projects[:2]] + [row for _, row in assets[:3]]
+
+
 def route(kind: str, main: str, sub: str, query: str) -> tuple:
     """What Enter does. Pure decision, so it can be tested without a keyboard."""
     if kind == "app":
         return ("launch_app", sub)                     # gtk-launch <desktop id>
-    if kind == "path":
+    if kind == "project":
+        return ("open_project", sub)
+    if kind in ("path", "asset"):
         return ("open_path", sub)
     if kind == "setting":
         return ("run_setting", sub)                    # prime-menu --run <row id>
@@ -524,7 +566,10 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
     if not asked_only_web and not q.startswith("="):
         rows += rank_apps(body, apps, 5 if not asked_only_apps else MAX_ROWS)
     if not asked_only_apps and not asked_only_web and not is_sum:
-        hits = find_paths(body, timeout=timeout)
+        studio = studio_results(body)
+        rows += studio
+        known = {row[2] for row in studio}
+        hits = [path for path in find_paths(body, timeout=timeout) if path not in known]
         rows += rank_paths(body, hits, set(recents), 5)
     rows = rows[:MAX_ROWS]
     if asked_only_apps or q.startswith("="):
@@ -552,7 +597,8 @@ def top_hit(rows: list, query: str):
              lambda r: r[0] == "app" and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and bare_setting,
-             lambda r: r[0] == "path" and named(r),
+             lambda r: r[0] == "project",
+             lambda r: r[0] in ("path", "asset") and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS,
              lambda r: r[0] == "setting" and named(r),
              lambda r: r[0] == "app",
@@ -572,7 +618,7 @@ def grouped(rows: list, query: str = "") -> list:
         return [("", rows[0])]
     if rows[0][3] == "recent":
         return [("Recent", r) for r in rows]
-    order = ["math", "do", "app", "setting", "path", "ask"]
+    order = ["math", "do", "app", "setting", "project", "asset", "path", "ask"]
     top = top_hit(rows, query)
     out = [("Top Hit", top)]
     for k in order:
@@ -817,11 +863,11 @@ class Spotlight(Gtk.Window):
         title = Gtk.Label()
         title.set_text(main)              # plain text: names like "R&D.pdf" show as-is
         title.set_xalign(0.0)
-        title.set_ellipsize(Pango.EllipsizeMode.MIDDLE if kind == "path" else Pango.EllipsizeMode.END)
+        title.set_ellipsize(Pango.EllipsizeMode.MIDDLE if kind in ("path", "asset") else Pango.EllipsizeMode.END)
         title.get_style_context().add_class("answer" if kind == "math" else "title")
         text.pack_start(title, False, False, 0)
         detail = {"app": sub and "", "path": pretty_path(sub), "setting": SETTING_HINTS.get(sub, ""),
-                  "do": "Prime does it now"}.get(kind, sub)
+                  "do": "Prime does it now", "project": right, "asset": right}.get(kind, sub)
         if kind == "app":
             detail = sub_comment = next((c for (_n, _e, d, c) in self.apps if d == sub), "")
             detail = sub_comment or "Application"
@@ -834,7 +880,7 @@ class Spotlight(Gtk.Window):
             text.pack_start(st, False, False, 0)
         box.pack_start(text, True, True, 0)
 
-        verb = {"do": "Do", "app": "Open", "path": "Open", "setting": "Open", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
+        verb = {"do": "Do", "app": "Open", "path": "Open", "asset": "Open", "project": "Open", "setting": "Open", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
         if verb:
             cap = Gtk.Label(label=f"{verb}  ↵")
             cap.get_style_context().add_class("keycap")
@@ -911,6 +957,12 @@ class Spotlight(Gtk.Window):
             detached(["gtk-launch", payload])
         elif action == "open_path":
             detached(["xdg-open", payload])
+        elif action == "open_project":
+            launcher = os.path.join(HOME, ".local/bin/prime-command")
+            if os.access(launcher, os.X_OK):
+                detached([launcher, "--project", os.path.basename(payload)])
+            else:
+                detached(["xdg-open", payload])
         elif action == "run_setting":
             detached(setting_command(payload))
         elif action == "do":
@@ -1051,6 +1103,21 @@ def selftest() -> int:
     probe.close()
     check("file names are shown as-is (no &amp;)",
           any(r[0] == "path" and "&" in r[1] and "&amp;" not in r[1] for r in rows))
+    with tempfile.TemporaryDirectory() as directory:
+        project = os.path.join(directory, "family-dance-portrait")
+        os.mkdir(project)
+        asset = os.path.join(project, "Asta City.png")
+        with open(asset, "w"):
+            pass
+        os.symlink(asset, os.path.join(project, "Asta linked.png"))
+        project_rows = studio_results("asta", directory)
+        check("artwork names find their project", project_rows[0][:2] == ("project", "Family Dance Portrait"))
+        check("project search finds artwork and skips symlinks",
+              [row[2] for row in project_rows if row[0] == "asset"] == [asset])
+        check("project and asset have different open actions",
+              route(*project_rows[0][:3], "asta") == ("open_project", project)
+              and route(*project_rows[1][:3], "asta") == ("open_path", asset))
+        check("missing project root leaves other providers usable", studio_results("asta", asset) == [])
     check("router opens a file hit",
           any(r[0] == "path" for r in rows) and route("path", "", "/tmp/x", "")[0] == "open_path")
     check("router launches an app hit", route("app", "", "firefox", "") == ("launch_app", "firefox"))

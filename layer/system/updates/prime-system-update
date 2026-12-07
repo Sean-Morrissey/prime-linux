@@ -421,6 +421,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     bad "$R_SUMMARY"; dim "remove kernels you don't use, or ask for help — updating now could stop the computer from starting"; return 2
   fi
   ok "disk space: ${fg} GB free${bf:+, boot partition ${bf} MB free}"
+  before_units="$(failed_units)"
 
   step "2. Checking for updates"
   if ! run_logged sync pacman -Sy "${PACMAN_FLAGS[@]}"; then
@@ -463,7 +464,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     if [ -z "$keys" ]; then snapshot_for_update || return $?; fi
 
     step "5. Installing — please keep the computer on"
-    before_units="$(failed_units)"; before_state="$(pkg_state)"
+    before_state="$(pkg_state)"
     if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if [ "$(pkg_state)" = "$before_state" ]; then
         R_STATUS=failed; R_SUMMARY="The rest of the package update stopped before changing the installed package set."

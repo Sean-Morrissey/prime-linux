@@ -101,6 +101,14 @@ has "pop-up held for quiet hours (4am)" "held for quiet hours" "$W/state/history
 eng cycle
 check "second run the same night does nothing (once a day)" 1 "$(installed)"
 
+section "No packages pending still runs the health checks"
+world current; : > "$FAKE/pending"; printf 'existing-failure.service\n' > "$FAKE/failed"; eng apply --manual
+check "up-to-date run exits cleanly" 0 "$rc"
+check "up-to-date run installs no packages" 0 "$(installed)"
+check "up-to-date run records success" ok "$(status_of)"
+has "compares existing failed services without reporting them as new" "no services stopped working" "$W/out"
+hasnt "does not restart an existing failed service" "systemctl restart existing-failure.service" "$FAKE/calls"
+
 section "3. update hours but someone is using the computer → waits"
 world busy; fact away_minutes=2; eng cycle
 check "nothing installed" 0 "$(installed)"

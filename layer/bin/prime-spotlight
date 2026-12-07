@@ -23,6 +23,7 @@ Enter copies the result. Prefixes, for when the guess is wrong:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import ast
 import operator
 import os
@@ -439,6 +440,22 @@ def rank_do(query: str, limit: int = 2) -> list:
             for score, iid, title in PRIME_DO.match(query, limit) if score >= 0.67]
 
 
+def one_typo(query: str, target: str) -> bool:
+    """One insertion, deletion, substitution, or adjacent transposition."""
+    gap = len(target) - len(query)
+    if abs(gap) > 1 or query == target:
+        return False
+    if gap < 0:
+        query, target = target, query
+    first = next((i for i, (left, right) in enumerate(zip(query, target)) if left != right), len(query))
+    if gap:
+        return query[first:] == target[first + 1:]
+    if query[first + 1:] == target[first + 1:]:
+        return True
+    return (first + 1 < len(query) and query[first:first + 2] == target[first:first + 2][::-1]
+            and query[first + 2:] == target[first + 2:])
+
+
 def rank_apps(query: str, apps: list, limit: int = 6) -> list:
     q = query.lower().strip()
     scored = []
@@ -452,8 +469,12 @@ def rank_apps(query: str, apps: list, limit: int = 6) -> list:
             score = 1
         elif q in n:
             score = 2
-        elif q in d or q in exe.lower() or (len(q) > 2 and q in comment.lower()):
+        elif q in d or q in exe.lower():
             score = 3
+        elif len(q) >= 4 and any(one_typo(q, word) for word in re.split(r"[\s\-_.]+", n)):
+            score = 4
+        elif len(q) > 2 and q in comment.lower():
+            score = 5
         else:
             continue
         scored.append((score, len(name), name, exe, did, comment))
@@ -494,7 +515,12 @@ def studio_results(query: str, root: str | None = None) -> list:
     except OSError:
         return []
     for folder in folders:
-        if folder.name.startswith(".") or not folder.is_dir(follow_symlinks=False):
+        if folder.name.startswith("."):
+            continue
+        try:
+            if not folder.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
             continue
         title = re.sub(r"[-_]+", " ", folder.name).title()
         base = title.casefold()
@@ -1189,6 +1215,14 @@ def selftest() -> int:
     check("application mode stays local", [r[0] for r in results_for("> fire", local_apps, [])] == ["app"])
     check("application mode has a local empty state",
           results_for("> no-such-app", local_apps, ["/tmp/test"])[0][0] == "hint")
+    check("app names tolerate one swapped letter", rank_apps("fireofx", local_apps)[0][1] == "Firefox")
+    check("app names tolerate a missing or added letter",
+          rank_apps("firefx", local_apps)[0][1] == "Firefox" and rank_apps("firefoxx", local_apps)[0][1] == "Firefox")
+    check("short unrelated queries do not fuzzy match", rank_apps("farz", [("Fizz", "fizz", "fizz", "")]) == [])
+    from unittest.mock import patch
+    with patch(__name__ + ".find_paths", return_value=[]), patch(__name__ + ".studio_results", return_value=[]):
+        check("the app result survives both file providers being unavailable",
+              top_hit(results_for("fireofx", local_apps, []), "fireofx")[1] == "Firefox")
     check("calculator mode stays local", [r[0] for r in results_for("=2+2", local_apps, [])] == ["math"])
     check("calculator mode has a local invalid-input state",
           results_for("=oops", local_apps, [])[0][0] == "hint")
@@ -1291,25 +1325,27 @@ def main() -> int:
     if a.query is not None:
         return run_query(a.query)
 
-    # one box at a time: pressing the key again replaces the open one
-    for pid in subprocess.run(["pgrep", "-f", "prime-[s]potlight( --prefill .*)?$"], capture_output=True,
-                              text=True).stdout.split():
-        if int(pid) != os.getpid():
-            try:
-                os.kill(int(pid), 15)
-            except OSError:
-                pass
-
-    install_css()
-    started = time.monotonic()
-    win = Spotlight()
-    if a.prefill:
-        win.entry.set_text(a.prefill)
-        win.entry.set_position(-1)
-    if a.seconds:
-        GLib.timeout_add(int(a.seconds * 1000), lambda: (win.hide_now(), False)[1])
-    Gtk.main()
-    print(f"closed after {time.monotonic() - started:.1f}s", flush=True)
+    # An OS lock is tied to this instance only. Process-name matching can
+    # also match the terminal, timeout wrapper, or compositor that launched it.
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "prime"
+    )
+    os.makedirs(runtime, mode=0o700, exist_ok=True)
+    with open(os.path.join(runtime, "prime-spotlight.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        install_css()
+        started = time.monotonic()
+        win = Spotlight()
+        if a.prefill:
+            win.entry.set_text(a.prefill)
+            win.entry.set_position(-1)
+        if a.seconds:
+            GLib.timeout_add(int(a.seconds * 1000), lambda: (win.hide_now(), False)[1])
+        Gtk.main()
+        print(f"closed after {time.monotonic() - started:.1f}s", flush=True)
     return 0
 
 

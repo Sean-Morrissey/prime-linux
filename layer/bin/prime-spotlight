@@ -23,6 +23,10 @@ Enter copies the result. Prefixes, for when the guess is wrong:
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
+import stat
+import tempfile
 import fcntl
 import ast
 import operator
@@ -113,7 +117,7 @@ MAX_ROWS = 9
 APP_ICONS: dict = {}          # desktop id -> Icon= value (filled by load_apps)
 
 SECTION = {"do": "Do it", "app": "Applications", "setting": "Settings", "path": "Files", "recent": "Recent",
-           "project": "Projects", "asset": "Files", "math": "Calculator", "ask": "Ask Prime" if ASKER else "Web", "hint": ""}
+           "remote": "Workstation", "project": "Projects", "asset": "Files", "math": "Calculator", "ask": "Ask Prime" if ASKER else "Web", "hint": ""}
 
 CSS = """
 window, .background { background: transparent; }
@@ -409,7 +413,9 @@ def rank_settings(query: str, settings: list, limit: int = 3) -> list:
         words = [_norm(w) for w in re.split(r"[\s/·—,&()-]+", label)]
         page = sid in PAGE_KEYWORDS
         searchable = f"{label} {PAGE_KEYWORDS.get(sid, '')}".lower().replace("wi-fi", "wifi")
-        if n == q:
+        # The ProBook also has a legacy exact "Wallpaper" menu item.
+        # Prefer the editable Settings page for bare terms on either desktop.
+        if n == q or (sid == "page:appearance" and q == "wallpaper"):
             score = 0
         elif n.startswith(q) or any(w.startswith(q) for w in words if w):
             score = 1 if page else 3
@@ -495,11 +501,116 @@ def rank_paths(query: str, paths: list, existing: set, limit: int = 6) -> list:
             # keep weak hits only if the basename at least starts with the query
             if not base.startswith(q[:3]):
                 continue
-        rows.append((0 if p in existing else 1,
-                     0 if base.startswith(q) else 1,
+        rows.append((0 if q and base == q else 1 if q and base.startswith(q) else 2,
+                     0 if p in existing else 1,
                      len(p), p, name))
     rows.sort()
     return [("path", r[4], r[3], "") for r in rows[:limit]]
+
+
+# The ProBook rebuilds this optional catalog through its own loopback Hub.
+# No remote request is ever made while handling a keystroke.
+INDEX = Path(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache")) / "prime" / "studio-v1.json"
+LIMIT = 2 * 1024 * 1024
+
+
+def safe_name(value):
+    return (isinstance(value, str) and 0 < len(value) <= 255
+            and value.isprintable() and value.strip() == value
+            and not value.startswith((".", "-")) and "/" not in value and "\\" not in value)
+
+
+def read_catalog():
+    try:
+        with os.fdopen(os.open(INDEX, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            st = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                    or st.st_mode & 0o077 or st.st_size > LIMIT):
+                return "unsafe", {}
+            age = time.time() - st.st_mtime
+            if not 0 <= age <= 86400:
+                return "expired", {}
+            catalog = json.loads(stream.read(LIMIT + 1))
+            if not isinstance(catalog, dict) or any(
+                    not safe_name(name) or not isinstance(files, list)
+                    or any(not safe_name(f) for f in files) for name, files in catalog.items()):
+                return "invalid", {}
+            return "ready", catalog
+    except FileNotFoundError:
+        return "not configured", {}
+    except (ValueError, OSError, RecursionError):
+        return "unavailable", {}
+
+
+def rebuild_catalog():
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=18)
+    try:
+        conn.request("GET", "/api/studio/inventory")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Studio unavailable")
+        raw = response.read(16 * 1024 * 1024 + 1)
+        if len(raw) > 16 * 1024 * 1024:
+            raise ValueError("inventory too large")
+        data = json.loads(raw)
+        if data.get("ok") is not True or not isinstance(data["projects"], list):
+            raise ValueError("invalid inventory")
+        catalog = {}
+        for item in data["projects"]:
+            name = item.get("id")
+            if not safe_name(name):
+                continue
+            files = set()
+            for asset in item.get("assets", []):
+                parts = asset["relative_path"].split("/")
+                if (asset["source"] == "studio" and len(parts) > 1 and parts[0] == name
+                        and all(safe_name(p) and p not in SKIP_DIRS for p in parts)
+                        and parts[-1] == asset["name"]):
+                    files.add(parts[-1])
+            if files:
+                catalog[name] = sorted(files)
+        payload = json.dumps(catalog, ensure_ascii=False).encode()
+        if len(payload) > LIMIT:
+            raise ValueError("catalog too large")
+        INDEX.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = INDEX.parent.lstat()
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid()
+                or directory.st_mode & 0o022):
+            raise ValueError("unsafe cache directory")
+        with tempfile.NamedTemporaryFile(dir=INDEX.parent, delete=False) as tmp:
+            tmp.write(payload)
+        try:
+            os.replace(tmp.name, INDEX)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+        print(f"Indexed {len(catalog)} projects and {sum(map(len,catalog.values()))} asset names")
+        return 0
+    except (ValueError, AttributeError, TypeError, KeyError, OSError, http.client.HTTPException, RecursionError):
+        print("Studio refresh failed. Any previous catalog retains its original expiry.", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+
+
+def remote_results(query):
+    words = re.findall(r"[^\W_]+", query.casefold())
+    if sum(map(len, words)) < 3 or not os.access(HOME + "/.local/bin/prime-command", os.X_OK):
+        return []
+    scores = []
+    for name, files in read_catalog()[1].items():
+        label = re.sub(r"[-_]+", " ", name)
+        key = label.casefold()
+        if all(word in key for word in words):
+            score = 0 if key == " ".join(words) else 1 if key.startswith(words[0]) else 2
+            detail = "Workstation project · Open in Studio"
+        else:
+            match = next((f for f in files if all(w in key + " " + f.casefold() for w in words)), None)
+            if not match:
+                continue
+            score, detail = 3, f"Workstation · {match} · Open project"
+        scores.append((score, key, ("remote", label, name, detail)))
+    return [row for _, _, row in sorted(scores)[:3]]
 
 
 def studio_results(query: str, root: str | None = None) -> list:
@@ -551,6 +662,8 @@ def route(kind: str, main: str, sub: str, query: str) -> tuple:
     """What Enter does. Pure decision, so it can be tested without a keyboard."""
     if kind == "app":
         return ("launch_app", sub)                     # gtk-launch <desktop id>
+    if kind == "remote":
+        return ("remote", sub)
     if kind == "project":
         return ("open_project", sub)
     if kind in ("path", "asset"):
@@ -608,10 +721,18 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
     if not asked_only_web and not q.startswith("="):
         rows += rank_apps(body, apps, 5 if not asked_only_apps else MAX_ROWS)
     if not asked_only_apps and not asked_only_web and not is_sum:
-        studio = studio_results(body)
+        studio = []
+        for provider in (studio_results, remote_results):
+            try:
+                studio.extend(provider(body))
+            except (ValueError, OSError, RecursionError):
+                continue
         rows += studio
         known = {row[2] for row in studio}
-        hits = [path for path in find_paths(body, timeout=timeout) if path not in known]
+        try:
+            hits = [path for path in find_paths(body, timeout=timeout) if path not in known]
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            hits = []
         rows += rank_paths(body, hits, set(recents), 5)
     rows = rows[:MAX_ROWS]
     if asked_only_apps or q.startswith("="):
@@ -639,7 +760,7 @@ def top_hit(rows: list, query: str):
              lambda r: r[0] == "app" and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS and bare_setting,
-             lambda r: r[0] == "project",
+             lambda r: r[0] in ("project", "remote"),
              lambda r: r[0] in ("path", "asset") and named(r),
              lambda r: r[0] == "setting" and r[2] in PAGE_KEYWORDS,
              lambda r: r[0] == "setting" and named(r),
@@ -660,7 +781,7 @@ def grouped(rows: list, query: str = "") -> list:
         return [("", rows[0])]
     if rows[0][3] == "recent":
         return [("Recent", r) for r in rows]
-    order = ["math", "do", "app", "setting", "project", "asset", "path", "ask"]
+    order = ["math", "do", "app", "setting", "project", "remote", "asset", "path", "ask"]
     top = top_hit(rows, query)
     out = [("Top Hit", top)]
     for k in order:
@@ -689,6 +810,8 @@ def icon_for(kind: str, sub: str):
         if val:
             return themed(val, "application-x-executable")
         return themed("application-x-executable")
+    if kind == "remote":
+        return themed("folder-remote-symbolic", "folder")
     if kind == "path":
         if os.path.isdir(sub):
             return themed("folder")
@@ -920,7 +1043,7 @@ class Spotlight(Gtk.Window):
         title.get_style_context().add_class("answer" if kind == "math" else "title")
         text.pack_start(title, False, False, 0)
         detail = {"app": sub and "", "path": pretty_path(sub), "setting": SETTING_HINTS.get(sub, ""),
-                  "do": "Prime does it now", "project": right, "asset": right, "copy_path": ""}.get(kind, sub)
+                  "do": "Prime does it now", "remote": right, "project": right, "asset": right, "copy_path": ""}.get(kind, sub)
         if kind == "app":
             detail = sub_comment = next((c for (_n, _e, d, c) in self.apps if d == sub), "")
             detail = sub_comment or "Application"
@@ -933,7 +1056,7 @@ class Spotlight(Gtk.Window):
             text.pack_start(st, False, False, 0)
         box.pack_start(text, True, True, 0)
 
-        verb = {"do": "Do", "app": "Open", "path": "Open", "asset": "Open", "project": "Open", "setting": "Open", "copy_path": "Copy", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
+        verb = {"do": "Do", "app": "Open", "path": "Open", "asset": "Open", "remote": "Open", "project": "Open", "setting": "Open", "copy_path": "Copy", "math": "Copy", "ask": "Ask" if ASKER else "Search"}.get(kind)
         if verb:
             cap = Gtk.Label(label=f"{verb}  ↵")
             cap.get_style_context().add_class("keycap")
@@ -1047,6 +1170,9 @@ class Spotlight(Gtk.Window):
             detached(["gtk-launch", payload])
         elif action == "open_path":
             detached(["xdg-open", payload])
+        elif action == "remote":
+            if payload in read_catalog()[1]:
+                detached([os.path.join(HOME, ".local/bin/prime-command"), "--project", payload])
         elif action == "open_project":
             launcher = os.path.join(HOME, ".local/bin/prime-command")
             if os.access(launcher, os.X_OK):
@@ -1229,7 +1355,7 @@ def selftest() -> int:
     st = load_settings()
     hits = rank_settings("wifi", st)
     check("settings: 'wifi' finds Wi-Fi & network", any(h[1].startswith("Wi-Fi") for h in hits), str(hits))
-    check("settings: 'wallpaper' opens Appearance", any(hit[2] == "page:appearance" for hit in rank_settings("wallpaper", st, 1)))
+    check("settings: 'wallpaper' opens Appearance", any(hit[2] == "page:appearance" for hit in rank_settings("wallpaper", [*st, ("Wallpaper", "set.wallpaper")], 1)))
     appearance = ("setting", "Appearance", "page:appearance", "")
     wallpaper_action = ("do", "Change the wallpaper", "wallpaper", "sure")
     wallpaper_file = ("path", "Wallpapers", "/tmp/Wallpapers", "")
@@ -1316,7 +1442,18 @@ def main() -> int:
     ap.add_argument("--screenshot", metavar="PNG", help="render the window with --query to a PNG")
     ap.add_argument("--seconds", type=float, default=0, help="auto-close after N seconds")
     ap.add_argument("--prefill", default="", help="open with this text already typed")
+    ap.add_argument("--rebuild-projects", action="store_true", help="refresh private workstation project names through the local Prime Command Hub")
+    ap.add_argument("--provider-health", action="store_true", help="report local file search and cached project availability")
     a = ap.parse_args()
+    if a.rebuild_projects:
+        return rebuild_catalog()
+    if a.provider_health:
+        import shutil
+        status, projects = read_catalog()
+        print(json.dumps({"fd": bool(shutil.which("fd")), "plocate": bool(shutil.which("plocate")),
+                          "local_studio": os.access(HOME + "/3d-studio/projects", os.R_OK | os.X_OK),
+                          "workstation": status, "projects": len(projects)}))
+        return 0
 
     if a.selftest:
         return selftest()

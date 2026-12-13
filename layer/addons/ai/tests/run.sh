@@ -43,7 +43,7 @@ in_home "$L/bin/prime-theme" --apply >/dev/null 2>&1
 echo "== toolbox"
 ck "every tool in prime-tools.json has a handler"   "in_home $S check"
 ck "permission file seeded from the template"       "in_home $S autonomy | grep -q '^suggest' && grep -q 'destructive' $H/.config/prime/capabilities.yaml"
-ck "AI change with no one to ask is declined"       "in_home $S run set_accent '{\"color\":\"green\"}' --actor ai --confirm tty | grep -q declined && [ \"\$(accent)\" = 60a5fa ]"
+ck "AI change with no one to ask is declined"       "in_home $S run set_accent '{\"color\":\"green\"}' --actor ai --confirm tty </dev/null | grep -q declined && [ \"\$(accent)\" = 60a5fa ]"
 ck "declines are in the audit log"                  "grep -q '\"status\": \"declined\"' $H/.config/prime/audit.jsonl"
 ck "confirmed AI change happens"                    "in_home PRIME_CONFIRM_ANSWER=yes $S run set_accent '{\"color\":\"green\"}' --actor ai | grep -q '\"ok\": true' && [ \"\$(accent)\" = 34d399 ]"
 ck "a desktop backup was saved first"               "ls $H/.config-backups/desktop/*_prime-set-accent.tar.gz && tail -1 $H/.config/prime/audit.jsonl | grep -q '\"backup\": \"/'"
@@ -56,7 +56,7 @@ ck "AI can't pretend to be the user"                "in_home PRIME_ACTOR=ai $S r
 
 echo "== keyboard shortcuts and settings"
 ck "taken keys refused without replace"             "in_home PRIME_CONFIRM_ANSWER=yes $S run add_shortcut '{\"keys\":\"Super+B\",\"action\":\"prime\",\"target\":\"files\"}' --actor ai | grep -q 'already does'"
-ck "shortcut for an app added in the Prime block"   "in_home PRIME_CONFIRM_ANSWER=yes $S run add_shortcut '{\"keys\":\"Super+Shift+B\",\"action\":\"app\",\"target\":\"fakefox\"}' --actor ai | grep -q true && grep -q 'bindd = SUPER SHIFT, B, Open Fakefox, exec, gtk-launch fake-browser' $H/.config/hypr/hyprland.conf"
+ck "shortcut for an app added in the Prime block"   "in_home PRIME_CONFIRM_ANSWER=yes $S run add_shortcut '{\"keys\":\"Super+Shift+J\",\"action\":\"app\",\"target\":\"fakefox\"}' --actor ai | grep -q true && grep -q 'bindd = SUPER SHIFT, J, Open Fakefox, exec, gtk-launch fake-browser' $H/.config/hypr/hyprland.conf"
 ck "replace=true unbinds the default first"         "in_home PRIME_CONFIRM_ANSWER=yes $S run add_shortcut '{\"keys\":\"Super+B\",\"action\":\"window\",\"target\":\"float\",\"replace\":true}' --actor ai | grep -q true && grep -q '^unbind = SUPER, B' $H/.config/hypr/hyprland.conf"
 ck "a single key is refused"                        "in_home $S run add_shortcut '{\"keys\":\"B\",\"action\":\"prime\",\"target\":\"files\"}' | grep -q invalid"
 ck "settings: layout, scrolling, look, animations"  "for a in '{\"setting\":\"keyboard_layout\",\"value\":\"gb\"}' '{\"setting\":\"natural_scroll\",\"value\":\"off\"}' '{\"setting\":\"animations\",\"value\":\"off\"}'; do in_home $S run change_setting \"\$a\" | grep -q true || exit 1; done; in_home $S run set_look '{\"preset\":\"sharp\"}' | grep -q true"
@@ -68,7 +68,7 @@ ck "a block Hyprland rejects is never written"      "cp $H/.config/hypr/hyprland
 cp "$T/settings.good" "$H/.config/prime/settings.json"
 fi
 ck "default browser set from installed apps"        "in_home $S run set_default_app '{\"kind\":\"browser\",\"app\":\"Fakefox\"}' | grep -q true && grep -q fake-browser $H/.config/mimeapps.list"
-ck "remove a shortcut Prime added"                  "in_home $S run remove_shortcut '{\"keys\":\"Super+Shift+B\"}' | grep -q true && ! grep -q 'SUPER SHIFT, B' $H/.config/hypr/hyprland.conf"
+ck "remove a shortcut Prime added"                  "in_home $S run remove_shortcut '{\"keys\":\"Super+Shift+J\"}' | grep -q true && ! grep -q 'SUPER SHIFT, J' $H/.config/hypr/hyprland.conf"
 ck "list tools read without asking"                 "in_home $S run list_shortcuts '{}' --actor ai | grep -q 'Spotlight'"
 
 echo "== autonomy levels"

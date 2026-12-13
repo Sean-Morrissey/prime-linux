@@ -894,7 +894,7 @@ def backup(stamp):
 
 def apply(imp: Import, assume_yes: bool):
     P = imp.plan
-    if not os.path.isdir(LAYER):
+    if not os.path.isdir(os.path.join(HOME, ".local/share/prime-linux/layer")):
         sys.exit("Prime Linux isn't installed for this account yet. Install it first (install.sh), then run prime-import.")
     last = last_state()
     if last and not os.path.exists(os.path.join(last["backup"], "undone")):

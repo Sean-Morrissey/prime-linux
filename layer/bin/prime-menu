@@ -24,8 +24,10 @@ while [ $# -gt 0 ]; do
         --list)    MODE="list";    shift ;;
         --json)    MODE="json";    shift ;;
         --apps)    SECTION="apps"; shift ;;
-        --run)     MODE="run";     RUN_ID="${2:-}"; shift 2 ;;
-        --section) SECTION="${2:-}"; shift 2 ;;
+        --run)     [ $# -ge 2 ] || { echo "--run needs an item id" >&2; exit 2; }
+                   MODE="run";     RUN_ID="$2"; shift 2 ;;
+        --section) [ $# -ge 2 ] || { echo "--section needs a section id" >&2; exit 2; }
+                   SECTION="$2"; shift 2 ;;
         --check)   MODE="check";   shift ;;
         *)         shift ;;
     esac
@@ -73,6 +75,7 @@ if [ -z "$REGISTRY" ]; then
     # command — an older personal menu.json often copies Prime's own rows) are left
     # out, and so are rows of a kind this menu can't run: both used to show up as
     # doubled or dead rows.
+    reg_tmp="$(mktemp "$RUNTIME/.prime-menu.XXXXXX")"
     jq -s 'def runnable: (.kind // "") as $k | ["run", "panel", "term"] | index($k) != null;
            def key: (.label // "" | ascii_downcase | gsub("[^a-z0-9]"; ""));
            def fresh($have): . as $i | runnable and
@@ -84,8 +87,8 @@ if [ -z "$REGISTRY" ]; then
                then .sections |= map(if .id == $s.id
                       then reduce ($s.items // [])[] as $i (.; .items as $have | if ($i | fresh($have)) then .items += [$i] else . end)
                       else . end)
-               else .sections += [$s | .items = [(.items // [])[] | select(runnable)]] end))' "${frags[@]}" > "$REGISTRY.tmp" 2>>"$LOG" \
-        && mv -f "$REGISTRY.tmp" "$REGISTRY"
+               else .sections += [$s | .items = [(.items // [])[] | select(runnable)]] end))' "${frags[@]}" > "$reg_tmp" 2>>"$LOG" \
+        && mv -f "$reg_tmp" "$REGISTRY" || rm -f "$reg_tmp"
 fi
 [ "$MODE" = json ] && { cat "$REGISTRY"; exit $?; }
 BACK_ID="__back__"
@@ -375,7 +378,9 @@ if [ "$MODE" = "check" ]; then
                 case "$kindof" in
                     shell) printf 'ok   %-22s (shell snippet)\n' "$id" ;;
                     file)
-                        if [ -f "$(eval echo "$target")" ]; then printf 'ok   %-22s %s\n' "$id" "$target"
+                        target="${target//\"/}"; target="${target//\'/}"
+                        target="${target//\$HOME/$HOME}"; target="${target//\$\{HOME\}/$HOME}"
+                        if [ -f "$target" ]; then printf 'ok   %-22s %s\n' "$id" "$target"
                         else printf 'FAIL %-22s missing file: %s\n' "$id" "$target"; fail=1; fi ;;
                     path)
                         if command -v "$target" >/dev/null 2>&1; then printf 'ok   %-22s %s\n' "$id" "$target"

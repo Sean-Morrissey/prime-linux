@@ -51,7 +51,7 @@
         {
           "id": "apps.control",
           "label": "Prime Control — hardware, display, gaming & performance",
-          "hint": "Super+Ctrl+P — CPU, GPU, RAM, storage, Quiet/Balanced/Gaming switch",
+          "hint": "Super+Ctrl+P — processor, graphics, memory, storage, power modes",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-control"
         },
@@ -114,7 +114,7 @@
         {
           "id": "set.control",
           "label": "Hardware & performance (Prime Control)",
-          "hint": "Super+Ctrl+P — CPU, GPU, RAM, display, gaming, storage",
+          "hint": "Super+Ctrl+P — processor, graphics, memory, display, gaming, storage",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-control"
         },
@@ -301,7 +301,7 @@
       "items": [
         {
           "id": "rea.check",
-          "label": "Toolchain status — installed tools & packages",
+          "label": "Analysis tools status — installed tools & packages",
           "hint": "for your own binaries and hardware only",
           "kind": "panel",
           "cmd": "~/.local/share/prime-linux/layer/bin/prime-rea --check"

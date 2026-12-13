@@ -32,6 +32,7 @@ import ast
 import operator
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -55,7 +56,12 @@ except (ValueError, ImportError):
 
 HOME = os.path.expanduser("~")
 LAYER = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+LIB = os.path.join(LAYER, "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+import prime_tokens  # noqa: E402
 WEB_SEARCH = os.environ.get("PRIME_WEB_SEARCH", "https://duckduckgo.com/?q={}")
+PERSONAL_ADDONS = os.environ.get("PRIME_PERSONAL_ADDONS") or os.path.join(HOME, ".config/prime/addons.d")
 
 
 def _load_do():
@@ -84,9 +90,12 @@ def find_asker() -> str:
     except OSError:
         return ""
     for n in names:
-        p = os.path.join(LAYER, "addons", n, "bin", "prime-ask")
-        if os.access(p, os.X_OK):
-            return p
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", n):
+            continue
+        for root in (os.path.join(LAYER, "addons"), PERSONAL_ADDONS):
+            p = os.path.join(root, n, "bin", "prime-ask")
+            if os.access(p, os.X_OK):
+                return p
     return ""
 
 
@@ -121,66 +130,92 @@ SECTION = {"do": "Do it", "app": "Applications", "setting": "Settings", "path": 
 
 CSS = """
 window, .background { background: transparent; }
+window.backdrop { background: transparent; }
 #card {
-    background-color: rgba(20, 20, 26, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: @CARD_BG@;
+    border: 1px solid @HAIRLINE@;
     border-radius: 18px;
-    box-shadow: inset 0 1px rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 1px @HAIRLINE@;
     font-family: "Inter", "Noto Sans", sans-serif;
 }
 #searchbar { padding: 16px 20px 14px 22px; }
-#searchicon { color: #a1a1a6; }
+#searchicon { color: @INK2@; }
 #search, #search:focus {
     background: transparent; border: none; box-shadow: none; outline: none;
-    font-size: 1.65rem; font-weight: 400; color: #ececef;
+    font-size: 1.65rem; font-weight: 400; color: @FG@;
     caret-color: @ACCENT@; padding: 2px 0; min-height: 34px;
 }
 /* selected text: a clear system blue, never the (often grey) accent — a grey accent
    turned a selection into a flat grey block you could not read through */
 #search selection, #search selection:focus { background-color: rgba(10, 132, 255, 0.55); color: #ffffff; }
-#divider { background-color: rgba(255, 255, 255, 0.08); min-height: 1px; }
+#divider { background-color: @HAIRLINE@; min-height: 1px; }
 #results { padding: 6px 0 8px 0; }
 list, list row { background: transparent; }
 .section {
-    font-size: 0.72rem; font-weight: 700; color: #a1a1a6;
+    font-size: 0.72rem; font-weight: 700; color: @INK2@;
     padding: 12px 22px 4px 22px; letter-spacing: 0.09em;
 }
 row.hit {
     margin: 1px 8px; padding: 8px 12px; border-radius: 10px;
     border: 1px solid transparent; outline: none;
 }
-row.hit:hover { background-color: rgba(255, 255, 255, 0.06); }
+row.hit:hover { background-color: @HOVER@; }
 row.hit:selected, row.hit:selected:hover {
     background-color: alpha(@ACCENT@, 0.22);
 }
-.title { font-size: 1.02rem; font-weight: 500; color: #ececef; }
-.subtitle { font-size: 0.85rem; color: #a1a1a6; }
+.title { font-size: 1.02rem; font-weight: 500; color: @FG@; }
+.subtitle { font-size: 0.85rem; color: @INK2@; }
 row.top .title { font-size: 1.1rem; font-weight: 600; }
 .answer { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 1.65rem;
           font-weight: 600; color: @ACCENT@; }
 .keycap {
-    font-size: 0.825rem; font-weight: 600; color: rgba(255, 255, 255, 0.72);
-    background-color: rgba(255, 255, 255, 0.09); border-radius: 6px; padding: 2px 8px;
+    font-size: 0.825rem; font-weight: 600; color: @INK2@;
+    background-color: @HOVER@; border-radius: 6px; padding: 2px 8px;
     border: none; box-shadow: none;
 }
-.hintrow .title { color: rgba(255, 255, 255, 0.62); font-weight: 400; }
-/* symbolic icons take the theme's text colour — black under a light GTK theme */
-.hintrow image, row.hit image { color: rgba(255, 255, 255, 0.62); }
+.hintrow .title { color: @INK2@; font-weight: 400; }
+.hintrow image, row.hit image { color: @INK2@; }
 #footer {
-    padding: 9px 18px 10px 18px; color: rgba(255, 255, 255, 0.42);
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 9px 18px 10px 18px; color: @INK3@;
+    border-top: 1px solid @HAIRLINE@;
 }
 #footer label { font-size: 0.8rem; }
 #footer .key {
-    font-size: 0.72rem; font-weight: 700; color: rgba(255, 255, 255, 0.78);
-    background-color: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.10);
+    font-size: 0.72rem; font-weight: 700; color: @FG@;
+    background-color: @HOVER@; border: 1px solid @HAIRLINE@;
     border-radius: 5px; padding: 0 6px; min-width: 1.1rem;
+}
+menu.context-menu {
+    background-color: @CARD_BG@;
+    border: 1px solid @HAIRLINE@;
+    border-radius: 10px;
+    padding: 4px;
+    color: @FG@;
+}
+menu.context-menu menuitem {
+    border-radius: 7px;
+    padding: 6px 12px;
+    color: @FG@;
+}
+menu.context-menu menuitem:hover {
+    background-color: alpha(@ACCENT@, 0.22);
 }
 """
 
 
 def css_bytes() -> bytes:
-    return CSS.replace("@ACCENT@", theme_accent()).encode()
+    tokens = prime_tokens.load_tokens(home=HOME, layer=LAYER)
+    pal = tokens["palette"]
+    css = (
+        CSS.replace("@ACCENT@", "#" + tokens["accent"])
+        .replace("@CARD_BG@", tokens["surfaces"]["card_bg"])
+        .replace("@HAIRLINE@", pal["hairline"])
+        .replace("@FG@", pal["ink_1"])
+        .replace("@INK2@", pal["ink_2"])
+        .replace("@INK3@", pal["ink_3"])
+        .replace("@HOVER@", pal["hover"])
+    )
+    return css.encode()
 
 
 # ── sources ────────────────────────────────────────────────────────────────────
@@ -265,6 +300,56 @@ def load_recent(limit: int = 12) -> list:
     return out
 
 
+_PROC_LOCK = threading.Lock()
+_ACTIVE_PROCS: list[subprocess.Popen] = []
+_SEARCH_GEN = 0
+
+
+def cancel_pending_searches():
+    global _SEARCH_GEN
+    with _PROC_LOCK:
+        _SEARCH_GEN += 1
+        procs = list(_ACTIVE_PROCS)
+    for proc in procs:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+
+def _run_cancellable(cmd: list[str], timeout: int) -> tuple[str, bool]:
+    with _PROC_LOCK:
+        gen = _SEARCH_GEN
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return "", False
+    with _PROC_LOCK:
+        if gen != _SEARCH_GEN:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            return "", True
+        _ACTIVE_PROCS.append(proc)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        with _PROC_LOCK:
+            superseded = gen != _SEARCH_GEN or (proc.returncode is not None and proc.returncode < 0)
+        return out or "", superseded
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.communicate()
+        except OSError:
+            pass
+        return "", False
+    finally:
+        with _PROC_LOCK:
+            if proc in _ACTIVE_PROCS:
+                _ACTIVE_PROCS.remove(proc)
+
+
 def find_paths(query: str, limit: int = 24, timeout: int = 4) -> list:
     """Files and folders under ~ matching `query`, best-first (fd, then plocate)."""
     q = query.strip()
@@ -275,21 +360,18 @@ def find_paths(query: str, limit: int = 24, timeout: int = 4) -> list:
     for d in SKIP_DIRS:
         args += ["--exclude", d]
     args += ["--", q, HOME]
-    try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        hits = [ln for ln in r.stdout.splitlines() if ln.strip()]
-    except (OSError, subprocess.TimeoutExpired):
-        hits = []
+    out, superseded = _run_cancellable(args, timeout)
+    if superseded:
+        return []
+    hits = [ln for ln in out.splitlines() if ln.strip()]
     if not hits:                      # plocate covers the rest of the disk, instantly
-        try:
-            r = subprocess.run(["plocate", "-i", "-l", str(limit * 8), "--", q],
-                               capture_output=True, text=True, timeout=timeout)
-            # people's files only: home, other disks, USB sticks — not /etc or /usr
-            mine = (HOME + "/", "/mnt/", "/media/", "/run/media/")
-            hits = [ln for ln in r.stdout.splitlines()
-                    if ln.strip() and ln.startswith(mine)][:limit]
-        except (OSError, subprocess.TimeoutExpired):
-            hits = []
+        out, superseded = _run_cancellable(["plocate", "-i", "-l", str(limit * 8), "--", q], timeout)
+        if superseded:
+            return []
+        # people's files only: home, other disks, USB sticks — not /etc or /usr
+        mine = (HOME + "/", "/mnt/", "/media/", "/run/media/")
+        hits = [ln for ln in out.splitlines()
+                if ln.strip() and ln.startswith(mine)][:limit]
     return hits
 
 
@@ -812,11 +894,17 @@ def icon_for(kind: str, sub: str):
         return themed("application-x-executable")
     if kind == "remote":
         return themed("folder-remote-symbolic", "folder")
-    if kind == "path":
+    if kind == "project":
+        return themed("folder-visiting", "folder-symbolic", "folder")
+    if kind in ("path", "asset"):
         if os.path.isdir(sub):
             return themed("folder")
         ctype, _ = Gio.content_type_guess(sub, None)
-        return Gio.content_type_get_icon(ctype) if ctype else themed("text-x-generic")
+        return Gio.content_type_get_icon(ctype) if ctype else themed(
+            "image-x-generic" if kind == "asset" else "text-x-generic"
+        )
+    if kind == "copy_path":
+        return themed("edit-copy-symbolic", "edit-copy")
     if kind == "math":
         return themed("accessories-calculator", "accessories-calculator-symbolic")
     if kind == "do":
@@ -870,6 +958,9 @@ class Spotlight(Gtk.Window):
         self.action_index: int | None = None
         self.seq = 0                       # guards against out-of-order searches
         self.mapped_at = 0.0
+        self.backdrop = None
+        self._menu_open = False
+        self._menu = None
 
         self.set_name("prime-spotlight")
         self.set_title("Spotlight")
@@ -918,7 +1009,13 @@ class Spotlight(Gtk.Window):
         self.listbox.connect("row-activated", lambda _l, row: self.run_row(row.idx))
         self.listbox.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
         self.listbox.connect("motion-notify-event", self.on_motion)
-        card.pack_start(self.listbox, False, False, 0)
+
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.scroll.set_propagate_natural_height(True)
+        self.scroll.set_max_content_height(460)
+        self.scroll.add(self.listbox)
+        card.pack_start(self.scroll, False, False, 0)
 
         foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         foot.set_name("footer")
@@ -934,24 +1031,64 @@ class Spotlight(Gtk.Window):
             self.setup_layer()
         self.connect("map", lambda *_: setattr(self, "mapped_at", time.monotonic()))
         if not offscreen:
-            self.connect("focus-out-event", lambda *_: self.hide_now())
+            self.connect("focus-out-event", lambda *_: False if self._menu_open else self.hide_now())
         self.render(results_for("", self.apps, self.recents, timeout=1))
         if show:
+            if self.backdrop is not None:
+                self.backdrop.show_all()
             self.show_all()
             self.entry.grab_focus()
+
+    @staticmethod
+    def focused_monitor():
+        disp = Gdk.Display.get_default()
+        if disp is None:
+            return None
+        try:
+            r = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=2)
+            mons = json.loads(r.stdout or "[]")
+            f = next((m for m in mons if m.get("focused")), None)
+            if f:
+                for i in range(disp.get_n_monitors()):
+                    g = disp.get_monitor(i).get_geometry()
+                    if g.x == f.get("x") and g.y == f.get("y"):
+                        return disp.get_monitor(i)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return disp.get_primary_monitor() or disp.get_monitor_at_point(0, 0)
 
     def setup_layer(self):
         if not HAVE_LAYER or not GtkLayerShell.is_supported():
             self.set_position(Gtk.WindowPosition.CENTER)
             return
+        mon = self.focused_monitor()
+        bd = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        bd.get_style_context().add_class("backdrop")
+        bd.set_app_paintable(True)
+        bscreen = bd.get_screen()
+        if bscreen is not None and bscreen.get_rgba_visual() is not None:
+            bd.set_visual(bscreen.get_rgba_visual())
+        GtkLayerShell.init_for_window(bd)
+        GtkLayerShell.set_namespace(bd, "prime-spotlight-backdrop")
+        GtkLayerShell.set_layer(bd, GtkLayerShell.Layer.TOP)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                     GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(bd, edge, True)
+        GtkLayerShell.set_exclusive_zone(bd, -1)
+        if mon is not None:
+            GtkLayerShell.set_monitor(bd, mon)
+        bd.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        bd.connect("button-press-event", self.hide_now)
+        self.backdrop = bd
+
         GtkLayerShell.init_for_window(self)
         GtkLayerShell.set_namespace(self, "prime-spotlight")
         GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, True)
+        if mon is not None:
+            GtkLayerShell.set_monitor(self, mon)
         mon_h = 1080
         try:
-            disp = Gdk.Display.get_default()
-            mon = disp.get_monitor_at_point(0, 0) if disp else None
             if mon is not None:
                 mon_h = mon.get_geometry().height
         except Exception:                    # noqa: BLE001
@@ -962,6 +1099,7 @@ class Spotlight(Gtk.Window):
     # ── results ──────────────────────────────────────────────────────────────
     def on_changed(self, _entry):
         self.close_actions()
+        cancel_pending_searches()
         self.seq += 1
         seq = self.seq
         GLib.timeout_add(60, self._search, seq)
@@ -1068,7 +1206,48 @@ class Spotlight(Gtk.Window):
         # what a screen reader says: the group, the name, the detail, and what Enter does
         named(row, ", ".join(x for x in (section, main, detail if kind != "math" else "", verb and f"Enter to {verb.lower()}") if x))
         row.connect("state-flags-changed", self._sync_keycap)
+        if result_actions(kind, sub):
+            row.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            row.connect("button-press-event", self._on_row_press, idx, kind, sub)
         return row
+
+    def _on_row_press(self, row, event, idx: int, kind: str, path: str) -> bool:
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 3:
+            return False
+        self.listbox.select_row(row)
+        actions = result_actions(kind, path)
+        if not actions:
+            return False
+        menu = Gtk.Menu()
+        menu.get_style_context().add_class("context-menu")
+        for a_kind, label, a_path, _ in actions:
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda _i, ak=a_kind, ap=a_path, m=label: self._run_context_action(ak, m, ap))
+            menu.append(item)
+        menu.connect("deactivate", lambda *_: setattr(self, "_menu_open", False))
+        self._menu_open = True
+        self._menu = menu
+        menu.show_all()
+        menu.attach_to_widget(row, None)
+        menu.popup_at_pointer(event)
+        return True
+
+    def _run_context_action(self, kind: str, label: str, path: str):
+        self._menu_open = False
+        if kind == "copy_path":
+            self.hide_now()
+            copy_to_clipboard(path)
+            return
+        action, payload = route(kind, label, path, self.entry.get_text().strip())
+        self.hide_now()
+        if action == "open_project":
+            launcher = os.path.join(HOME, ".local/bin/prime-command")
+            if os.access(launcher, os.X_OK):
+                detached([launcher, "--project", os.path.basename(payload)])
+            else:
+                detached(["xdg-open", payload])
+        elif action == "open_path":
+            detached(["xdg-open", payload])
 
     @staticmethod
     def _sync_keycap(row, _old):
@@ -1146,6 +1325,10 @@ class Spotlight(Gtk.Window):
         return False
 
     def hide_now(self, *_a) -> bool:
+        cancel_pending_searches()
+        if self.backdrop is not None:
+            self.backdrop.destroy()
+            self.backdrop = None
         Gtk.main_quit()
         return False
 
@@ -1230,16 +1413,18 @@ def copy_to_clipboard(text: str):
         try:
             p = subprocess.run(tool, input=text, text=True, timeout=5)
             if p.returncode == 0:
+                detached([
+                    "notify-send", "-a", "Prime", "-t", "2000",
+                    "-h", "string:x-canonical-private-synchronous:prime-copy",
+                    "Copied to clipboard", text[:80],
+                ])
                 return
         except (OSError, subprocess.TimeoutExpired):
             continue
 
 
 def install_css():
-    style = Gtk.CssProvider()
-    style.load_from_data(css_bytes())
-    Gtk.StyleContext.add_provider_for_screen(
-        Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    prime_tokens.apply_gtk3_theme(css_bytes().decode("utf-8"))
 
 
 # ── headless verification ──────────────────────────────────────────────────────
@@ -1468,14 +1653,29 @@ def main() -> int:
         os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "prime"
     )
     os.makedirs(runtime, mode=0o700, exist_ok=True)
-    with open(os.path.join(runtime, "prime-spotlight.lock"), "a") as lock:
+    lock_path = os.path.join(runtime, "prime-spotlight.lock")
+    with open(lock_path, "a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            try:
+                lock.seek(0)
+                pid = int(lock.read().strip())
+                with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                    argv = fh.read().split(b"\0")
+                if any(b"prime-spotlight" in a for a in argv[:2]):
+                    os.kill(pid, signal.SIGTERM)
+            except (OSError, ValueError):
+                pass
             return 0
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(os.getpid()))
+        lock.flush()
         install_css()
         started = time.monotonic()
         win = Spotlight()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, win.hide_now)
         if a.prefill:
             win.entry.set_text(a.prefill)
             win.entry.set_position(-1)

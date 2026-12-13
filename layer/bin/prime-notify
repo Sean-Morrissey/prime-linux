@@ -2,7 +2,7 @@
 # prime:summary=notifications that go somewhere when you click them
 # prime-notify — notifications that go somewhere when you click them.
 #
-#   prime-notify -t "Title" -b "Body" [-i icon] [-u low|normal|critical]
+#   prime-notify -t "Title" -b "Body" [-A "App name"] [-i icon] [-u low|normal|critical]
 #                [-T timeout-ms] [-s replace-tag] [-a Command] [-k Command]
 #
 # Without an action a click does nothing, which is the thing people notice: the
@@ -16,26 +16,29 @@
 # the caller never waits.
 set -u
 
-TITLE="Prime"; BODY=""; ICON=""; ON_OPEN=""; ON_DISMISS=""; TIMEOUT=8000; URGENCY=""; TAG=""
+APP_NAME="Prime"; TITLE="Prime"; BODY=""; ICON=""; ON_OPEN=""; ON_DISMISS=""; TIMEOUT=8000; URGENCY=""; TAG=""
+
+need_arg() { [ "$1" -ge 2 ] || { echo "missing value for $2" >&2; exit 2; }; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -t|--title)   TITLE="${2:-Prime}"; shift 2 ;;
-    -b|--body)    BODY="${2:-}"; shift 2 ;;
-    -i|--icon)    ICON="${2:-}"; shift 2 ;;
-    -u|--urgency) URGENCY="${2:-normal}"; shift 2 ;;
-    -a|--action)  ON_OPEN="${2:-}"; shift 2 ;;
-    -k|--dismiss) ON_DISMISS="${2:-}"; shift 2 ;;
-    -T|--timeout) TIMEOUT="${2:-8000}"; shift 2 ;;
-    -s|--replace) TAG="${2:-}"; shift 2 ;;
-    -h|--help)    sed -n '3,16p' "$0"; exit 0 ;;
+    -A|--app-name) need_arg $# "$1"; APP_NAME="${2:-Prime}"; shift 2 ;;
+    -t|--title)    need_arg $# "$1"; TITLE="${2:-Prime}"; shift 2 ;;
+    -b|--body)     need_arg $# "$1"; BODY="${2:-}"; shift 2 ;;
+    -i|--icon)     need_arg $# "$1"; ICON="${2:-}"; shift 2 ;;
+    -u|--urgency)  need_arg $# "$1"; URGENCY="${2:-normal}"; shift 2 ;;
+    -a|--action)   need_arg $# "$1"; ON_OPEN="${2:-}"; shift 2 ;;
+    -k|--dismiss)  need_arg $# "$1"; ON_DISMISS="${2:-}"; shift 2 ;;
+    -T|--timeout)  need_arg $# "$1"; TIMEOUT="${2:-8000}"; shift 2 ;;
+    -s|--replace)  need_arg $# "$1"; TAG="${2:-}"; shift 2 ;;
+    -h|--help)     sed -n '3,16p' "$0"; exit 0 ;;
     *) BODY="$*"; break ;;
   esac
 done
 
 command -v notify-send >/dev/null 2>&1 || exit 0
 
-ARGS=(-a Prime -t "$TIMEOUT")
+ARGS=(-a "$APP_NAME" -t "$TIMEOUT")
 [ -n "$TAG" ]     && ARGS+=(-h "string:x-canonical-private-synchronous:$TAG")
 [ -n "$ICON" ]    && ARGS+=(-i "$ICON")
 [ -n "$URGENCY" ] && ARGS+=(-u "$URGENCY")

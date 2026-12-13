@@ -129,18 +129,28 @@ enable_multilib() {
     say "Steam and Windows games need 32-bit libraries, which come from the"
     say "\"multilib\" package repository. It's switched off on this computer."
     ask "Switch it on now? (edits /etc/pacman.conf; a backup copy is kept)" y || return 1
-    sudo cp /etc/pacman.conf "/etc/pacman.conf.prime-$(date +%Y%m%d-%H%M%S)" || return 1
-    if grep -qE '^#[[:space:]]*\[multilib\]' /etc/pacman.conf; then
-        sudo sed -i -E '/^#[[:space:]]*\[multilib\]/,/^#[[:space:]]*Include/ s/^#[[:space:]]*//' /etc/pacman.conf
+    local backup="/etc/pacman.conf.prime-$(date +%Y%m%d-%H%M%S)"
+    sudo cp /etc/pacman.conf "$backup" || return 1
+    if grep -qE '^[[:space:]]*#[[:space:]]*\[multilib\]' /etc/pacman.conf; then
+        sudo awk '
+            /^[[:space:]]*#[[:space:]]*\[multilib\]/ { in_ml=1; sub(/^[[:space:]]*#[[:space:]]*/, ""); print; next }
+            in_ml && /^[[:space:]]*#[[:space:]]*Include[[:space:]]*=/ { sub(/^[[:space:]]*#[[:space:]]*/, ""); print; in_ml=0; next }
+            in_ml && /^[[:space:]]*\[/ { in_ml=0 }
+            { print }
+        ' "$backup" | sudo tee /etc/pacman.conf >/dev/null
     else
         printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' | sudo tee -a /etc/pacman.conf >/dev/null
     fi
-    multilib_on || { warn "Couldn't switch 32-bit software on — the package settings file looks unusual."; return 1; }
+    if ! multilib_on; then
+        sudo cp "$backup" /etc/pacman.conf 2>/dev/null || true
+        warn "Couldn't switch 32-bit software on — the package settings file looks unusual."
+        return 1
+    fi
     if [ "$PKG_MODE" = install ]; then
         say "Bringing the system up to date (needed once after this change)…"
-        sudo pacman -Syu --noconfirm
+        sudo pacman -Syu --noconfirm || return 1
     else
-        sudo pacman -Sy >/dev/null
+        sudo pacman -Sy >/dev/null || return 1
     fi
 }
 is_flatpak() { [[ "$1" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+\.[A-Za-z0-9_-]+$ ]]; }
@@ -225,11 +235,12 @@ list_all() {
     done
 }
 rows_for_pick() {   # name<TAB>row text
-    local d n
+    local d n resolved
     for d in "$LAYER"/addons/*/ "$PERSONAL_ADDONS"/*/; do
         [ -f "$d/addon.conf" ] || continue
         n="$(basename "$d")"; addon_name_ok "$n" || continue
-        [ "$(addon_dir "$n")" = "${d%/}" ] || continue      # a personal one hidden by a shipped one
+        resolved="$(addon_dir "$n" 2>/dev/null)" || continue
+        [ "$(readlink -f "$resolved")" = "$(readlink -f "${d%/}")" ] || continue
         load "$d"
         printf '%s\t%s %s%s%s — %s\n' "$n" "${ICON:-󰏗}" "$TITLE" "$(addon_is_personal "$n" && echo ' (personal)')" \
             "$(enabled "$n" && echo '  ✓ on' || echo '')" "$DESCRIPTION"
@@ -293,7 +304,10 @@ cmd_disable() {
     load "$d"
     enabled "$n" || note "'$n' wasn't on — tidying up anyway."
     [ -n "$TEARDOWN" ] && { hook "$d" "$TEARDOWN" || warn "its clean-up step reported a problem (continuing)"; }
-    sed -i "/^$n\$/d" "$LIST"
+    local list_tmp
+    list_tmp="$(mktemp "$(dirname "$LIST")/.addons.XXXXXX")"
+    grep -vx "$n" "$LIST" > "$list_tmp" 2>/dev/null || true
+    mv -f "$list_tmp" "$LIST"
     desktop_files "$d" remove
     units_unlink "$d"
     reload
@@ -344,6 +358,8 @@ cmd_check() {   # check [name] — exit 1 if anything is broken
         for pa in "$PERSONAL_ADDONS"/*/addon.conf; do
             [ -f "$pa" ] || continue
             pn="$(basename "$(dirname "$pa")")"
+            addon_name_ok "$pn" || continue
+            [ -f "$LAYER/addons/$pn/addon.conf" ] && continue
             enabled "$pn" && continue
             if [ -n "${PRIME_PANEL:-}" ]; then
                 echo "@bad Your add-on '$pn' is here but switched off — switch it on: prime-addon enable $pn"
@@ -357,7 +373,11 @@ cmd_check() {   # check [name] — exit 1 if anything is broken
     [ ${#names[@]} -gt 0 ] || { [ $bad = 1 ] && return 1
         echo "No packs or add-ons are on. See them with: prime-addon"; return 0; }
     for n in "${names[@]}"; do
-        d="$(addon_dir "$n")" || continue
+        if ! d="$(addon_dir "$n")"; then
+            [ -n "${PRIME_PANEL:-}" ] && echo "@bad Add-on '$n' is enabled but missing" || printf '  %s✗%s Add-on %s is enabled but missing\n' "$_X" "$_R" "$n"
+            bad=1
+            continue
+        fi
         load "$d"; plan
         printf '\n  %s%s %s%s%s\n' "$_B" "${ICON:-}" "$TITLE" "$_R" "$(enabled "$n" || echo '  (off)')"
         while IFS=$'\t' read -r lvl msg; do

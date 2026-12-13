@@ -56,8 +56,15 @@ done
 # Do NOT pass --config hyprland.conf: Hyprland 0.57+ treats --config as a Lua
 # file; default startup reads ~/.config/hypr/hyprland.lua which loads legacy conf.
 # Drop ambient/bounding capabilities so bwrap (glycin-svg in GTK3) never fails.
-sudo systemctl stop sddm.service getty@tty1.service prime-vm-hypr.service 2>/dev/null || true
+sudo systemctl stop sddm.service 2>/dev/null || true
+sudo systemctl stop getty@tty1.service 2>/dev/null || true
+sudo systemctl stop prime-vm-hypr.service 2>/dev/null || true
 sudo systemctl reset-failed prime-vm-hypr.service 2>/dev/null || true
+for _ in $(seq 1 20); do
+  pgrep -x Xorg >/dev/null 2>&1 || break
+  sleep 0.25
+done
+sudo chvt 1 2>/dev/null || true
 rm -rf "$XDG_RUNTIME_DIR"/hypr/*
 VM_UID="$(id -u)"
 VM_USER_REMOTE="$(id -un)"

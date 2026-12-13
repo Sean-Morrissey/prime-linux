@@ -216,7 +216,18 @@ if not (prime and prime.user_overrode_super_drag) then
     mouse = true,
     description = "Drag to move window",
   })
-  hl.bind("SUPER + mouse:272", function() record_press(true) end, { non_consuming = true })
+  hl.bind("SUPER + mouse:272", function() record_press(true) end, {
+    non_consuming = true,
+    description = "Track window drag to workspace",
+  })
 end
-hl.bind("mouse:272", function() record_press(false) end, { non_consuming = true })
-hl.bind("mouse:272", on_release, { release = true, non_consuming = true, ignore_mods = true })
+hl.bind("mouse:272", function() record_press(false) end, {
+  non_consuming = true,
+  description = "Track titlebar drag to workspace",
+})
+hl.bind("mouse:272", on_release, {
+  release = true,
+  non_consuming = true,
+  ignore_mods = true,
+  description = "Drop dragged window on workspace",
+})

@@ -18,6 +18,14 @@
 # Opened from the bar, the menu or the app list it runs in a Prime window
 # (prime-panel), and the password is asked for in a Prime box (prime-askpass).
 set -u
+ORIG_ARGS=("$@")
+PHASE2="${PRIME_UPDATE_PHASE2:-0}"
+KEEPALIVE=""; _OUT_TMP=""; _NEED_TMP=""
+cleanup() {
+    rm -f "${_OUT_TMP:-}" "${_NEED_TMP:-}"
+    [ -n "${KEEPALIVE:-}" ] && kill "$KEEPALIVE" 2>/dev/null || true
+}
+trap cleanup EXIT
 LAYER="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
 REPO="$(readlink -f "$LAYER/..")"
 BIN="$LAYER/bin"
@@ -141,71 +149,79 @@ case "${1:-}" in
 esac
 [ "$ONLY_PRIME" = 1 ] && TOTAL=2
 
-[ -n "${PRIME_PANEL:-}" ] || printf '\n  %sUpdating your computer%s %s— this usually takes a few minutes. You can keep working.%s\n' "$B" "$R" "$D" "$R"
-
-# ── 1. Prime Linux itself ────────────────────────────────────────────────────
-step "Prime Linux"
-before="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
-# never stop to ask for a GitHub username in a window that can't answer (private repo, no login):
-# fail at once instead, and say how to sign in
-# Fetch, check, then move: on the stable channel the new version must be a release
-# signed by a key THIS computer already trusts (prime-release-verify), so nobody who
-# gets push access to the branch — or sits between here and GitHub — can ship code.
-if pull_err="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false timeout 120 \
-               git -C "$REPO" fetch --quiet --tags 2>&1 </dev/null)"; then
-    target="$(git -C "$REPO" rev-parse --verify -q '@{upstream}' 2>/dev/null || true)"
-    if [ -z "$target" ]; then
-        warn "couldn't update Prime Linux itself: this copy doesn't follow a release channel — carrying on"
-    elif ! verdict="$("$BIN/prime-release-verify" "$REPO" "$target" 2>&1)"; then
-        warn "didn't install the new Prime Linux: it isn't signed by Prime's release key. Your computer is unchanged."
-        warn "(${verdict}) If this keeps happening, use Get help in Settings → About & Help."
-    elif ! git -C "$REPO" merge-base HEAD "$target" >/dev/null 2>&1 \
-         && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] \
-         && [ "$(git -C "$REPO" log -1 --format=%ct "$target")" -gt "$(git -C "$REPO" log -1 --format=%ct HEAD)" ]; then
-        # no history in common: the repo's history was restarted on GitHub. A
-        # fast-forward can never get there, so this copy would stay on the old
-        # version for good. Nothing here is edited, and the new one is newer: move.
-        if git -C "$REPO" reset --quiet --keep "$target" 2>/dev/null; then
-            ok "updated (Prime Linux's history was restarted on GitHub; this copy now follows the new one)"
-        else
-            # Not "files were edited": this branch is only reached with a clean
-            # tree. Something else held the reset up, so say so and leave a way on.
-            warn "couldn't move this copy of Prime onto the new history — carrying on"
-            note "Everything else still updates. Check and fix (Super+H) can look at this."
-        fi
-    elif ! merge_err="$(git -C "$REPO" merge --ff-only --quiet "$target" 2>&1)"; then
-        # Say which of the two things happened, and offer the way out. Prime's
-        # rule is that anything it can't fix comes with something that does, so
-        # "it didn't work" and a line of git output is not an acceptable answer.
-        case "$(blocked_why)" in
-          edited)
-            warn "Prime's own files were changed on this computer, so the new version wasn't installed."
-            note "Prime can put those changes to one side — nothing is thrown away — and then update."
-            action "Put them aside and update" "$BIN/prime-update --set-aside"
-            [ -n "${PRIME_PANEL:-}" ] || note "To do that now:  prime-update --set-aside"
-            ;;
-          own-work)
-            warn "This computer has changes to Prime that GitHub hasn't been sent, so the new version wasn't installed."
-            note "Send them first, then update again. Putting those aside is not something Prime should do for you."
-            [ -n "${PRIME_PANEL:-}" ] || note "To send them:  git -C $REPO push"
-            ;;
-          *)
-            warn "couldn't install the new Prime Linux this time — carrying on"
-            note "Everything else still updates. Check and fix (Super+H) can look at this."
-            ;;
-        esac
-        # git's own words stay out of the everyday path; a terminal still gets them
-        [ -n "${PRIME_PANEL:-}" ] || printf '    (%s)\n' "$(head -1 <<<"$merge_err")" >&2
-    else
-        after="$(git -C "$REPO" rev-parse --short HEAD)"
-        if [ "$before" = "$after" ]; then ok "already up to date"
-        else ok "updated"; git -C "$REPO" log --format='%s' "$before..$after" | head -8 | sed 's/^/      · /'; fi
-    fi
-elif grep -qiE 'username|authentication|could not read|403|repository not found|permission denied' <<<"$pull_err"; then
-    warn "couldn't update Prime Linux itself: GitHub didn't let this computer in (the repository is private)."
-    warn "Sign in once in a terminal with:  gh auth login   — then run Update everything again. Carrying on."
+if [ "$PHASE2" = 1 ]; then
+  n=1
 else
-    warn "couldn't update Prime Linux itself (offline, or files in $REPO were edited) — carrying on"
+  [ -n "${PRIME_PANEL:-}" ] || printf '\n  %sUpdating your computer%s %s— this usually takes a few minutes. You can keep working.%s\n' "$B" "$R" "$D" "$R"
+
+  # ── 1. Prime Linux itself ────────────────────────────────────────────────────
+  step "Prime Linux"
+  before="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
+  # never stop to ask for a GitHub username in a window that can't answer (private repo, no login):
+  # fail at once instead, and say how to sign in
+  # Fetch, check, then move: on the stable channel the new version must be a release
+  # signed by a key THIS computer already trusts (prime-release-verify), so nobody who
+  # gets push access to the branch — or sits between here and GitHub — can ship code.
+  if pull_err="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false timeout 120 \
+                 git -C "$REPO" fetch --quiet --tags 2>&1 </dev/null)"; then
+      target="$(git -C "$REPO" rev-parse --verify -q '@{upstream}' 2>/dev/null || true)"
+      if [ -z "$target" ]; then
+          warn "couldn't update Prime Linux itself: this copy doesn't follow a release channel — carrying on"
+      elif ! verdict="$("$BIN/prime-release-verify" "$REPO" "$target" 2>&1)"; then
+          warn "didn't install the new Prime Linux: it isn't signed by Prime's release key. Your computer is unchanged."
+          warn "(${verdict}) If this keeps happening, use Get help in Settings → About & Help."
+      elif ! git -C "$REPO" merge-base HEAD "$target" >/dev/null 2>&1 \
+           && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] \
+           && [ "$(git -C "$REPO" log -1 --format=%ct "$target")" -gt "$(git -C "$REPO" log -1 --format=%ct HEAD)" ]; then
+          # no history in common: the repo's history was restarted on GitHub. A
+          # fast-forward can never get there, so this copy would stay on the old
+          # version for good. Nothing here is edited, and the new one is newer: move.
+          if git -C "$REPO" reset --quiet --keep "$target" 2>/dev/null; then
+              ok "updated (Prime Linux's history was restarted on GitHub; this copy now follows the new one)"
+              exec env PRIME_UPDATE_PHASE2=1 "$0" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
+          else
+              # Not "files were edited": this branch is only reached with a clean
+              # tree. Something else held the reset up, so say so and leave a way on.
+              warn "couldn't move this copy of Prime onto the new history — carrying on"
+              note "Everything else still updates. Check and fix (Super+H) can look at this."
+          fi
+      elif ! merge_err="$(git -C "$REPO" merge --ff-only --quiet "$target" 2>&1)"; then
+          # Say which of the two things happened, and offer the way out. Prime's
+          # rule is that anything it can't fix comes with something that does, so
+          # "it didn't work" and a line of git output is not an acceptable answer.
+          case "$(blocked_why)" in
+            edited)
+              warn "Prime's own files were changed on this computer, so the new version wasn't installed."
+              note "Prime can put those changes to one side — nothing is thrown away — and then update."
+              action "Put them aside and update" "$BIN/prime-update --set-aside"
+              [ -n "${PRIME_PANEL:-}" ] || note "To do that now:  prime-update --set-aside"
+              ;;
+            own-work)
+              warn "This computer has changes to Prime that GitHub hasn't been sent, so the new version wasn't installed."
+              note "Send them first, then update again. Putting those aside is not something Prime should do for you."
+              [ -n "${PRIME_PANEL:-}" ] || note "To send them:  git -C $REPO push"
+              ;;
+            *)
+              warn "couldn't install the new Prime Linux this time — carrying on"
+              note "Everything else still updates. Check and fix (Super+H) can look at this."
+              ;;
+          esac
+          # git's own words stay out of the everyday path; a terminal still gets them
+          [ -n "${PRIME_PANEL:-}" ] || printf '    (%s)\n' "$(head -1 <<<"$merge_err")" >&2
+      else
+          after="$(git -C "$REPO" rev-parse --short HEAD)"
+          if [ "$before" = "$after" ]; then ok "already up to date"
+          else
+              ok "updated"; git -C "$REPO" log --format='%s' "$before..$after" | head -8 | sed 's/^/      · /'
+              exec env PRIME_UPDATE_PHASE2=1 "$0" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
+          fi
+      fi
+  elif grep -qiE 'username|authentication|could not read|403|repository not found|permission denied' <<<"$pull_err"; then
+      warn "couldn't update Prime Linux itself: GitHub didn't let this computer in (the repository is private)."
+      warn "Sign in once in a terminal with:  gh auth login   — then run Update everything again. Carrying on."
+  else
+      warn "couldn't update Prime Linux itself (offline, or files in $REPO were edited) — carrying on"
+  fi
 fi
 
 if [ "$ONLY_PRIME" = 0 ]; then
@@ -233,7 +249,6 @@ if [ "$ONLY_PRIME" = 0 ]; then
   sudo -v || stop "The password wasn't accepted." "Nothing was changed. Try again, or ask whoever set up this computer."
   # keep sudo's permission alive for the AUR step after a long system update
   ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) & KEEPALIVE=$!
-  trap 'kill $KEEPALIVE 2>/dev/null' EXIT
   if ! bash "$LAYER/system/install-system.sh" needs-update >/dev/null 2>&1; then
     note "updating Prime's update service and safety settings…"
     sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /' \
@@ -242,13 +257,13 @@ if [ "$ONLY_PRIME" = 0 ]; then
 
   # ── 3. the system ──────────────────────────────────────────────────────────
   step "System (safety snapshot first)"
-  out="$(mktemp)"; need="$(mktemp)"
+  _OUT_TMP="$(mktemp)"; _NEED_TMP="$(mktemp)"
   # only what's actually missing — a package "provided" by another (CachyOS's
   # tuned-ppd for power-profiles-daemon) must not be asked for, or pacman stops
-  "$BIN/prime-missing-packages" > "$need" 2>/dev/null || : > "$need"
-  sudo env PRIME_ALLOW_REAL_SYSTEM_CHANGES=yes "$ENGINE" apply --manual --ensure "$need" 2>&1 | tee "$out"
-  rm -f "$need"
-  result="$(sed -n 's/^RESULT //p' "$out" | tail -1)"; rm -f "$out"
+  "$BIN/prime-missing-packages" > "$_NEED_TMP" 2>/dev/null || : > "$_NEED_TMP"
+  sudo env PRIME_ALLOW_REAL_SYSTEM_CHANGES=yes "$ENGINE" apply --manual --ensure "$_NEED_TMP" 2>&1 | tee "$_OUT_TMP"
+  rm -f "$_NEED_TMP"; _NEED_TMP=""
+  result="$(sed -n 's/^RESULT //p' "$_OUT_TMP" | tail -1)"; rm -f "$_OUT_TMP"; _OUT_TMP=""
   case "$result" in
     ok)        ok "system up to date" ;;
     attention) warn "system updated — see the ! lines above (nothing urgent)" ;;
@@ -288,7 +303,29 @@ fi
 
 # ── refresh the desktop ──────────────────────────────────────────────────────
 if [ -n "${PRIME_PANEL:-}" ]; then echo "@step Refreshing the desktop"; else printf '\n%sRefreshing the desktop%s\n' "$B" "$R"; fi
-for u in "$LAYER"/systemd/*; do ln -sfn "$u" "$HOME/.config/systemd/user/$(basename "$u")"; done
+mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/bin" "$HOME/.local/share/applications"
+for u in "$LAYER"/systemd/*; do
+    u_name="$(basename "$u")"
+    u_dst="$HOME/.config/systemd/user/$u_name"
+    if [ -d "$u" ] && [ -d "$u_dst" ] && [ ! -L "$u_dst" ]; then
+        for uf in "$u"/*; do
+            [ -e "$uf" ] || continue
+            ln -sfn "$uf" "$u_dst/$(basename "$uf")"
+        done
+    else
+        ln -sfn "$u" "$u_dst"
+    fi
+done
+for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
+         prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
+         prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
+         prime-control prime-gaming-check prime-switch prime-rea prime-import; do
+    [ -x "$LAYER/bin/$c" ] && ln -sfn "$LAYER/bin/$c" "$HOME/.local/bin/$c"
+done
+for d in "$LAYER"/applications/*.desktop; do
+    [ -f "$d" ] || continue
+    sed "s|@LAYER@|$LAYER|g" "$d" > "$HOME/.local/share/applications/$(basename "$d")"
+done
 systemctl --user daemon-reload 2>/dev/null
 "$BIN/prime-migrate" || warn "some one-time upgrade steps will retry at the next update"
 "$BIN/prime-addon" --relink >/dev/null 2>&1
@@ -301,7 +338,7 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     hyprctl reload >/dev/null
     systemctl --user stop prime-bar@side 2>/dev/null     # the dock replaced the side bar
     systemctl --user daemon-reload 2>/dev/null
-    systemctl --user restart prime-session.target prime-bar@top prime-dock 2>/dev/null
+    systemctl --user restart prime-session.target 2>/dev/null
 fi
 rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/prime"

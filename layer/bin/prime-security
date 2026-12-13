@@ -54,9 +54,9 @@ need_root() { [ "$(id -u)" = 0 ] || [ "$TESTING" = 1 ] || { echo "This part need
 
 # ── the firewall ─────────────────────────────────────────────────────────────
 ufw_enabled() { grep -q '^ENABLED=yes' "$UFW_DIR/ufw.conf" 2>/dev/null && systemctl is-enabled ufw.service >/dev/null 2>&1; }
-ufw_rules() { # "<port> <proto> <source>" for every allow rule (user.rules is readable without root)
+ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule (user.rules is readable without root)
   cat "$UFW_DIR/user.rules" "$UFW_DIR/user6.rules" 2>/dev/null \
-    | awk '/^### tuple ### allow / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) { print $6, $5, $9; break } }'   # port proto source (app rules: "… OpenSSH - in")
+    | awk '/^### tuple ### (allow|limit) / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) { print $6, $5, $9; break } }'   # port proto source (app rules: "… OpenSSH - in")
 }
 is_lan() { case "$1" in 10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*|fe80:*|fd*|127.*|::1*) return 0 ;; esac; return 1; }
 
@@ -134,7 +134,7 @@ ssh_on() { systemctl is-enabled sshd.service >/dev/null 2>&1 || systemctl is-act
 ssh_passwords() { # → yes|no
   local pw="" kbd=""
   _sshd_walk() {
-    local f="$1" key val inc
+    local f="$1" key val inc g
     [ -r "$f" ] || return 0
     while read -r key val _; do
       case "${key,,}" in
@@ -189,10 +189,17 @@ ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from yo
     ufw allow from "$net" to any port 22 proto tcp comment "Prime: remote login from your network" >/dev/null 2>&1 || true
   done
   for proto in $(ssh_open_rules); do
-    case "$proto" in any) ufw --force delete allow 22 >/dev/null 2>&1 || true; ufw --force delete allow ssh >/dev/null 2>&1 || true ;;
-                     *)   ufw --force delete allow "22/$proto" >/dev/null 2>&1 || true ;; esac
+    case "$proto" in
+      any)
+        ufw --force delete allow 22 >/dev/null 2>&1 || true; ufw --force delete allow ssh >/dev/null 2>&1 || true
+        ufw --force delete limit 22 >/dev/null 2>&1 || true; ufw --force delete limit ssh >/dev/null 2>&1 || true ;;
+      *)
+        ufw --force delete allow "22/$proto" >/dev/null 2>&1 || true
+        ufw --force delete limit "22/$proto" >/dev/null 2>&1 || true ;;
+    esac
   done
   ufw --force delete allow OpenSSH >/dev/null 2>&1 || true
+  ufw --force delete limit OpenSSH >/dev/null 2>&1 || true
 }
 ssh_set() {
   need_root ssh "$1"
@@ -276,11 +283,12 @@ perm_status() {
 
 fix_permissions() {
   local f
+  [ -d "$HOME" ] && [ ! -L "$HOME" ] && chmod o-rwx "$HOME"
   for f in "$HOME/.config/prime" "$HOME/.config-backups" "$HOME/.cache/prime"; do
     [ -d "$f" ] && [ ! -L "$f" ] && chmod go-rwx "$f"
   done
   f="$HOME/.config/prime/ai.key"; [ -f "$f" ] && [ ! -L "$f" ] && chmod 600 "$f"
-  find "$HOME/.config/prime" "$HOME/.config-backups" -maxdepth 3 -type f ! -perm -g=,o= \
+  find "$HOME/.config/prime" "$HOME/.config-backups" -maxdepth 3 -type f -perm /077 \
       \( -name '*.key' -o -name '*.tar.gz' -o -name 'ai.conf' \) -exec chmod go-rwx {} + 2>/dev/null
   echo "Prime's private files are now readable only by you."
 }

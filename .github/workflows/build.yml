@@ -37,6 +37,12 @@ jobs:
       - name: First-run interview
         run: bash backends/arch/test-setup.sh
 
+      - name: Boot health probes
+        run: bash backends/arch/test-boot-health.sh
+
+      - name: Idle math and busy-job detection
+        run: bash backends/arch/test-idle.sh
+
       - name: os-release is parseable by the disk builder
         run: bash tools/check-os-release.sh
 

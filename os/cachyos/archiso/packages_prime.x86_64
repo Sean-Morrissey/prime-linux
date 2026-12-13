@@ -15,15 +15,13 @@ pcmanfm-qt
 udiskie
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
-polkit-kde-agent
 qt5-wayland
 qt6-wayland
 
-# --- the two bars + the launcher ----------------------------------------------------
+# --- bars + launcher ----------------------------------------------------------------
 waybar
 nwg-dock-hyprland
 rofi
-wofi
 
 # --- notifications, clipboard, screenshots, media keys ------------------------------
 swaync
@@ -38,8 +36,6 @@ firefox
 
 # --- terminals + file manager -------------------------------------------------------
 kitty
-alacritty
-thunar
 nemo
 gvfs
 xdg-user-dirs
@@ -53,10 +49,10 @@ pavucontrol
 
 # --- network, bluetooth, power -------------------------------------------------------
 networkmanager
-network-manager-applet
 bluez
 bluez-utils
 power-profiles-daemon
+cpupower
 
 # --- fonts + iconography (a bar with boxes instead of glyphs is a defect) ------------
 noto-fonts
@@ -177,3 +173,12 @@ dnsmasq
 
 # Settings → Camera & Microphone: test the camera
 snapshot
+
+# Accessibility, snapshots boot menu, GPU fan/power control, Python YAML/imaging
+espeak-ng
+grub-btrfs
+lact
+orca
+python-pillow
+python-yaml
+speech-dispatcher

@@ -1,0 +1,20 @@
+{
+  "elements": {
+    "bar.perf": {
+      "label": "Performance mode",
+      "state": "~/.local/share/prime-linux/layer/addons/gaming/bin/prime-gaming perf status",
+      "ask": "Performance mode on my computer is currently: {state}. What does it change and when should I leave it on?",
+      "items": [
+        {
+          "label": "󰓅  Turn Performance mode on or off",
+          "cmd": "~/.local/share/prime-linux/layer/addons/gaming/bin/prime-gaming perf toggle"
+        },
+        {
+          "label": "󰖔  Check my gaming setup",
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-panel --title 'Gaming setup' -- ~/.local/share/prime-linux/layer/bin/prime-addon check gaming"
+        }
+      ],
+      "no_copy": true
+    }
+  }
+}

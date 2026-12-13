@@ -28,10 +28,14 @@ desc=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null \
 
 tip="Sound: ${desc:-speakers} · ${vol}%"
 (( muted )) && tip="${tip} · muted"
-tip="${tip}\nclick for sound settings · scroll to change the volume"
+tip="${tip}"$'\n'"click for sound settings · scroll to change the volume"
 text="${vol}%"; (( muted )) && text="Muted"
+out="$glyph $text"
 
-# the bar shows just the speaker; the level is in the tooltip (and in the
-# on-screen popup when it changes), so the bar stays calm
-printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' \
-    "$glyph" "$cls" "$tip"
+if command -v jq >/dev/null 2>&1; then
+    jq -nc --arg text "$out" --arg class "$cls" --arg tooltip "$tip" \
+        '{text:$text,class:$class,tooltip:$tooltip}'
+else
+    python3 -c 'import json,sys; print(json.dumps({"text":sys.argv[1],"class":sys.argv[2],"tooltip":sys.argv[3]}))' \
+        "$out" "$cls" "$tip"
+fi

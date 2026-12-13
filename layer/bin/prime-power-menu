@@ -9,13 +9,14 @@ BIN="$(dirname "$(readlink -f "$0")")"
 
 pick() {  # pick <prompt> <hint> <item>...
     local prompt="$1" hint="$2"; shift 2
-    printf '%s\n' "$@" | ROFI_HINT="$hint" "$BIN/prime-rofi" -dmenu -i -no-custom -theme bar -p "$prompt"
+    printf '%s\n' "$@" | ROFI_HINT="$hint" "$BIN/prime-rofi" -dmenu -i -no-custom \
+        -click-to-exit -steal-focus -theme bar -p "$prompt"
 }
 
 confirm() {  # confirm "Restart" → 0 if the user picked it again
     local what="$1" ans
     ans=$(pick "$what?" "Save your work first  ·  Enter confirms  ·  Esc cancels" \
-               "$what now" "Cancel")
+               "Cancel" "$what now")
     [ "$ans" = "$what now" ]
 }
 

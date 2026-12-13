@@ -26,8 +26,20 @@ if [ "${1:-}" = "--list" ]; then
         [ -n "$name" ] || continue
         printf '@row %s\t%s → %s\n' "$name" "$old" "$new"; n=$((n+1))
     done < <(timeout 60 checkupdates 2>/dev/null)
-    apps="$(flatpak remote-ls --updates --columns=name 2>/dev/null | sed '/^$/d')"
-    while read -r a; do [ -n "$a" ] && { printf '@row %s\t%s\n' "$a" "App Store app"; n=$((n+1)); }; done <<<"$apps"
+    helper=""
+    for h in paru yay; do
+        if command -v "$h" >/dev/null 2>&1; then helper="$h"; break; fi
+    done
+    if [ -n "$helper" ]; then
+        while read -r name old _ new; do
+            [ -n "$name" ] || continue
+            printf '@row %s\t%s → %s\n' "$name" "$old" "$new"; n=$((n+1))
+        done < <(timeout 60 "$helper" -Qum 2>/dev/null)
+    fi
+    if command -v flatpak >/dev/null 2>&1; then
+        apps="$(timeout 60 flatpak remote-ls --updates --columns=name 2>/dev/null | sed '/^$/d')"
+        while read -r a; do [ -n "$a" ] && { printf '@row %s\t%s\n' "$a" "App Store app"; n=$((n+1)); }; done <<<"$apps"
+    fi
     if [ $n = 0 ]; then echo "@summary Everything is up to date."
     else
         echo "@summary $n update(s) waiting."
@@ -59,12 +71,17 @@ fi
 # ── count ────────────────────────────────────────────────────────────────────
 official=0
 aur=0
+flatpak_n=0
 stale=0
+cached_text=""
 
 # Don't fight a live transaction; checkupdates' own db copy is fine, but the
 # real pacman lock means another run is mid-check and we'd just block.
 if [ -f "$LOCK" ]; then
     stale=1
+    if [ -s "$CACHE" ] && command -v jq >/dev/null 2>&1; then
+        cached_text=$(jq -r '.text // ""' "$CACHE" 2>/dev/null || true)
+    fi
 else
     if command -v checkupdates >/dev/null 2>&1; then
         official=$(timeout "$CHECK_TIMEOUT" checkupdates 2>/dev/null | wc -l | tr -d ' ')
@@ -76,12 +93,16 @@ else
     if [ -n "$helper" ]; then
         aur=$(timeout "$CHECK_TIMEOUT" "$helper" -Qum 2>/dev/null | wc -l | tr -d ' ')
     fi
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak_n=$(timeout "$CHECK_TIMEOUT" flatpak remote-ls --updates --columns=name 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')
+    fi
 fi
 
 # Anything non-numeric (partial failure) becomes 0, never an empty field.
-case "$official" in ''|*[!0-9]*) official=0 ;; esac
-case "$aur"      in ''|*[!0-9]*) aur=0      ;; esac
-total=$((official + aur))
+case "$official"  in ''|*[!0-9]*) official=0  ;; esac
+case "$aur"       in ''|*[!0-9]*) aur=0       ;; esac
+case "$flatpak_n" in ''|*[!0-9]*) flatpak_n=0 ;; esac
+total=$((official + aur + flatpak_n))
 
 # ── class by severity (styled in the bar CSS) ────────────────────────────
 if   [ "$stale" -eq 1 ]; then cls="yellow"
@@ -93,18 +114,33 @@ fi
 
 when=$(date +%H:%M)
 if [ "$stale" -eq 1 ]; then
-    tip="Updates: an update is running right now — showing the last count\nchecked $when"
+    shown="$cached_text"
+    [ -z "$shown" ] && shown="…"
+    tip="Updates: an update is running right now — showing the last count (${cached_text:-0})"$'\n'"checked $when"
 elif [ "$total" -eq 0 ]; then
-    tip="Updates: everything is up to date\nchecked $when · right-click for more"
+    shown=""   # nothing waiting: hide the item
+    tip="Updates: everything is up to date"$'\n'"checked $when · right-click for more"
 else
-    tip="Updates: $total waiting\nclick to update everything · right-click to see the list\nchecked $when"
+    shown="$total"
+    tip="Updates: $total waiting"$'\n'"click to update everything · right-click to see the list"$'\n'"checked $when"
 fi
 
-shown="$total"; [ "$total" -eq 0 ] && [ "$stale" -eq 0 ] && shown=""   # nothing waiting: hide the item
-line=$(printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$shown" "$cls" "${tip//$'\n'/\\n}")
+if command -v jq >/dev/null 2>&1; then
+    line=$(jq -nc --arg text "$shown" --arg class "$cls" --arg tooltip "$tip" \
+        '{text:$text,class:$class,tooltip:$tooltip}')
+else
+    line=$(python3 -c 'import json,sys; print(json.dumps({"text":sys.argv[1],"class":sys.argv[2],"tooltip":sys.argv[3]}))' \
+        "$shown" "$cls" "$tip")
+fi
 
 # Only overwrite the cache with a real measurement.
 if [ "$stale" -eq 0 ]; then
-    printf '%s\n' "$line" > "$CACHE.tmp" && mv -f "$CACHE.tmp" "$CACHE"
+    mkdir -p "$(dirname "$CACHE")"
+    tmp=$(mktemp "$(dirname "$CACHE")/.waybar-updates.XXXXXX")
+    if printf '%s\n' "$line" > "$tmp"; then
+        mv -f "$tmp" "$CACHE"
+    else
+        rm -f "$tmp"
+    fi
 fi
 printf '%s\n' "$line"

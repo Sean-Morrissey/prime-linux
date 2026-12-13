@@ -7,3 +7,4 @@
     background: alpha(@accent, 0.10);
 }
 #custom-ask:hover { background: alpha(@accent, 0.22); }
+#custom-ask:focus-visible { box-shadow: inset 0 0 0 2px @focus_ring; }

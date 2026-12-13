@@ -5,6 +5,8 @@
 #   prime-window minimise [ADDRESS]   hide it (the title bar's − and Super+minus)
 #   prime-window restore              bring a minimised window back to this desktop
 #   prime-window send-to              put this window on another desktop
+#   prime-window show-desktop         hide or restore windows on this desktop
+#   prime-window zoom in|out|reset    adjust screen magnification
 #
 # Why this exists: Hyprland has no minimise. The usual stand-in is to move the
 # window into a special workspace — but a special workspace *draws on top of*
@@ -22,20 +24,25 @@ HYPR="$BIN/prime-hypr"
 say() { notify-send -a Prime "$1" "${2:-}" 2>/dev/null || true; }
 
 focused() {   # one line: <active workspace id> TAB <special workspace name>
-    hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.activeWorkspace.id)\t\(.specialWorkspace.name)"'
+    hyprctl -j monitors 2>/dev/null \
+        | jq -r '.[] | select(.focused) | "\(.activeWorkspace.id // 1)\t\(.specialWorkspace.name // "none")"' 2>/dev/null \
+        || true
 }
 
 # Hyprland closes a special workspace by itself once its last window leaves, but
 # never when one arrives. Every window in there is minimised by definition, so
 # if the overlay is still up on this screen, none of them should be showing.
 shut_overlay() {
-    [ "$1" = "special:minimized" ] && "$HYPR" dispatch togglespecialworkspace minimized >/dev/null
+    local target="${1:-special:minimized}"
+    local name="${target#special:}"
+    [ "${2:-}" = "$target" ] && "$HYPR" dispatch togglespecialworkspace "$name" >/dev/null 2>&1
     return 0
 }
 
 minimised_rows() {
-    hyprctl -j clients | jq -r '.[] | select(.workspace.name == "special:minimized")
-                                | "\(.address)\t\(.class)\t\(.title)"'
+    hyprctl -j clients 2>/dev/null \
+        | jq -r '.[] | select(.workspace.name == "special:minimized") | "\(.address)\t\(.class)\t\(.title)"' 2>/dev/null \
+        || true
 }
 
 pick() {   # pick <prompt> <hint>  — one choice per line on stdin, the line back on stdout
@@ -45,11 +52,11 @@ pick() {   # pick <prompt> <hint>  — one choice per line on stdin, the line ba
 case "${1:-}" in
   minimise|minimize)
     addr="${2:-}"
-    [ -n "$addr" ] || addr="$(hyprctl -j activewindow | jq -r '.address // empty')"
+    [ -n "$addr" ] || addr="$(hyprctl -j activewindow 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
     case "$addr" in 0x*) ;; *) exit 0 ;; esac
-    "$HYPR" dispatch movetoworkspacesilent "special:minimized,address:$addr" >/dev/null
+    "$HYPR" dispatch movetoworkspacesilent "special:minimized,address:$addr" >/dev/null 2>&1
     IFS=$'\t' read -r _here special < <(focused)
-    shut_overlay "$special"
+    shut_overlay "special:minimized" "${special:-}"
     ;;
 
   restore)
@@ -68,32 +75,81 @@ case "${1:-}" in
     fi
     case "$addr" in 0x*) ;; *) exit 0 ;; esac
     IFS=$'\t' read -r here special < <(focused)
-    "$HYPR" dispatch movetoworkspacesilent "$here,address:$addr" >/dev/null
-    shut_overlay "$special"
-    "$HYPR" dispatch focuswindow "address:$addr" >/dev/null
+    [ -n "${here:-}" ] || here=1
+    "$HYPR" dispatch movetoworkspacesilent "$here,address:$addr" >/dev/null 2>&1
+    shut_overlay "special:minimized" "${special:-}"
+    "$HYPR" dispatch focuswindow "address:$addr" >/dev/null 2>&1
     ;;
 
   send-to)
-    addr="$(hyprctl -j activewindow | jq -r '.address // empty')"
+    addr="$(hyprctl -j activewindow 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
     case "$addr" in 0x*) ;; *) say "Move this window" "No window is focused."; exit 0 ;; esac
-    clients="$(hyprctl -j clients)"
+    clients="$(hyprctl -j clients 2>/dev/null || echo '[]')"
+    [ -n "$clients" ] || clients='[]'
     IFS=$'\t' read -r here _special < <(focused)
     menu=""
-    for id in 1 2 3 4 5; do
-        apps="$(jq -r --argjson w "$id" '[.[] | select(.workspace.id == $w) | .class] | unique | join(", ")' <<<"$clients")"
+    for id in 1 2 3 4 5 6 7 8 9 10; do
+        apps="$(jq -r --argjson w "$id" '[.[] | select(.workspace.id == $w) | .class] | unique | join(", ")' <<<"$clients" 2>/dev/null || true)"
         [ -n "$apps" ] || apps="empty"
-        mark=""; [ "$id" = "$here" ] && mark="   ← you are here"
+        mark=""; [ "$id" = "${here:-}" ] && mark="   ← you are here"
         menu="$menu$id  ·  $apps$mark"$'\n'
     done
     sel="$(printf '%s' "$menu" | pick "Put this window on…" "Enter moves it and takes you there · Esc closes")" || exit 0
     [ -n "${sel:-}" ] || exit 0
     to="${sel%% *}"
     case "$to" in [1-9]|10) ;; *) exit 0 ;; esac
-    "$HYPR" dispatch movetoworkspace "$to,address:$addr" >/dev/null
+    "$HYPR" dispatch movetoworkspace "$to,address:$addr" >/dev/null 2>&1
+    ;;
+
+  show-desktop)
+    IFS=$'\t' read -r here special < <(focused)
+    [ -n "${here:-}" ] || exit 0
+    clients="$(hyprctl -j clients 2>/dev/null || echo '[]')"
+    [ -n "$clients" ] || exit 0
+    state="${XDG_RUNTIME_DIR:-/tmp}/prime-show-desktop.$here"
+    if [ -s "$state" ]; then
+        restored=0
+        last=""
+        while IFS= read -r addr; do
+            case "$addr" in 0x*) ;; *) continue ;; esac
+            in_desk="$(jq -r --arg a "$addr" '[.[] | select(.address == $a and .workspace.name == "special:desktop")] | length' <<<"$clients" 2>/dev/null || echo 0)"
+            if [ "${in_desk:-0}" -gt 0 ]; then
+                "$HYPR" dispatch movetoworkspacesilent "$here,address:$addr" >/dev/null 2>&1
+                last="$addr"
+                restored=1
+            fi
+        done < "$state"
+        rm -f "$state"
+        if [ "$restored" = 1 ]; then
+            shut_overlay "special:desktop" "${special:-}"
+            [ -n "$last" ] && "$HYPR" dispatch focuswindow "address:$last" >/dev/null 2>&1
+            exit 0
+        fi
+    fi
+    mapfile -t addrs < <(jq -r --argjson w "$here" '.[] | select(.workspace.id == $w and (.pinned | not)) | .address' <<<"$clients" 2>/dev/null || true)
+    [ "${#addrs[@]}" -gt 0 ] || exit 0
+    printf '%s\n' "${addrs[@]}" > "$state"
+    for addr in "${addrs[@]}"; do
+        case "$addr" in 0x*) "$HYPR" dispatch movetoworkspacesilent "special:desktop,address:$addr" >/dev/null 2>&1 ;; esac
+    done
+    IFS=$'\t' read -r _here special < <(focused)
+    shut_overlay "special:desktop" "${special:-}"
+    ;;
+
+  zoom)
+    cur="$(hyprctl -j getoption cursor:zoom_factor 2>/dev/null | jq -r '.float // 1' 2>/dev/null || echo 1)"
+    [ -n "$cur" ] || cur=1
+    case "${2:-}" in
+        in)    next="$(awk -v z="$cur" 'BEGIN{v=z+0.5; if(v>5)v=5; printf "%.2f", v}')" ;;
+        out)   next="$(awk -v z="$cur" 'BEGIN{v=z-0.5; if(v<1)v=1; printf "%.2f", v}')" ;;
+        reset) next="1.0" ;;
+        *) exit 2 ;;
+    esac
+    "$HYPR" keyword cursor:zoom_factor "$next" >/dev/null 2>&1 || true
     ;;
 
   *)
-    sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac

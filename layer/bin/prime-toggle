@@ -15,8 +15,12 @@ set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 NL_FILE="$STATE/nightlight"
-NL_TEMP="${PRIME_NIGHTLIGHT_TEMP:-4000}"
+CFG_SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/prime/settings.json"
+NL_TEMP="${PRIME_NIGHTLIGHT_TEMP:-$(jq -r '.settings.night_light_temp // empty' "$CFG_SETTINGS" 2>/dev/null || echo 4500)}"
+[ -n "$NL_TEMP" ] || NL_TEMP=4500
+USER_IDLE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hypridle.conf"
 IDLE_CONF="$BIN/../default/hypr/hypridle.conf"
+[ -f "$USER_IDLE_CONF" ] && IDLE_CONF="$USER_IDLE_CONF"
 
 note()   { notify-send -a Prime -t 2500 -h string:x-canonical-private-synchronous:prime-toggle "$1" "${2:-}" >/dev/null 2>&1 || true; }
 bar()    { pkill -RTMIN+10 -x waybar 2>/dev/null || true; }
@@ -34,13 +38,33 @@ is_on() {
 set_state() {   # set_state <name> on|off
     mkdir -p "$STATE"
     case "$1:$2" in
-        nightlight:on)  is_on nightlight || detach hyprsunset -t "$NL_TEMP"; echo "$NL_TEMP" > "$NL_FILE"
-                        note "Night light on" "Warmer colours — easier on the eyes at night" ;;
-        nightlight:off) pkill -x hyprsunset; rm -f "$NL_FILE"; note "Night light off" ;;
-        dnd:on)         swaync-client -dn >/dev/null 2>&1; note "Do not disturb on" "Notifications wait quietly in the notification centre" ;;
-        dnd:off)        swaync-client -df >/dev/null 2>&1; note "Do not disturb off" ;;
-        idle:on)        pkill -x hypridle; note "Keep awake on" "The screen won't dim, lock or turn off until you switch this off" ;;
-        idle:off)       is_on idle && detach hypridle -c "$IDLE_CONF"; note "Keep awake off" "The screen locks after 10 idle minutes again" ;;
+        nightlight:on)
+            if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf" ]; then
+                "$BIN/prime-settings" run change_setting "{\"setting\":\"night_light\",\"value\":\"$NL_TEMP\"}" >/dev/null 2>&1 || true
+            fi
+            is_on nightlight || detach hyprsunset -t "$NL_TEMP"
+            printf '%s\n' "$NL_TEMP" > "$NL_FILE"
+            note "Night light on" "Warmer colours — easier on the eyes at night" ;;
+        nightlight:off)
+            if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf" ]; then
+                "$BIN/prime-settings" run change_setting '{"setting":"night_light","value":"off"}' >/dev/null 2>&1 || true
+            fi
+            pkill -x hyprsunset 2>/dev/null || true
+            rm -f "$NL_FILE"
+            note "Night light off" ;;
+        dnd:on)
+            note "Do not disturb on" "Notifications wait quietly in the notification centre"
+            sleep 0.05
+            swaync-client -dn >/dev/null 2>&1 || true ;;
+        dnd:off)
+            swaync-client -df >/dev/null 2>&1 || true
+            note "Do not disturb off" ;;
+        idle:on)
+            pkill -x hypridle 2>/dev/null || true
+            note "Keep awake on" "The screen won't dim, lock or turn off until you switch this off" ;;
+        idle:off)
+            is_on idle && detach hypridle -c "$IDLE_CONF"
+            note "Keep awake off" "The screen locks after idle minutes again" ;;
     esac
     bar
 }
@@ -54,8 +78,8 @@ status_json() {
     local icons="" tips=""
     if is_on idle;       then icons+="󰅶 "; tips+="Keep awake is on\\n"; fi
     if is_on nightlight; then icons+="󰖔 "; tips+="Night light is on\\n"; fi
-    if [ -z "$icons" ]; then echo '{"text":""}'; return; fi
-    printf '{"text":"%s","tooltip":"%sClick for the quick switches","class":"active"}\n' "${icons% }" "$tips"
+    if [ -z "$icons" ]; then echo '{"text":"󰒓","tooltip":"Quick Settings (Super+Shift+B)"}'; return; fi
+    printf '{"text":"󰒓 %s","tooltip":"%sClick for Quick Settings (Super+Shift+B)","class":"active"}\n' "${icons% }" "$tips"
 }
 
 case "${1:-}" in

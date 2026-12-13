@@ -152,7 +152,7 @@ if [ "$HAS_HYPR" = "1" ]; then
     report FAIL compositor.configerrors "configerrors non-empty: $(printf '%s' "$CONFERR" | head -3 | tr '\n' ' ')"
   fi
 
-  if hyprctl plugin list 2>/dev/null | grep -qi 'hyprbars'; then
+  if grep -qi 'hyprbars' < <(hyprctl plugin list 2>/dev/null); then
     report PASS compositor.hyprbars "hyprbars plugin loaded"
   else
     report FAIL compositor.hyprbars "hyprbars NOT found in 'hyprctl plugin list'"

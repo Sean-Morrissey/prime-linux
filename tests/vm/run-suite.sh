@@ -11,12 +11,13 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 VM_DIR="${PRIME_VM_DIR:-$HOME/VMs/prime}"
+VM_USER="${PRIME_VM_USER:-sean}"
 [ -f "$SCRIPT_DIR/id_ed25519" ] && VM_DIR="$SCRIPT_DIR"
 cd "$VM_DIR"
 
 FAST="${1:-}"
 LOG="$VM_DIR/vm-suite.log"
-SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes sean@127.0.0.1)
+SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes "$VM_USER@127.0.0.1")
 
 say() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }
 
@@ -55,15 +56,25 @@ done
 # Do NOT pass --config hyprland.conf: Hyprland 0.57+ treats --config as a Lua
 # file; default startup reads ~/.config/hypr/hyprland.lua which loads legacy conf.
 # Drop ambient/bounding capabilities so bwrap (glycin-svg in GTK3) never fails.
-sudo systemctl stop sddm.service getty@tty1.service prime-vm-hypr.service 2>/dev/null || true
+sudo systemctl stop sddm.service 2>/dev/null || true
+sudo systemctl stop getty@tty1.service 2>/dev/null || true
+sudo systemctl stop prime-vm-hypr.service 2>/dev/null || true
 sudo systemctl reset-failed prime-vm-hypr.service 2>/dev/null || true
+for _ in $(seq 1 20); do
+  pgrep -x Xorg >/dev/null 2>&1 || break
+  sleep 0.25
+done
+sudo chvt 1 2>/dev/null || true
 rm -rf "$XDG_RUNTIME_DIR"/hypr/*
-sudo systemd-run --unit=prime-vm-hypr --uid=sean --gid=sean \
+VM_UID="$(id -u)"
+VM_USER_REMOTE="$(id -un)"
+VM_GROUP_REMOTE="$(id -gn)"
+sudo systemd-run --unit=prime-vm-hypr --uid="$VM_USER_REMOTE" --gid="$VM_GROUP_REMOTE" \
   -p PAMName=login -p TTYPath=/dev/tty1 -p StandardInput=tty \
   -p CapabilityBoundingSet= -p AmbientCapabilities= \
-  -E XDG_RUNTIME_DIR=/run/user/1000 \
-  -E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-  -E PATH=/home/sean/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin \
+  -E XDG_RUNTIME_DIR="/run/user/$VM_UID" \
+  -E DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$VM_UID/bus" \
+  -E PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin" \
   -E XDG_SESSION_TYPE=wayland \
   -E XDG_SESSION_CLASS=user \
   -E XDG_SEAT=seat0 \
@@ -118,7 +129,7 @@ set -e
 
 say "fetching results"
 mkdir -p "$VM_DIR/vm-results"
-"${SSH[@]}" 'tar -C /home/sean/prime-linux/tests/e2e/results -cf - .' 2>>"$LOG" \
+"${SSH[@]}" 'tar -C "$HOME/prime-linux/tests/e2e/results" -cf - .' 2>>"$LOG" \
   | tar -C "$VM_DIR/vm-results" -xf - 2>>"$LOG" || true
 
 say "suite exit $RC — results in $VM_DIR/vm-results"

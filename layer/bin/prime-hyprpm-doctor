@@ -28,7 +28,7 @@ STAMP="$STATE_DIR/hyprland-commit"
 ABI_STAMP="$STATE_DIR/hyprland-abi"
 TRY_STAMP="$STATE_DIR/hyprpm-last-try"
 LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
-LOG="$STATE_DIR/hyprpm-doctor.log"
+LOG="$STATE_DIR/hyprpm.log"
 mkdir -p "$STATE_DIR"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
@@ -55,10 +55,15 @@ done
 
 command -v hyprpm >/dev/null 2>&1 || exit 0
 if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
-    export HYPRLAND_INSTANCE_SIGNATURE
+    for d in "$XDG_RUNTIME_DIR/hypr"/*; do
+        [ -S "$d/.socket.sock" ] || continue
+        HYPRLAND_INSTANCE_SIGNATURE="$(basename "$d")"
+        export HYPRLAND_INSTANCE_SIGNATURE
+        break
+    done
 fi
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0       # no session: nothing to load into
+hyprctl version >/dev/null 2>&1 || exit 0
 
 # the cheap gate: same Hyprland commit + ABI as at the last healthy load AND
 # hyprbars still loaded means nothing to do

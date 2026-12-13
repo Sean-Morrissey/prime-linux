@@ -138,8 +138,10 @@ else warn "Disk: not btrfs — system updates can't be rolled back from the boot
 # packages: what's missing decides whether we need internet and room
 missing=()
 if [ $PKGS = 1 ]; then mapfile -t missing < <(bash "$SRC/layer/bin/prime-missing-packages" "$SRC/os/arch/packages.txt"); fi
-free_root=$(( $(df -Pk / | awk 'NR==2 {print $4}') / 1024 ))
-free_home=$(( $(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1024 ))
+avail_root="$(df -k --output=avail / 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+avail_home="$(df -k --output=avail "$HOME" 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+free_root=$(( ${avail_root:-0} / 1024 ))
+free_home=$(( ${avail_home:-0} / 1024 ))
 need_root=$(( ${#missing[@]} > 0 ? 4096 : 200 ))
 [ "$free_root" -ge "$need_root" ] || die "Not enough free disk space: ${free_root} MB free on /, Prime needs about $((need_root/1024+1)) GB. Free some space and run this again."
 [ "$free_home" -ge 300 ] || die "Not enough free space in your home folder (${free_home} MB). Prime needs about 300 MB."
@@ -262,13 +264,26 @@ gpu_hw_env() {   # gpu_hw_env "<lspci -nn display lines>" → the Hyprland env l
     esac
     return 0
 }
+addons_was_present=1
 if skip_step 3; then info "done earlier"
 else
+    addons_was_present=0; [ -f "$HOME/.config/prime/addons" ] && addons_was_present=1
     seed hypr/hyprland.conf
     seed hypr/hyprland.lua      # Hyprland 0.57+ reads this; it loads hyprland.conf
     seed kitty/kitty.conf
     retire waybar/config.jsonc      # a bar config from another setup would replace Prime's bar
     retire waybar/sidebar.jsonc
+    portal_src="$SRC/layer/default/xdg-desktop-portal/hyprland-portals.conf"
+    portal_dst="$HOME/.config/xdg-desktop-portal/hyprland-portals.conf"
+    if [ -f "$portal_src" ]; then
+        if [ -e "$portal_dst" ] && ! cmp -s "$portal_src" "$portal_dst" 2>/dev/null; then
+            backup xdg-desktop-portal/hyprland-portals.conf
+        elif [ ! -e "$portal_dst" ]; then
+            note "created $portal_dst"
+        fi
+        run mkdir -p "$(dirname "$portal_dst")"
+        run cp "$portal_src" "$portal_dst"
+    fi
     create "$HOME/.config/hypr/monitors.conf" $'# Screens — Menu → Settings → Displays rewrites this file.\n'
     create "$HOME/.config/hypr/addons.conf"   $'# managed by Prime Linux (prime-addon)\n'
     create "$HOME/.config/prime/addons"       $'# enabled add-ons, one per line — manage with: prime-addon\n'
@@ -293,7 +308,7 @@ else
     else
         # never lost on a re-run: an edited copy of ours is set aside (prime-uninstall
         # doesn't restore it); a file of your own is backed up like any other
-        if head -1 "$hwf" | grep -q '^# Written by the Prime Linux installer'; then
+        if grep -q '^# Written by the Prime Linux installer' < <(head -1 "$hwf"); then
             run mkdir -p "$BACKUP/hypr"; run cp -a "$hwf" "$BACKUP/hypr/hardware.conf.edited-$STAMP"
             info "~/.config/hypr/hardware.conf — your edits saved to ${BACKUP/#$HOME/\~}/hypr/, refreshed"
         else backup hypr/hardware.conf; info "~/.config/hypr/hardware.conf — yours backed up, replaced"; fi
@@ -338,7 +353,18 @@ step "Desktop services and commands"
 if skip_step 5; then info "done earlier"
 else
     run mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/bin"
-    for u in "$LAYER"/systemd/*; do run ln -sfn "$u" "$HOME/.config/systemd/user/$(basename "$u")"; done
+    for u in "$LAYER"/systemd/*; do
+        u_name="$(basename "$u")"
+        u_dst="$HOME/.config/systemd/user/$u_name"
+        if [ -d "$u" ] && [ -d "$u_dst" ] && [ ! -L "$u_dst" ]; then
+            for uf in "$u"/*; do
+                [ -e "$uf" ] || continue
+                run ln -sfn "$uf" "$u_dst/$(basename "$uf")"
+            done
+        else
+            run ln -sfn "$u" "$u_dst"
+        fi
+    done
     # ~/.local/bin is not on a stock Arch PATH: put it on the session's PATH (the
     # desktop, everything it starts and every user service read environment.d)
     create "$HOME/.config/environment.d/60-prime-path.conf" $'# Prime Linux: its commands (prime-notify, prime-update, …) live here\nPATH=$HOME/.local/bin:${PATH}\n'
@@ -352,7 +378,7 @@ else
     for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
              prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
              prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
-             prime-control prime-gaming-check prime-switch prime-rea; do
+             prime-control prime-gaming-check prime-switch prime-rea prime-import; do
         run ln -sfn "$LAYER/bin/$c" "$HOME/.local/bin/$c"
     done
     ok "Commands: prime-update, prime-doctor, prime-addon, prime-theme, prime-webapp, prime-about, prime-notify, prime-uninstall"
@@ -414,6 +440,7 @@ else
     enable_svc bluetooth.service "Bluetooth"
     enable_svc cups.socket "Printing"
     if pacman -Qq power-profiles-daemon >/dev/null 2>&1; then enable_svc power-profiles-daemon.service "Power modes"; fi
+    if pacman -Qq lact >/dev/null 2>&1; then enable_svc lactd.service "GPU fan and power control"; fi
     done_step 6
 fi
 
@@ -439,8 +466,13 @@ fi
 
 # ── 8. finish ────────────────────────────────────────────────────────────────
 step "Finishing"
-# a new install already has the current layout: no migration needs to run for it
-run "$LAYER/bin/prime-migrate" --mark-all
+# a new install already has the current layout: no migration needs to run for it;
+# a re-run over an existing install runs any pending migrations instead
+if [ -f "$HOME/.config/prime/install.conf" ]; then
+    run "$LAYER/bin/prime-migrate" || warn "some one-time upgrade steps will retry later"
+else
+    run "$LAYER/bin/prime-migrate" --mark-all
+fi
 if [ $DRY = 0 ]; then
     mkdir -p "$HOME/.config/prime"
     printf 'INSTALLED=%s\nVERSION=%s\nBACKUP=%s\nMANIFEST=%s\n' "$(date +%F)" \
@@ -482,7 +514,7 @@ fi
 # file empty. The result was a desktop that came up as plain Prime with none of
 # someone's shortcuts, bar items or services, while the add-on sat right there
 # in addons.d — nothing was lost, so nothing looked wrong. Switch it back on.
-if [ $DRY = 0 ]; then
+if [ $DRY = 0 ] && [ "${addons_was_present:-0}" = 0 ]; then
     for a in "$HOME"/.config/prime/addons.d/*/addon.conf; do
         [ -f "$a" ] || continue
         n="$(basename "$(dirname "$a")")"

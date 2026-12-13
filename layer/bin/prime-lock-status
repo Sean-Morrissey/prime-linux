@@ -2,7 +2,43 @@
 # prime:summary=one line of state for the lock screen, in words
 # prime-lock-status — one line of state for the lock screen, in words (the
 # password field also changes colour, but colour alone is not enough).
+parts=()
+
 for led in /sys/class/leds/*capslock*/brightness; do
-    [ -r "$led" ] && [ "$(cat "$led" 2>/dev/null)" != 0 ] && { echo "Caps Lock is on"; exit 0; }
+    if [ -r "$led" ] && [ "$(cat "$led" 2>/dev/null)" != 0 ]; then
+        parts+=("Caps Lock is on")
+        break
+    fi
 done
-echo ""
+
+if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    for led in /sys/class/leds/*numlock*/brightness; do
+        if [ -r "$led" ] && [ "$(cat "$led" 2>/dev/null)" != 0 ]; then
+            parts+=("Num Lock is on")
+            break
+        fi
+    done
+
+    conf="$HOME/.config/hypr/keyboard.conf"
+    cur=""
+    [ -f "$conf" ] && cur="$(sed -nE 's/^\s*kb_layout\s*=\s*([^#]*).*/\1/p' "$conf" | tail -1 | tr -d ' ')"
+    case "$cur" in
+        *,*)
+            layout=""
+            if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+                layout="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_keymap // empty' 2>/dev/null || true)"
+            fi
+            [ -n "$layout" ] && parts+=("Keyboard: $layout")
+            ;;
+    esac
+fi
+
+if [ "${#parts[@]}" -eq 0 ]; then
+    echo ""
+else
+    out="${parts[0]}"
+    for p in "${parts[@]:1}"; do
+        out="$out  ·  $p"
+    done
+    printf '%s\n' "$out"
+fi

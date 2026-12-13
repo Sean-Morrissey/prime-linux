@@ -20,24 +20,39 @@ PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .co
 
 save() {
   umask 077; mkdir -p -m 700 "$DIR"; chmod 700 "$DIR"   # backups are private
-  local out have=()
-  out="$DIR/$(date +%Y%m%d_%H%M%S)_${1:-manual}.tar.gz"
+  local out tmp reason have=()
+  reason="${1:-manual}"
+  reason="${reason//[^A-Za-z0-9._-]/_}"
+  [ -n "$reason" ] || reason=manual
+  out="$DIR/$(date +%Y%m%d_%H%M%S)_${reason}.tar.gz"
   for p in "${PATHS[@]}"; do [ -e "$USER_HOME/$p" ] && have+=("$p"); done
-  tar -C "$USER_HOME" --exclude='.config/hypr/wallpapers' --exclude='.config/prime/ai.key' -czf "$out" "${have[@]}" 2>/dev/null
+  [ ${#have[@]} -gt 0 ] || return 0
+  tmp="$(mktemp "$DIR/.tmp.XXXXXX.tar.gz")" || return 1
+  if tar -C "$USER_HOME" --exclude='.config/hypr/wallpapers' --exclude='.config/prime/ai.key' \
+         --exclude='.config/prime/capabilities.yaml' --exclude='.config/prime/audit.jsonl' \
+         -czf "$tmp" -- "${have[@]}" 2>/dev/null; then
+      mv -f "$tmp" "$out"
+  else
+      rm -f "$tmp"
+      return 1
+  fi
   # rotate: only this tool's own copies, newest $KEEP kept
-  ls -1t "$DIR"/*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+  ls -1t "$DIR"/*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r -d '\n' rm -f --
   echo "$out"
 }
 
 restore() {
-  local rows pick f
-  rows="$(ls -1t "$DIR"/*.tar.gz 2>/dev/null | while read -r f; do
+  local files rows pick f b d t
+  mapfile -t files < <(ls -1t "$DIR"/*.tar.gz 2>/dev/null)
+  [ ${#files[@]} -gt 0 ] || { notify-send -a Prime "Desktop backups" "No saved copies yet"; exit 0; }
+  rows="$(for f in "${files[@]}"; do
             b="$(basename "$f" .tar.gz)"; d="${b:0:8}"; t="${b:9:6}"
-            printf '%s-%s-%s %s:%s   %s\n' "${d:0:4}" "${d:4:2}" "${d:6:2}" "${t:0:2}" "${t:2:2}" "${b:16}"; done)"
-  [ -n "$rows" ] || { notify-send -a Prime "Desktop backups" "No saved copies yet"; exit 0; }
+            printf '%s-%s-%s %s:%s   %s\n' "${d:0:4}" "${d:4:2}" "${d:6:2}" "${t:0:2}" "${t:2:2}" "${b:16}"
+          done)"
   pick="$(printf '%s\n' "$rows" | ROFI_HINT="puts the bar, menus, window + theme settings back as they were  ·  Esc cancels" \
     "$BIN/prime-rofi" -dmenu -i -no-custom -format i -p "󰁯 Restore settings from" -theme spotlight)" || exit 0
-  f="$(ls -1t "$DIR"/*.tar.gz | sed -n "$((pick + 1))p")"
+  [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -lt ${#files[@]} ] || exit 0
+  f="${files[$pick]}"
   [ -f "$f" ] || exit 0
   save before-restore >/dev/null            # so a restore can itself be undone
   # never rewind the assistant's permissions, its audit log, or the AI key

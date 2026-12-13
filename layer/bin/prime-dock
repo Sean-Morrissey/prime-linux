@@ -23,8 +23,12 @@ if ! command -v nwg-dock-hyprland >/dev/null 2>&1; then
 fi
 
 # its style comes from the theme (accent, glass); the file must live in its own folder
+DOCK_CSS="$HOME/.config/prime/theme/dock.css"
+if [ ! -f "$DOCK_CSS" ] && [ -x "$BIN/prime-theme" ]; then
+    "$BIN/prime-theme" --apply >/dev/null 2>&1 || true
+fi
 mkdir -p "$CONF" "$(dirname "$PINNED")"
-ln -sfn "$HOME/.config/prime/theme/dock.css" "$CONF/prime.css"
+ln -sfn "$DOCK_CSS" "$CONF/prime.css"
 
 # first run: pin the everyday apps that are installed (Files, browser, App Store, Settings)
 if [ ! -e "$PINNED" ]; then

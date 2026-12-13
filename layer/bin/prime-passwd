@@ -15,15 +15,80 @@ IFS= read -r again || again=""
 if [ "$new" != "$again" ]; then echo "The two new passwords aren't the same — type them again."; exit 2; fi
 if [ "${#new}" -lt 6 ]; then echo "The new password needs at least 6 characters."; exit 2; fi
 if [ "$new" = "$old" ]; then echo "That's the password you have now — choose a different one."; exit 2; fi
-cmd="${PRIME_PASSWD_CMD:-passwd}"
-# passwd asks through PAM, which reads the answers from standard input when it is
-# not a terminal: current, new, new again.
-if out="$(printf '%s\n%s\n%s\n' "$old" "$new" "$new" | LC_ALL=C "$cmd" 2>&1)"; then
+
+ok=1
+out=""
+if [ -n "${PRIME_PASSWD_CMD:-}" ]; then
+    # Test harness stand-in reads lines directly from stdin.
+    if out="$(printf '%s\n%s\n%s\n' "$old" "$new" "$new" | LC_ALL=C "$PRIME_PASSWD_CMD" 2>&1)"; then
+        ok=0
+    fi
+else
+    # Real passwd(1) requires a PTY for PAM conversation prompts.
+    py_script='
+import os, pty, select, subprocess, sys, time
+
+answers = [line.rstrip("\r\n") for line in sys.stdin.read().splitlines()[:3]]
+master, slave = pty.openpty()
+env = dict(os.environ, LC_ALL="C")
+proc = subprocess.Popen(
+    ["passwd"],
+    stdin=slave,
+    stdout=slave,
+    stderr=slave,
+    env=env,
+    close_fds=True,
+    start_new_session=True,
+)
+os.close(slave)
+
+buf = bytearray()
+idx = 0
+last_send = 0.0
+deadline = time.monotonic() + 20.0
+while time.monotonic() < deadline:
+    r, _, _ = select.select([master], [], [], 0.15)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            break
+        buf.extend(chunk)
+        tail = buf[-160:].decode("utf-8", errors="replace").lower()
+        if idx < len(answers) and (":" in tail.splitlines()[-1] if tail.splitlines() else False):
+            now = time.monotonic()
+            if now - last_send > 0.05:
+                os.write(master, (answers[idx] + "\n").encode("utf-8"))
+                idx += 1
+                last_send = now
+    elif proc.poll() is not None:
+        break
+
+while True:
+    try:
+        chunk = os.read(master, 4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+    except OSError:
+        break
+os.close(master)
+rc = proc.wait(timeout=5)
+sys.stdout.write(buf.decode("utf-8", errors="replace"))
+sys.exit(rc)
+'
+    out="$(printf '%s\n%s\n%s\n' "$old" "$new" "$new" | python3 -c "$py_script" 2>&1)" && ok=0
+fi
+
+if [ "$ok" = 0 ]; then
     echo "Password changed. Use the new one next time you log in or unlock."
     exit 0
 fi
+
 case "$out" in
-    *"uthentication token manipulation"*|*"uthentication failure"*|*"ermission denied"*)
+    *"uthentication token manipulation"*|*"uthentication failure"*|*"ermission denied"*|*"incorrect password"*)
         echo "The current password wasn't right — nothing changed." ;;
     *"BAD PASSWORD"*|*"too simple"*|*"too short"*|*"dictionary"*|*"palindrome"*)
         echo "That new password is too easy to guess — try a longer one, maybe a few words together." ;;

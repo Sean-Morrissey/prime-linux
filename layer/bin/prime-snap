@@ -7,6 +7,7 @@
 #                            bind calls); does nothing unless the pointer is in an edge
 #   prime-snap left|right    that half of the screen
 #   prime-snap up            fill the screen
+#   prime-snap tl|tr|bl|br   that quarter of the screen
 #   prime-snap --dry ...     print the geometry it would apply, change nothing
 #
 # Hyprland tiles by default, so a tiled window has no geometry of its own to set.
@@ -19,7 +20,6 @@
 set -uo pipefail
 
 EDGE=24      # how close to an edge counts as a snap, in pixels
-GAP=12       # keep in step with gaps_out in looknfeel.conf
 
 DRY=0
 [ "${1:-}" = "--dry" ] && { DRY=1; shift; }
@@ -27,23 +27,93 @@ WHAT="${1:-drop}"
 
 command -v hyprctl >/dev/null 2>&1 || { echo "prime-snap: needs hyprctl" >&2; exit 1; }
 
-read -r CX CY < <(hyprctl cursorpos 2>/dev/null | tr -d ' ' | tr ',' ' ')
-[ -n "${CX:-}" ] || { echo "prime-snap: no cursor position" >&2; exit 1; }
+# Read gaps_out dynamically from Hyprland, falling back to resolved theme tokens or 12.
+GAP="$(GAP_RES="$HOME/.config/prime/theme/resolved.json" python3 -c '
+import json, os, subprocess
+gap = None
+try:
+    out = subprocess.check_output(["hyprctl", "getoption", "general:gaps_out", "-j"],
+                                  stderr=subprocess.DEVNULL, text=True, timeout=2)
+    d = json.loads(out)
+    if isinstance(d.get("int"), int):
+        gap = d["int"]
+    elif isinstance(d.get("custom"), str):
+        gap = int(d["custom"].split()[0])
+except Exception:
+    pass
+if gap is None:
+    try:
+        with open(os.environ["GAP_RES"], encoding="utf-8") as fh:
+            gap = int(json.load(fh).get("gaps_out", 12))
+    except Exception:
+        gap = 12
+print(max(0, gap))
+' 2>/dev/null || echo 12)"
 
-# Monitor under the pointer, with its reserved strips (bar, dock) taken off.
-geom="$(hyprctl monitors -j 2>/dev/null | CX="$CX" CY="$CY" python3 -c '
+CX=""; CY=""
+if read -r CX CY < <(hyprctl cursorpos 2>/dev/null | tr -d ' ' | tr ',' ' '); then :; fi
+if [ "$WHAT" = "drop" ] && [ -z "${CX:-}" ]; then
+    echo "prime-snap: no cursor position" >&2
+    exit 1
+fi
+
+ACTIVE_JSON="$(hyprctl activewindow -j 2>/dev/null || echo '{}')"
+
+# Monitor under the pointer (for drop) or active window / focused monitor (for keyboard snap),
+# accounting for scale, transform (rotated monitors swap width/height), and reserved strips.
+geom="$(hyprctl monitors -j 2>/dev/null | CX="${CX:-0}" CY="${CY:-0}" WHAT="$WHAT" ACTIVE="$ACTIVE_JSON" python3 -c '
 import json, os, sys
+what = os.environ["WHAT"]
 cx, cy = int(os.environ["CX"]), int(os.environ["CY"])
 try:
     mons = json.load(sys.stdin)
 except Exception:
     sys.exit(1)
-for m in mons:
-    x, y, w, h = m["x"], m["y"], m["width"], m["height"]
-    if x <= cx < x + w and y <= cy < y + h:
-        rl, rt, rr, rb = (m.get("reserved") or [0, 0, 0, 0])
-        print(x + rl, y + rt, w - rl - rr, h - rt - rb)
-        break
+try:
+    act = json.loads(os.environ.get("ACTIVE") or "{}")
+except Exception:
+    act = {}
+
+def logical_box(m):
+    w, h = m["width"], m["height"]
+    if m.get("transform", 0) in (1, 3, 5, 7):
+        w, h = h, w
+    scale = float(m.get("scale") or 1.0) or 1.0
+    lw, lh = round(w / scale), round(h / scale)
+    return m["x"], m["y"], lw, lh
+
+target = None
+if what == "drop":
+    for m in mons:
+        x, y, lw, lh = logical_box(m)
+        if x <= cx < x + lw and y <= cy < y + lh:
+            target = (m, x, y, lw, lh)
+            break
+else:
+    mon_id = act.get("monitor")
+    for m in mons:
+        if mon_id is not None and m.get("id") == mon_id:
+            target = (m, *logical_box(m))
+            break
+    if target is None:
+        for m in mons:
+            if m.get("focused"):
+                target = (m, *logical_box(m))
+                break
+    if target is None:
+        for m in mons:
+            x, y, lw, lh = logical_box(m)
+            if x <= cx < x + lw and y <= cy < y + lh:
+                target = (m, x, y, lw, lh)
+                break
+    if target is None and mons:
+        target = (mons[0], *logical_box(mons[0]))
+
+if target is None:
+    sys.exit(1)
+m, x, y, lw, lh = target
+rl, rt, rr, rb = (m.get("reserved") or [0, 0, 0, 0])
+print(x + rl, y + rt, lw - rl - rr, lh - rt - rb)
 ')"
 [ -n "$geom" ] || { echo "prime-snap: no monitor under the pointer" >&2; exit 1; }
 read -r MX MY MW MH <<<"$geom"
@@ -56,21 +126,43 @@ if [ "$WHAT" = "drop" ]; then
     fi
 fi
 
-half=$(( (MW - GAP * 3) / 2 ))
+half_w=$(( (MW - GAP * 3) / 2 ))
+half_h=$(( (MH - GAP * 3) / 2 ))
+full_w=$(( MW - GAP * 2 ))
 full_h=$(( MH - GAP * 2 ))
 case "$WHAT" in
-    left)  W=$half;              H=$full_h; X=$((MX + GAP));            Y=$((MY + GAP)) ;;
-    right) W=$half;              H=$full_h; X=$((MX + MW - GAP - half)); Y=$((MY + GAP)) ;;
-    up)    W=$((MW - GAP * 2));  H=$full_h; X=$((MX + GAP));            Y=$((MY + GAP)) ;;
-    *) echo "prime-snap: use left, right, up or drop" >&2; exit 2 ;;
+    left)  W=$half_w; H=$full_h; X=$((MX + GAP));               Y=$((MY + GAP)) ;;
+    right) W=$half_w; H=$full_h; X=$((MX + MW - GAP - half_w)); Y=$((MY + GAP)) ;;
+    up)    W=$full_w; H=$full_h; X=$((MX + GAP));               Y=$((MY + GAP)) ;;
+    tl)    W=$half_w; H=$half_h; X=$((MX + GAP));               Y=$((MY + GAP)) ;;
+    tr)    W=$half_w; H=$half_h; X=$((MX + MW - GAP - half_w)); Y=$((MY + GAP)) ;;
+    bl)    W=$half_w; H=$half_h; X=$((MX + GAP));               Y=$((MY + MH - GAP - half_h)) ;;
+    br)    W=$half_w; H=$half_h; X=$((MX + MW - GAP - half_w)); Y=$((MY + MH - GAP - half_h)) ;;
+    *) echo "prime-snap: use left, right, up, tl, tr, bl, br or drop" >&2; exit 2 ;;
 esac
 
 if [ "$DRY" = 1 ]; then
-    echo "cursor $CX,$CY on monitor ${MX},${MY} ${MW}x${MH} -> $WHAT ${W}x${H} at ${X},${Y}"
+    echo "cursor ${CX:-0},${CY:-0} on monitor ${MX},${MY} ${MW}x${MH} -> $WHAT ${W}x${H} at ${X},${Y}"
     exit 0
 fi
 
 HYPR="$(dirname "$(readlink -f "$0")")/prime-hypr"
-{ "$HYPR" dispatch setfloating active &&
-  "$HYPR" dispatch resizewindowpixel "exact $W $H,activewindow" &&
-  "$HYPR" dispatch movewindowpixel "exact $X $Y,activewindow"; } >/dev/null 2>&1
+read -r is_float fs_mode < <(ACTIVE="$ACTIVE_JSON" python3 -c '
+import json, os
+try:
+    a = json.loads(os.environ.get("ACTIVE") or "{}")
+except Exception:
+    a = {}
+print(1 if a.get("floating") else 0, int(a.get("fullscreen") or 0))
+' 2>/dev/null || echo "0 0")
+
+{
+  if [ "$fs_mode" = "1" ]; then
+      "$HYPR" dispatch fullscreen 1
+  elif [ "$fs_mode" -ge 2 ] 2>/dev/null; then
+      "$HYPR" dispatch fullscreen 0
+  fi
+  [ "$is_float" = "1" ] || "$HYPR" dispatch setfloating active
+  "$HYPR" dispatch resizewindowpixel "exact $W $H,activewindow"
+  "$HYPR" dispatch movewindowpixel "exact $X $Y,activewindow"
+} >/dev/null 2>&1

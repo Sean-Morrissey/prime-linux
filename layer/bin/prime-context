@@ -21,7 +21,10 @@ ELEMENT="${1:-}"
 MODE="menu"
 shift || true
 if [ "${1:-}" = "--list" ]; then MODE="list"; shift || true; fi
-if [ "${1:-}" = "--run"  ]; then MODE="run"; RUN_ID="${2:-}"; shift 2 || true; fi
+if [ "${1:-}" = "--run"  ]; then
+    [ $# -ge 2 ] || { echo "--run needs an item id" >&2; exit 2; }
+    MODE="run"; RUN_ID="$2"; shift 2
+fi
 DRY=0
 for a in "$@"; do [ "$a" = "--dry" ] && DRY=1; done
 
@@ -54,14 +57,15 @@ if [ -z "$REGISTRY" ]; then
         [ -f "$d/elements.json" ] && frags+=("$d/elements.json")
         [ -z "$ASKER" ] && [ -x "$d/bin/prime-ask" ] && ASKER="$d/bin/prime-ask"
     done < <(enabled_addon_dirs)
+    reg_tmp="$(mktemp "$RUNTIME/.prime-elements.XXXXXX")"
     jq -s 'reduce .[1:][] as $f (.[0];
              .generic_items = ((.generic_items // []) + ($f.generic_items // []))
            | .utility_items = ((.utility_items // []) + ($f.utility_items // []))
            | .fallback = (.fallback + ($f.fallback // {}))
            | reduce (($f.elements // {}) | to_entries[]) as $e (.;
                if .elements[$e.key] then .elements[$e.key].items += ($e.value.items // [])
-               else .elements[$e.key] = $e.value end))' "${frags[@]}" > "$REGISTRY.tmp" 2>>"$LOG" \
-        && mv -f "$REGISTRY.tmp" "$REGISTRY"
+               else .elements[$e.key] = $e.value end))' "${frags[@]}" > "$reg_tmp" 2>>"$LOG" \
+        && mv -f "$reg_tmp" "$REGISTRY" || rm -f "$reg_tmp"
 fi
 STATE_TTL=6                       # seconds; state is cheap but not free
 SEP_ROW='<span alpha="28%">───────────────────────────────────────</span>'
@@ -283,14 +287,22 @@ done
 [ "${#LABELS[@]}" -gt 0 ] || { notify "Prime" "No menu items for $ELEMENT"; exit 1; }
 
 header="$(clip_state "$(read_state)" | cut -c1-96)"
-[ -n "$header" ] && header="$LABEL — $header" || header="$LABEL"
-header="$(esc "$header")"
+safe_label="$(esc "$LABEL")"
+[ -n "$header" ] && header="$safe_label — $(esc "$header")" || header="$safe_label"
 
 # -click-to-exit: clicking outside closes the menu (Windows-like).
 # -steal-focus:   hands keyboard focus back to the window you were using.
 # -markup-rows:   lets the separator rows render as dimmed rules.
 # -format i: the answer is the row's index, so escaping can't stop it matching
-choice="$(printf '%s\n' "${LABELS[@]}" | "$BIN/prime-rofi" -dmenu -i -no-custom -format i \
+choice="$({
+    for i in "${!LABELS[@]}"; do
+        if [ "${IDS[$i]}" = "SEP" ]; then
+            printf '%s\0nonselectable\x1ftrue\n' "${LABELS[$i]}"
+        else
+            printf '%s\n' "${LABELS[$i]}"
+        fi
+    done
+} | "$BIN/prime-rofi" -dmenu -i -no-custom -format i \
             -click-to-exit -steal-focus -markup-rows \
             -theme "$THEME" \
             -p "$LABEL" \

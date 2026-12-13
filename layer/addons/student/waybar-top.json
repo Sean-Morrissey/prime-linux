@@ -6,7 +6,9 @@
       "return-type": "json",
       "interval": 30,
       "signal": 12,
-      "on-click": "~/.local/share/prime-linux/layer/addons/student/bin/prime-student focus stop"
+      "tooltip": true,
+      "on-click": "~/.local/share/prime-linux/layer/addons/student/bin/prime-student focus stop",
+      "on-click-right": "~/.local/share/prime-linux/layer/bin/prime-context bar.focus"
     }
   }
 }

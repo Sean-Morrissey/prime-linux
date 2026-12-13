@@ -4,6 +4,7 @@
  * longer accent pill, ones with windows are brighter, empty ones faint.
  * ══════════════════════════════════════════════════════════════ */
 
+/* Fallback palette reference (provided at runtime by ~/.config/prime/theme/colors.css):
 @define-color surface_0   #0a0a0e;
 @define-color surface_1   #0c0c10;
 @define-color surface_2   #14141a;
@@ -14,8 +15,10 @@
 @define-color fg_faint    rgba(236, 236, 239, 0.50);
 @define-color hairline    rgba(255, 255, 255, 0.08);
 @define-color highlight   rgba(255, 255, 255, 0.10);
+@define-color focus_ring  #7dd3fc;
 @define-color amber       #fbbf24;
 @define-color rose        #f87171;
+*/
 
 * {
     border: none;
@@ -35,6 +38,13 @@ window#waybar * {
     transition: background-color 120ms ease-out,
                 color 120ms ease-out,
                 box-shadow 120ms ease-out;
+}
+
+window#waybar button:focus,
+window#waybar button:focus-visible,
+#workspaces button:focus-visible,
+#taskbar button:focus-visible {
+    box-shadow: inset 0 0 0 2px @focus_ring;
 }
 
 .modules-left {

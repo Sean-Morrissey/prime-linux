@@ -40,8 +40,9 @@ app_browser() {
 
 clean_url() {   # adds https:// when missing; refuses anything that isn't a web address
     local u="$1"
+    [[ "$u" =~ [[:space:]\"\'\`\\] ]] && return 1
     case "$u" in http://*|https://*) ;; *://*|javascript:*|data:*|file:*) return 1 ;; *) u="https://$u" ;; esac
-    printf '%s' "$u" | grep -qE '^https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:[0-9]+)?(/.*)?$' || return 1
+    printf '%s' "$u" | grep -qE '^https?://(localhost|([0-9]{1,3}\.){3}[0-9]{1,3}|\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+\.[A-Za-z]{2,})(:[0-9]+)?(/.*)?$' || return 1
     printf '%s' "$u"
 }
 
@@ -62,7 +63,7 @@ Type=Application
 Version=1.0
 Name=$name
 Comment=$host as an app (Prime web app)
-Exec=$BIN/prime-webapp open $url
+Exec=$BIN/prime-webapp open "$url"
 Icon=$icon
 Terminal=false
 Categories=Network;WebBrowser;
@@ -120,7 +121,7 @@ pick_and_install() {
         name="$(ask "Name it")" || return 0
         [ -n "$name" ] || name="$(printf '%s' "$url" | sed -E 's#^(https?://)?(www\.)?([^./]+).*#\3#')"
     else
-        name="$choice"; url="$(printf '%s\n' "$POPULAR" | grep "^$choice|" | cut -d'|' -f2)"
+        name="$choice"; url="$(printf '%s\n' "$POPULAR" | grep -F "${choice}|" | head -1 | cut -d'|' -f2)"
     fi
     install_app "$name" "$url"
 }

@@ -10,6 +10,8 @@ set -u
 PACK="$LAYER/addons/gaming"
 HUDCONF="${XDG_CONFIG_HOME:-$HOME/.config}/MangoHud/MangoHud.conf"
 PERF_PREV="$PACK_STATE/gaming.perf-previous"
+PERF_DND_PREV="$PACK_STATE/gaming.perf-dnd-previous"
+PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 
 # ── Performance mode: the power profile (power-profiles-daemon, or tuned-ppd) ─
 ppd_get() {
@@ -35,17 +37,32 @@ perf() {
             [ -n "$cur" ] || { notify "Performance mode needs the power-profiles service — run: prime-addon check gaming"; return 1; }
             [ "$cur" = performance ] || echo "$cur" > "$PERF_PREV"
             if ppd_set performance; then
-                notify "Performance mode on — full processor speed. Uses more power and runs warmer." 4000 "󰓅 Performance mode"
+                "$LAYER/bin/prime-hypr" keyword animations:enabled false >/dev/null 2>&1 || true
+                "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled false >/dev/null 2>&1 || true
+                if have swaync-client; then
+                    swaync-client -D 2>/dev/null > "$PERF_DND_PREV" || echo false > "$PERF_DND_PREV"
+                    swaync-client -dn >/dev/null 2>&1 || true
+                fi
+                bar_signal 13
+                notify "Performance mode on — full processor speed, reduced effects and quiet notifications." 4000 "󰓅 Performance mode"
             else
                 notify "This computer doesn't offer a performance power profile (common on desktops with older CPUs)." 6000
                 return 1
             fi ;;
         off)
-            local to; to="$(cat "$PERF_PREV" 2>/dev/null)"; [ -n "$to" ] && [ "$to" != performance ] || to=balanced
+            local to dnd_prev
+            to="$(cat "$PERF_PREV" 2>/dev/null)"; [ -n "$to" ] && [ "$to" != performance ] || to=balanced
             ppd_set "$to" && notify "Performance mode off — back to $to." 3000 "󰾅 Performance mode"
-            rm -f "$PERF_PREV" ;;
+            rm -f "$PERF_PREV"
+            "$LAYER/bin/prime-hypr" keyword animations:enabled true >/dev/null 2>&1 || true
+            "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled true >/dev/null 2>&1 || true
+            if have swaync-client; then
+                dnd_prev="$(cat "$PERF_DND_PREV" 2>/dev/null || echo false)"
+                [ "$dnd_prev" = true ] || swaync-client -df >/dev/null 2>&1 || true
+            fi
+            rm -f "$PERF_DND_PREV"
+            bar_signal 13 ;;
     esac
-    bar_signal 11
 }
 
 # ── FPS overlay (MangoHud). It's loaded into games hidden; this shows/hides it.

@@ -858,10 +858,10 @@ function M.load_conf(path)
     end)
   end
   if hl and hl.on then
-    try("monitor_removed", hl.on, "monitor_removed", function()
+    try("monitor.removed", hl.on, "monitor.removed", function()
       pcall(recover_orphaned_workspaces, nil)
     end)
-    try("monitor_added", hl.on, "monitor_added", function(ev)
+    try("monitor.added", hl.on, "monitor.added", function(ev)
       local mon_name = type(ev) == "table" and (ev.name or ev.monitor) or nil
       pcall(recover_orphaned_workspaces, mon_name)
     end)

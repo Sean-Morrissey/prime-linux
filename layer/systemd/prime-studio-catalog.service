@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh workstation project names from the local Prime Command Hub
+ConditionFileIsExecutable=%h/.local/bin/prime-command
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/prime-linux/layer/bin/prime-spotlight --rebuild-projects
+UMask=0077
+TimeoutStartSec=30
+NoNewPrivileges=yes

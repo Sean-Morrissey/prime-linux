@@ -58,7 +58,8 @@ if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
   [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] && export HYPRLAND_INSTANCE_SIGNATURE
 fi
 
-SAVE_DIR="$HOME/Pictures/Screenshots"
+[ -f "$HOME/.config/user-dirs.dirs" ] && . "$HOME/.config/user-dirs.dirs"
+SAVE_DIR="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"
 mkdir -p "$SAVE_DIR"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 SHOT="$SAVE_DIR/snip_${STAMP}.png"
@@ -143,7 +144,12 @@ if notify-send --help 2>&1 | grep -q -- '--action'; then
   picked="$(notify-send -a "Prime" -i "$SHOT" -t 10000 --wait "${acts[@]}" \
             "Screenshot saved and copied" "$(basename "$SHOT")")" || exit 0
   case "$picked" in
-    edit)   exec satty --filename "$SHOT" --output-filename "$SHOT" --early-exit ;;
+    edit)   if command -v satty >/dev/null 2>&1; then
+                exec satty --filename "$SHOT" --output-filename "$SHOT" --early-exit
+            else
+                notify-send -a "Prime" "Annotation editor isn't installed yet"
+                exit 1
+            fi ;;
     ask)    exec "$asker" "$("$asker" --list | grep -m1 'Ask Prime')" "$SHOT" ;;
     show)   exec xdg-open "$SAVE_DIR" ;;
     delete) rm -f "$SHOT"; notify-send -a "Prime" -t 2500 "Screenshot deleted"; exit 0 ;;
@@ -167,7 +173,11 @@ choice="$( { printf '%s' "$extra"; printf '%s\n' \
          -theme-str 'entry { enabled: false; }')" || exit 0
 
 case "$choice" in
-  *Annotate*)      satty --filename "$SHOT" --output-filename "$SHOT" --early-exit >/dev/null 2>&1 & ;;
+  *Annotate*)      if command -v satty >/dev/null 2>&1; then
+                       satty --filename "$SHOT" --output-filename "$SHOT" --early-exit >/dev/null 2>&1 &
+                   else
+                       notify-send -a "Prime" "Annotation editor isn't installed yet"
+                   fi ;;
   *"Copy again"*)  wl-copy <"$SHOT"; notify-send -a "Prime" "Copied to clipboard" ;;
   *"Open folder"*) xdg-open "$SAVE_DIR" >/dev/null 2>&1 & ;;
   *Delete*)        rm -f "$SHOT"; notify-send -a "Prime" "Snip deleted" ;;

@@ -36,15 +36,22 @@ def players() -> list[str]:
 
 def pick_player() -> str:
     found = players()
-    for want in PREFERRED:
-        for name in found:
-            if name.startswith(want):
-                return name
-    for name in found:
-        if name.startswith("chromium") or name.startswith("firefox"):
-            continue
-        return name
-    return found[0] if found else ""
+    if not found:
+        return ""
+    statuses = {name: pctl(name, "status").lower() for name in found}
+
+    def rank(name: str) -> tuple:
+        st = statuses.get(name, "stopped")
+        state_pri = 0 if st == "playing" else 1 if st == "paused" else 2
+        pref_pri = 0 if any(name.startswith(w) for w in PREFERRED) else 1
+        browser_pri = 1 if (name.startswith("chromium") or name.startswith("firefox")) else 0
+        return (state_pri, pref_pri, browser_pri, found.index(name))
+
+    active = [n for n in found if statuses.get(n, "stopped") in ("playing", "paused")]
+    if not active:
+        return ""
+    active.sort(key=rank)
+    return active[0]
 
 
 def pctl(player: str, *args: str, timeout: float = 4.0) -> str:
@@ -116,6 +123,9 @@ def status_line() -> int:
 
     m = meta(player)
     status = m["status"].lower()
+    if status == "stopped":
+        emit("", "stopped", "")
+        return 0
     title = m["title"] or "Nothing playing"
     artist = m["artist"]
 
@@ -157,13 +167,15 @@ def transport_line() -> int:
 
     m = meta(player)
     status = m["status"].lower()
+    if status == "stopped":
+        emit("", "stopped", "")
+        return 0
     label = f"{m['title']} — {m['artist']}" if m["artist"] else (m["title"] or "Nothing playing")
 
     if status == "playing":
         emit("\U000f03e4", "playing", f"Pause\n<b>{escape(clip(label, 70))}</b>")
     else:
-        cls = "paused" if status == "paused" else "stopped"
-        emit("\U000f040a", cls, f"Play\n<b>{escape(clip(label, 70))}</b>")
+        emit("\U000f040a", "paused", f"Play\n<b>{escape(clip(label, 70))}</b>")
     return 0
 
 
@@ -199,7 +211,8 @@ def main() -> int:
         which = sys.argv[2] if len(sys.argv) > 2 else ""
         glyph = {"prev": "\U000f04ae", "next": "\U000f04ad"}.get(which, "")
         name = {"prev": "Previous track", "next": "Next track"}.get(which, "")
-        emit(glyph if pick_player() else "", "button", name)   # the tooltip names the button
+        player = pick_player()
+        emit(glyph if player else "", "button", name if player else "")
         return 0
     return do_action(action)
 

@@ -53,7 +53,12 @@ PERSONAL = os.environ.get("PRIME_PERSONAL_ADDONS") or os.path.join(CFG, "prime/a
 # what --apply saves and --undo puts back, relative to $HOME
 SAVED = [".config/hypr", ".config/waybar", ".config/rofi", ".config/swaync", ".config/kitty",
          ".config/prime", ".config/systemd/user"]
-NEVER_SAVED = {".config/prime/ai.key"}          # the AI key never goes into a backup
+NEVER_SAVED = {".config/prime/ai.key", ".config/prime/keys"}          # keys never go into a backup
+
+
+def is_never_saved(rel: str) -> bool:
+    rel = rel.lstrip("./").rstrip("/")
+    return rel in NEVER_SAVED or rel.startswith(".config/prime/keys/") or rel.endswith(".key")
 
 # ── secrets: never copied ────────────────────────────────────────────────────
 SECRET_VALUE = re.compile(
@@ -800,12 +805,15 @@ umask 077
 PATHS=(@PATHS@)
 # keep what is there now too, in case you want any of it back (never the AI key)
 have=(); for p in "${PATHS[@]}"; do [ -e "$p" ] && have+=("$p"); done
-[ ${#have[@]} -gt 0 ] && tar -czf "$B/after-import-$(date +%Y%m%d-%H%M%S).tar.gz" --exclude=.config/prime/ai.key "${have[@]}" 2>/dev/null || true
+[ ${#have[@]} -gt 0 ] && tar -czf "$B/after-import-$(date +%Y%m%d-%H%M%S).tar.gz" --exclude=.config/prime/ai.key --exclude=.config/prime/keys --exclude='*.key' "${have[@]}" 2>/dev/null || true
 python3 - "$B" "${PATHS[@]}" <<'PY'
 import os, sys, tarfile, shutil
 b, paths = sys.argv[1], sys.argv[2:]
 home = os.path.expanduser("~")
-keep = {".config/prime/ai.key"}                    # never in the backup: leave it be
+keep = {".config/prime/ai.key", ".config/prime/keys"}   # never in the backup: leave them be
+def is_kept(rel):
+    rel = rel.lstrip("./").rstrip("/")
+    return rel in keep or rel.startswith(".config/prime/keys/") or rel.endswith(".key")
 existed = set(open(os.path.join(b, "existed.txt")).read().split())
 with tarfile.open(os.path.join(b, "before.tar.gz")) as t:
     members = t.getmembers()
@@ -818,7 +826,7 @@ with tarfile.open(os.path.join(b, "before.tar.gz")) as t:
                 for root, dirs, files in os.walk(top, topdown=False):
                     for f in files + dirs:
                         full = os.path.join(root, f); rel = os.path.relpath(full, home)
-                        if rel in keep:
+                        if is_kept(rel):
                             continue
                         if os.path.islink(full) or not os.path.isdir(full): os.unlink(full)
                         else:
@@ -830,7 +838,7 @@ with tarfile.open(os.path.join(b, "before.tar.gz")) as t:
         for root, dirs, files in os.walk(top, topdown=False):
             for f in files + dirs:
                 full = os.path.join(root, f); rel = os.path.relpath(full, home)
-                if rel in keep:
+                if is_kept(rel):
                     continue
                 if os.path.islink(full) or not os.path.isdir(full):
                     os.unlink(full)            # every file comes back from the backup below
@@ -874,7 +882,7 @@ def backup(stamp):
                 # a folder that is a link (dotfiles kept elsewhere): save what it points to,
                 # so the undo puts the contents back through the link
                 t.add(os.path.realpath(os.path.join(HOME, p)), arcname=p,
-                      filter=lambda ti: None if ti.name in NEVER_SAVED else ti)
+                      filter=lambda ti: None if is_never_saved(ti.name) else ti)
     finally:
         os.umask(old)
     os.chmod(tar_path, 0o600)

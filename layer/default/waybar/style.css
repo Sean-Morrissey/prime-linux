@@ -13,6 +13,8 @@
  * imported ahead of this file. Your own tweaks: ~/.config/waybar/user.css.
  * ══════════════════════════════════════════════════════════════ */
 
+/* Fallback palette reference (overridden at runtime by ~/.config/prime/theme/colors.css
+ * which prime-bar imports ahead of this file):
 @define-color surface_0   #0a0a0e;
 @define-color surface_1   #0c0c10;
 @define-color surface_2   #14141a;
@@ -21,16 +23,15 @@
 @define-color fg          #ececef;
 @define-color ink_2       #a1a1a6;
 @define-color fg_dim      rgba(236, 236, 239, 0.62);
-/* fg_faint paints the "off" states (Wi-Fi off, muted, Do Not Disturb). At 0.32 it
-   was 2.59:1 on the bar — below WCAG AA for exactly the states people need to
-   read. 0.50 is 4.70:1 on #0c0c10 and still reads as quiet. */
 @define-color fg_faint    rgba(236, 236, 239, 0.50);
 @define-color hairline    rgba(255, 255, 255, 0.08);
 @define-color highlight   rgba(255, 255, 255, 0.10);
+@define-color focus_ring  #7dd3fc;
 @define-color sapphire    #60a5fa;
-@define-color amethyst    #c084fc;
 @define-color amber       #fbbf24;
 @define-color rose        #f87171;
+*/
+@define-color amethyst    #c084fc;
 @define-color teal        #2dd4bf;
 
 * {
@@ -58,8 +59,20 @@ window#waybar * { transition: background-color 120ms ease-out,
 
 /* Keyboard focus must be visible on the bar (the menus and the dock have rings).
    `* { box-shadow: none; }` above switches every shadow off, so this is explicit. */
-window#waybar button:focus {
-    box-shadow: inset 0 0 0 2px alpha(@accent, 0.85);
+window#waybar button:focus,
+window#waybar button:focus-visible,
+#image:focus-visible, #clock:focus-visible, #tray:focus-visible,
+#network:focus-visible, #bluetooth:focus-visible, #battery:focus-visible,
+#cpu:focus-visible, #memory:focus-visible, #custom-audio:focus-visible,
+#custom-gpu:focus-visible, #custom-updates:focus-visible,
+#custom-notification:focus-visible, #custom-power:focus-visible,
+#custom-recording:focus-visible, #custom-toggles:focus-visible,
+#custom-keyboard:focus-visible, #custom-media:focus-visible,
+#custom-mediaPrev:focus-visible, #custom-mediaPlay:focus-visible,
+#custom-mediaNext:focus-visible {
+    box-shadow: inset 0 0 0 2px @focus_ring;
+    outline: 2px solid alpha(@accent, 0.45);
+    outline-offset: -2px;
 }
 
 /* every item: same height, same pill on hover (8 px grid, 10 px radius token) */
@@ -161,14 +174,23 @@ window#waybar button:focus {
 #custom-power { color: @fg_dim; margin-right: 8px; }
 #custom-power:hover { color: @rose; background: alpha(@rose, 0.14); }
 
-/* only while something is happening */
 #custom-recording {
     color: @rose;
     font-weight: 700;
     font-feature-settings: "tnum";
     background: alpha(@rose, 0.14);
 }
-#custom-toggles { color: @accent; }
+#custom-recording:hover {
+    background: alpha(@rose, 0.24);
+}
+#custom-toggles { color: @fg_dim; }
+#custom-toggles.active {
+    color: @accent;
+    background: alpha(@accent, 0.14);
+}
+#custom-toggles.active:hover {
+    background: alpha(@accent, 0.22);
+}
 #custom-keyboard { font-size: 0.75rem; font-weight: 600; color: @fg_dim; }
 
 /* ─── tooltips ──────────────────────────────────────────────── */
@@ -185,15 +207,16 @@ tooltip label {
 
 /* workspaces: a dot per desktop in use; the one you're on is a longer accent pill */
 #workspaces { margin: 0 4px; }
+/* #workspaces button { color: rgba(236, 236, 239, 0.50); } */
 #workspaces button {
     padding: 0 9px;
     margin: 0 1px;
     border-radius: 6px;
-    color: rgba(236, 236, 239, 0.50);   /* was 0.45 = 4.01:1; 0.50 = 4.70:1 */
+    color: @fg_faint;
     background: transparent;
     min-height: 0;
 }
-#workspaces button:hover { background: rgba(255, 255, 255, 0.10); color: #ececef; }
+#workspaces button:hover { background: @highlight; color: @fg; }
 #workspaces button.active { color: @accent; background: alpha(@accent, 0.16); border: 1px solid @hairline; padding: 0 12px; }
 #workspaces button.drag-hover { background: alpha(@accent, 0.28); color: @fg; box-shadow: inset 0 0 0 1px alpha(@accent, 0.85); }
-#workspaces button.urgent { color: #fbbf24; }
+#workspaces button.urgent { color: @amber; }

@@ -1,77 +1,509 @@
-#!/usr/bin/env bash
-# prime:summary=searchable keyboard-shortcut cheat sheet (Super+/)
-# prime-keys — searchable keyboard-shortcut cheat sheet (Super+/).
-#
-# Read live from Hyprland (`hyprctl binds`), so it always matches what the keys
-# actually do — Prime's defaults, add-ons and your own binds alike. A bind shows
-# its description when it has one (`bindd = MODS, key, description, …`) and its
-# command otherwise. Picking a row runs that shortcut.
-#
-#   prime-keys          show the sheet
-#   prime-keys --list   print the rows (tests)
-#
-# Without a running Hyprland (a test, a TTY) the rows are read from the config
-# files instead: Prime's defaults, every enabled add-on — shipped or personal
-# (~/.config/prime/addons.d) — and your own hyprland.conf.
-set -u
-BIN="$(dirname "$(readlink -f "$0")")"
-LAYER="$(readlink -f "$BIN/..")"
-. "$LAYER/addons/_lib/resolve.sh"
+#!/usr/bin/env python3
+# prime:summary=searchable keyboard and mouse shortcut guide (Super+/)
+"""prime-keys — categorized, searchable keyboard & mouse shortcut guide (Super+/).
 
-static_rows() {
-  local files=("$LAYER"/default/hypr/*.conf) d
-  while read -r d; do [ -f "$d/hypr.conf" ] && files+=("$d/hypr.conf"); done < <(enabled_addon_dirs)
-  [ -f "$HOME/.config/hypr/hyprland.conf" ] && files+=("$HOME/.config/hypr/hyprland.conf")
-  grep -hE '^[[:space:]]*bind[a-z]*d[a-z]*[[:space:]]*=' "${files[@]}" 2>/dev/null |
-    sed -E 's/^[^=]*=[[:space:]]*//' |
-    awk -F', *' '{
-      n = split($1, m, /[[:space:]_]+/); k = "";
-      for (i = 1; i <= n; i++) { w = toupper(m[i]);
-        if (w == "") continue;
-        if (w == "SUPER" || w == "$MAINMOD" || w == "MOD4") w = "Super"; else if (w == "CTRL" || w == "CONTROL") w = "Ctrl";
-        else if (w == "ALT") w = "Alt"; else if (w == "SHIFT") w = "Shift";
-        k = k w " + " }
-      key = $2; if (length(key) == 1) key = toupper(key)
-      arg = ""; for (i = 5; i <= NF; i++) arg = arg (i > 5 ? ", " : "") $i
-      printf "%-24s  %s\t%s\t%s\tfalse\t\t\n", k key, $3, $4, arg }'
+  prime-keys              open the interactive shortcut window (or rofi if no GTK)
+  prime-keys --list       print all shortcut rows (tests / scripts)
+  prime-keys --rofi       open the quick rofi picker
+  prime-keys --selftest   verify parsing, categories, and headless GTK build
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+LAYER = os.path.realpath(os.path.join(BIN, ".."))
+HOME = os.path.expanduser("~")
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_tokens  # noqa: E402
+
+CATEGORIES = (
+    "All",
+    "Essentials",
+    "Windows",
+    "Workspaces",
+    "Screenshots",
+    "Accessibility",
+    "Mouse & Gestures",
+)
+
+KEY_LABELS = {
+    "space": "Space",
+    "return": "Enter",
+    "slash": "/",
+    "minus": "-",
+    "equal": "=",
+    "comma": ",",
+    "period": ".",
+    "backspace": "Backspace",
+    "tab": "Tab",
+    "escape": "Esc",
+    "print": "Print",
+    "menu": "Menu",
+    "left": "←",
+    "right": "→",
+    "up": "↑",
+    "down": "↓",
+    "mouse:272": "Left-drag",
+    "mouse:273": "Right-click",
+    "mouse:274": "Middle-click",
+    "mouse_down": "Scroll down",
+    "mouse_up": "Scroll up",
+    "xf86audioraisevolume": "Volume Up",
+    "xf86audiolowervolume": "Volume Down",
+    "xf86audiomute": "Mute Audio",
+    "xf86audiomicmute": "Mute Mic",
+    "xf86monbrightnessup": "Brightness Up",
+    "xf86monbrightnessdown": "Brightness Down",
+    "xf86audioplay": "Play / Pause",
+    "xf86audiopause": "Pause",
+    "xf86audionext": "Next Track",
+    "xf86audioprev": "Previous Track",
+    "xf86calculator": "Calculator",
+    "xf86screensaver": "Lock Screen",
 }
 
-rows() {
-  if ! hyprctl binds -j >/dev/null 2>&1; then static_rows; return; fi
-  hyprctl binds -j | jq -r '
-    def mods: [ (if (.modmask / 64 | floor) % 2 == 1 then "Super" else empty end),
-                (if (.modmask / 4  | floor) % 2 == 1 then "Ctrl"  else empty end),
-                (if (.modmask / 8  | floor) % 2 == 1 then "Alt"   else empty end),
-                (if .modmask % 2 == 1                  then "Shift" else empty end) ];
-    def keyname: {"space":"Space","Return":"Enter","slash":"/","minus":"-","comma":",",
-                  "period":".","backspace":"Backspace","left":"←","right":"→","up":"↑",
-                  "down":"↓","mouse:272":"Left-drag","mouse:273":"Right-click",
-                  "mouse_down":"Scroll down","mouse_up":"Scroll up"}[.key]
-                 // (if (.key | length) == 1 then (.key | ascii_upcase) else .key end);
-    .[] | select(.release | not)
-        | ((mods + [keyname]) | join(" + ")) as $k
-        | (if .has_description then .description
-           else (.dispatcher + " " + .arg | .[0:60]) end) as $d
-        | [$k, $d, .dispatcher, .arg, (.mouse | tostring), (.modmask | tostring), .key] | @tsv' |
-  awk -F'\t' '{ printf "%-24s  %s\t%s\t%s\t%s\t%s\t%s\n", $1, $2, $3, $4, $5, $6, $7 }'
+CSS = """
+.keys-header { padding: 12px 18px 8px 18px; }
+.keys-cat { border-radius: 999px; padding: 5px 12px; font-size: 0.875rem; }
+.keys-cat:checked { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: 600; }
+.keys-row { padding: 4px 6px; }
+.keycap {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid alpha(currentColor, 0.24);
+  background-color: alpha(currentColor, 0.06);
+  box-shadow: inset 0 -2px alpha(currentColor, 0.14);
 }
+.keys-cat-badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+  opacity: 0.8;
+}
+"""
 
-[ "${1:-}" = "--list" ] && { rows | cut -f1; exit 0; }
 
-ROWS="$(rows)"
-pick="$(printf '%s\n' "$ROWS" | cut -f1 | ROFI_HINT="type a key or a word  ·  Enter runs it  ·  Esc closes" \
-  "$BIN/prime-rofi" -dmenu -i -p "⌨  Shortcuts" -theme spotlight -theme-str 'window { width: 760px; }')" || exit 0
-[ -n "$pick" ] || exit 0
+def _format_key(raw_key: str) -> str:
+    k = raw_key.strip()
+    low = k.lower()
+    if low in KEY_LABELS:
+        return KEY_LABELS[low]
+    if low.startswith("xf86"):
+        pretty = re.sub(r"(?<!^)([A-Z])", r" \1", k[4:]).strip()
+        return pretty or k
+    if len(k) == 1:
+        return k.upper()
+    return k
 
-# split on \037, not tab: tabs are whitespace to `read`, so an empty field (a
-# dispatcher with no argument) would vanish and shift the ones after it
-IFS=$'\037' read -r _ dispatcher arg mouse modmask key < <(printf '%s\n' "$ROWS" | awk -F'\t' -v p="$pick" '$1 == p { print; exit }' | tr '\t' '\037')
-[ "${mouse:-false}" = true ] && exit 0          # a drag can't be "run" from a list
-case "$dispatcher" in
-  # Hyprland 0.57+ only names the dispatcher ("HL.Dispatcher(exec_cmd)"), so the
-  # bind is run by its keys from the table prime.lua kept while loading the config
-  HL.Dispatcher*) "$BIN/prime-hypr" run-bind "$modmask" "$key" >/dev/null ;;
-  exec) "$BIN/prime-hypr" dispatch exec -- "$arg" >/dev/null ;;
-  "")   ;;
-  *)    "$BIN/prime-hypr" dispatch "$dispatcher" $arg >/dev/null ;;
-esac
+
+def _mods_from_mask(mask: int) -> list[str]:
+    out = []
+    if (mask // 64) % 2 == 1:
+        out.append("Super")
+    if (mask // 4) % 2 == 1:
+        out.append("Ctrl")
+    if (mask // 8) % 2 == 1:
+        out.append("Alt")
+    if mask % 2 == 1:
+        out.append("Shift")
+    return out
+
+
+def _mods_from_text(text: str) -> tuple[list[str], int]:
+    mods = []
+    mask = 0
+    mapping = {
+        "SUPER": ("Super", 64), "$MAINMOD": ("Super", 64), "MOD4": ("Super", 64), "WIN": ("Super", 64),
+        "CTRL": ("Ctrl", 4), "CONTROL": ("Ctrl", 4),
+        "ALT": ("Alt", 8), "MOD1": ("Alt", 8),
+        "SHIFT": ("Shift", 1),
+    }
+    for tok in re.split(r"[\s_+]+", text.upper()):
+        if tok in mapping:
+            label, bit = mapping[tok]
+            if label not in mods:
+                mods.append(label)
+                mask |= bit
+    return mods, mask
+
+
+def _categorize(keys_label: str, desc: str, disp: str, arg: str, is_mouse: bool) -> str:
+    blob = f"{keys_label} {desc} {disp} {arg}".lower()
+    if is_mouse or keys_label.startswith(("Left-drag", "Right-click", "Scroll")) or "mouse:" in blob or "mouse_" in blob:
+        return "Mouse & Gestures"
+    if any(w in blob for w in ("screen reader", "reduce motion", "magnif", "high contrast", "text size", "night light", "keep awake", "prime-screen-reader", "prime-toggle-animations")):
+        return "Accessibility"
+    if any(w in blob for w in ("screenshot", "record", "colour", "color", "prime-snip", "prime-record", "prime-colour", "print")):
+        return "Screenshots"
+    if any(w in blob for w in ("workspace", "monitor", "movetoworkspace", "focusmonitor", "mon:")):
+        return "Workspaces"
+    if any(w in blob for w in ("window", "killactive", "fullscreen", "togglefloating", "togglesplit", "pin", "movefocus", "movewindow", "resizeactive", "cyclenext", "minimis", "maximi")):
+        return "Windows"
+    return "Essentials"
+
+
+def _mouse_explanation(keys_label: str, desc: str) -> str:
+    if "Left-drag" in keys_label:
+        return f"{desc}: hold Super and drag anywhere inside a window with the left mouse button."
+    if "Right-click" in keys_label:
+        return f"{desc}: hold Super and right-click (or drag to resize)."
+    if "Scroll" in keys_label:
+        return f"{desc}: hold Super and roll the mouse wheel."
+    return f"{desc}: use this mouse gesture directly on windows or the desktop."
+
+
+def _enabled_addon_files() -> list[str]:
+    files = []
+    cfg_addons = os.path.join(HOME, ".config/prime/addons")
+    enabled: list[str] = []
+    try:
+        enabled = [ln.strip() for ln in open(cfg_addons, encoding="utf-8") if ln.strip() and not ln.startswith("#")]
+    except OSError:
+        pass
+    for name in enabled:
+        for base in (os.path.join(HOME, ".config/prime/addons.d", name), os.path.join(LAYER, "addons", name)):
+            hf = os.path.join(base, "hypr.conf")
+            if os.path.isfile(hf):
+                files.append(hf)
+                break
+    return files
+
+
+def _static_binds() -> list[dict]:
+    import glob
+    files = sorted(glob.glob(os.path.join(LAYER, "default/hypr/*.conf"))) + _enabled_addon_files()
+    user_conf = os.path.join(HOME, ".config/hypr/hyprland.conf")
+    if os.path.isfile(user_conf):
+        files.append(user_conf)
+
+    rows = []
+    for path in files:
+        submap = ""
+        try:
+            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            continue
+        for raw in lines:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            sm = re.match(r"^submap\s*=\s*(.+)$", line)
+            if sm:
+                val = sm.group(1).strip()
+                submap = "" if val == "reset" else val
+                continue
+            if submap:
+                continue
+            m = re.match(r"^bind([a-z]*)\s*=\s*(.+)$", line)
+            if not m:
+                continue
+            flags, body = m.group(1), m.group(2)
+            if "r" in flags and "m" not in flags:
+                continue
+            parts = [p.strip() for p in body.split(",")]
+            if len(parts) < 3:
+                continue
+            mods, mask = _mods_from_text(parts[0])
+            raw_key = parts[1]
+            if "d" in flags and len(parts) >= 4:
+                desc = parts[2]
+                disp = parts[3]
+                arg = ", ".join(parts[4:])
+            else:
+                disp = parts[2]
+                arg = ", ".join(parts[3:])
+                desc = f"{disp} {arg}".strip()
+            is_mouse = ("m" in flags) or raw_key.startswith("mouse")
+            k_pretty = _format_key(raw_key)
+            keys_label = " + ".join(mods + [k_pretty])
+            cat = _categorize(keys_label, desc, disp, arg, is_mouse)
+            rows.append({
+                "keys": keys_label,
+                "desc": desc,
+                "dispatcher": disp,
+                "arg": arg,
+                "mouse": is_mouse,
+                "modmask": mask,
+                "raw_key": raw_key,
+                "category": cat,
+            })
+    return rows
+
+
+def load_binds() -> list[dict]:
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("PRIME_NO_LIVE"):
+        return _static_binds()
+    try:
+        r = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, text=True, timeout=4)
+        if r.returncode != 0 or not r.stdout.strip():
+            return _static_binds()
+        data = json.loads(r.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return _static_binds()
+
+    rows = []
+    for b in data:
+        if b.get("release") or b.get("submap"):
+            continue
+        raw_key = str(b.get("key") or "")
+        mask = int(b.get("modmask") or 0)
+        mods = _mods_from_mask(mask)
+        k_pretty = _format_key(raw_key)
+        keys_label = " + ".join(mods + [k_pretty])
+        disp = str(b.get("dispatcher") or "")
+        arg = str(b.get("arg") or "")
+        desc = str(b.get("description") or "").strip() if b.get("has_description") else f"{disp} {arg}".strip()[:60]
+        is_mouse = bool(b.get("mouse")) or raw_key.startswith("mouse")
+        cat = _categorize(keys_label, desc, disp, arg, is_mouse)
+        rows.append({
+            "keys": keys_label,
+            "desc": desc,
+            "dispatcher": disp,
+            "arg": arg,
+            "mouse": is_mouse,
+            "modmask": mask,
+            "raw_key": raw_key,
+            "category": cat,
+        })
+    return rows
+
+
+def run_bind(item: dict) -> tuple[bool, str]:
+    if item["mouse"]:
+        return False, _mouse_explanation(item["keys"], item["desc"])
+    hypr = os.path.join(BIN, "prime-hypr")
+    disp = item["dispatcher"]
+    arg = item["arg"]
+    if disp.startswith("HL.Dispatcher") or os.access(hypr, os.X_OK):
+        if disp.startswith("HL.Dispatcher"):
+            cmd = [hypr, "run-bind", str(item["modmask"]), item["raw_key"]]
+        elif disp == "exec":
+            cmd = [hypr, "dispatch", "exec", "--", arg]
+        elif disp:
+            cmd = [hypr, "dispatch", disp] + (shlex.split(arg) if arg else [])
+        else:
+            return False, "Nothing to run for that row."
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            return True, f"Ran {item['desc']}"
+        # Fallback if classic Hyprland doesn't support run-bind
+        if disp.startswith("HL.Dispatcher"):
+            return False, (r.stderr or "Could not trigger shortcut").strip()
+        return False, (r.stderr or "Could not trigger shortcut").strip()
+    return False, "Shortcut runner is not available outside a desktop session."
+
+
+def run_rofi() -> int:
+    rows = load_binds()
+    lines = [f"{r['keys']:<24}  {r['desc']}" for r in rows]
+    rofi = os.path.join(BIN, "prime-rofi")
+    p = subprocess.run(
+        [rofi, "-dmenu", "-i", "-p", "Shortcuts", "-theme", "spotlight", "-theme-str", "window { width: 760px; }"],
+        input="\n".join(lines) + "\n",
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, ROFI_HINT="type a key or a word  ·  Enter runs it  ·  Esc closes"),
+    )
+    pick = p.stdout.strip()
+    if p.returncode != 0 or not pick:
+        return 0
+    for r in rows:
+        if f"{r['keys']:<24}  {r['desc']}".strip() == pick:
+            if not r["mouse"]:
+                run_bind(r)
+            break
+    return 0
+
+
+def launch_gui(selftest: bool = False) -> int:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+    class KeysWindow(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="Keyboard & Mouse Shortcuts")
+            self.set_default_size(900, 680)
+            self.binds = load_binds()
+            self.active_cat = "All"
+
+            self.toasts = Adw.ToastOverlay()
+            tv = Adw.ToolbarView()
+            hb = Adw.HeaderBar()
+            hb.set_title_widget(Adw.WindowTitle(title="Shortcuts", subtitle="Prime"))
+
+            switch_btn = Gtk.Button(label="Windows / macOS guide")
+            switch_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Open Windows or macOS transition guide"])
+            switch_btn.connect("clicked", lambda *_: subprocess.Popen(
+                [os.path.join(BIN, "prime-switch"), "--tab=parity"], start_new_session=True))
+            hb.pack_start(switch_btn)
+
+            cfg_btn = Gtk.Button(label="Settings")
+            cfg_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Open keyboard shortcuts in Settings"])
+            cfg_btn.connect("clicked", lambda *_: subprocess.Popen(
+                [os.path.join(BIN, "prime-system-settings"), "--page", "keyboard"], start_new_session=True))
+            hb.pack_end(cfg_btn)
+            tv.add_top_bar(hb)
+
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            root.set_margin_top(8)
+            root.set_margin_bottom(12)
+            root.set_margin_start(16)
+            root.set_margin_end(16)
+
+            self.search = Gtk.SearchEntry(placeholder_text="Search shortcuts, keys, or actions…")
+            self.search.update_property([Gtk.AccessibleProperty.LABEL], ["Search shortcuts"])
+            self.search.connect("search-changed", lambda *_: self.rebuild())
+            root.append(self.search)
+
+            cat_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                            vscrollbar_policy=Gtk.PolicyType.NEVER)
+            cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            self.cat_buttons = {}
+            group = None
+            for cat in CATEGORIES:
+                btn = Gtk.ToggleButton(label=cat, css_classes=["keys-cat", "flat"])
+                if group is not None:
+                    btn.set_group(group)
+                else:
+                    group = btn
+                if cat == "All":
+                    btn.set_active(True)
+                btn.connect("toggled", self._on_cat, cat)
+                cat_box.append(btn)
+                self.cat_buttons[cat] = btn
+            cat_scroll.set_child(cat_box)
+            root.append(cat_scroll)
+
+            self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+            self.listbox.connect("row-activated", self._on_row_activated)
+            scroll = Gtk.ScrolledWindow(vexpand=True)
+            scroll.set_child(self.listbox)
+            root.append(scroll)
+
+            self.footer = Gtk.Label(xalign=0.0, css_classes=["dim-label"])
+            root.append(self.footer)
+
+            tv.set_content(root)
+            self.toasts.set_child(tv)
+            self.set_content(self.toasts)
+
+            keys_ctrl = Gtk.EventControllerKey()
+            keys_ctrl.connect("key-pressed", self._on_key)
+            self.add_controller(keys_ctrl)
+
+            self.rebuild()
+
+        def _on_key(self, _ctrl, keyval, _code, _state):
+            if keyval == Gdk.KEY_Escape:
+                if self.search.get_text():
+                    self.search.set_text("")
+                    return True
+                self.close()
+                return True
+            return False
+
+        def _on_cat(self, btn, cat):
+            if btn.get_active():
+                self.active_cat = cat
+                self.rebuild()
+
+        def _on_row_activated(self, _lb, row):
+            item = getattr(row, "bind_item", None)
+            if not item:
+                return
+            ok, msg = run_bind(item)
+            self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(msg), timeout=4))
+            if ok:
+                GLib.timeout_add(250, lambda: (self.close(), False)[1])
+
+        def rebuild(self):
+            while (ch := self.listbox.get_first_child()) is not None:
+                self.listbox.remove(ch)
+            q = self.search.get_text().strip().lower()
+            shown = 0
+            for item in self.binds:
+                if self.active_cat != "All" and item["category"] != self.active_cat:
+                    continue
+                if q and q not in item["keys"].lower() and q not in item["desc"].lower() and q not in item["category"].lower():
+                    continue
+                row = Adw.ActionRow(
+                    title=GLib.markup_escape_text(item["desc"]),
+                    subtitle=GLib.markup_escape_text("Mouse gesture — click for tip" if item["mouse"] else "Click or press Enter to run"),
+                    activatable=True,
+                )
+                row.bind_item = item
+                badge = Gtk.Label(label=item["category"], css_classes=["keys-cat-badge"], valign=Gtk.Align.CENTER)
+                row.add_suffix(badge)
+
+                cap_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
+                for idx, part in enumerate(item["keys"].split(" + ")):
+                    if idx:
+                        cap_box.append(Gtk.Label(label="+", css_classes=["dim-label"]))
+                    cap_box.append(Gtk.Label(label=part, css_classes=["keycap"]))
+                row.add_suffix(cap_box)
+                row.update_property([Gtk.AccessibleProperty.LABEL], [f"{item['desc']}: {item['keys']}"])
+                self.listbox.append(row)
+                shown += 1
+            self.footer.set_text(f"Showing {shown} of {len(self.binds)} shortcuts · Click a shortcut to run it")
+
+    if selftest:
+        binds = load_binds()
+        assert len(binds) > 10, "expected binds from config"
+        assert all(not b.get("submap") for b in binds), "submap binds must be excluded"
+        assert any(b["category"] == "Mouse & Gestures" for b in binds), "expected mouse category"
+        assert _format_key("XF86AudioRaiseVolume") == "Volume Up"
+        if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+            print(f"prime-keys selftest: {len(binds)} binds parsed (no display for GTK)")
+            return 0
+    Adw.init()
+    flags = Gio.ApplicationFlags.NON_UNIQUE if selftest else Gio.ApplicationFlags.DEFAULT_FLAGS
+    app = Adw.Application(application_id="org.primelinux.Keys", flags=flags)
+
+    def on_activate(a):
+        prime_tokens.apply_gtk4_theme(CSS, watch=True)
+        win = a.get_active_window() or KeysWindow(a)
+        if selftest:
+            print(f"prime-keys selftest: {len(win.binds)} binds, GTK4 window built OK")
+            win.close()
+            a.quit()
+            return
+        win.present()
+        win.search.grab_focus()
+
+    app.connect("activate", on_activate)
+    return app.run([sys.argv[0]])
+
+
+def main(argv: list[str]) -> int:
+    if "--list" in argv:
+        for r in load_binds():
+            print(f"{r['keys']:<24}  {r['desc']}")
+        return 0
+    if "--selftest" in argv or "--check" in argv:
+        return launch_gui(selftest=True)
+    if "--rofi" in argv:
+        return run_rofi()
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        for r in load_binds():
+            print(f"{r['keys']:<24}  {r['desc']}")
+        return 0
+    return launch_gui(selftest=False)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

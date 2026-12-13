@@ -77,7 +77,7 @@ echo "== putting a window on another desktop"
 printf '[{"address":"0xccc","class":"Steam","title":"Library","workspace":{"id":2}}]\n' > "$FIX/clients"
 printf '4  ·  empty\n' > "$FIX/choose"
 : > "$CALLS"; bash "$W" send-to >/dev/null 2>&1
-ck "the chooser lists every desktop"           "[ \$(grep -c '·' $FIX/offered) = 5 ]"
+ck "the chooser lists every desktop"           "[ \$(grep -c '·' $FIX/offered) = 10 ]"
 ck "…says what is on them"                     "grep -q 'Steam' $FIX/offered"
 ck "…and marks where you are"                  "grep -q 'you are here' $FIX/offered"
 ck "the window moves to the one you picked"    "grep -q 'movetoworkspace 4,address:0xaaa' $CALLS"

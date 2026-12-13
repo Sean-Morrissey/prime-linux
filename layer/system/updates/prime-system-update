@@ -119,6 +119,7 @@ real_guard() {
 
 ensure_state() { mkdir -p "$STATE" 2>/dev/null && chmod 755 "$STATE" 2>/dev/null; return 0; }
 sget() { cat "$STATE/$1" 2>/dev/null; }
+sget_int() { local v; v="$(sget "$1" || true)"; [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo "${2:-0}"; }
 sput() { ensure_state; printf '%s\n' "$2" > "$STATE/$1.tmp" && mv -f "$STATE/$1.tmp" "$STATE/$1"; }
 hist() { ensure_state; printf '%s | %s\n' "$(date '+%F %H:%M')" "$*" >> "$STATE/history.log"; }
 
@@ -193,8 +194,8 @@ gaming() { # prints what looks like a game, or nothing
     rt="/run/user/$uid"
     for sig in "$rt"/hypr/*/; do
       [ -d "$sig" ] || continue
-      if runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
-           timeout 3 hyprctl -j activewindow 2>/dev/null | grep -Eq '"fullscreen": *([1-9]|true)'; then
+      if grep -Eq '"fullscreen": *([1-9]|true)' < <(runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
+           timeout 3 hyprctl -j activewindow 2>/dev/null); then
         hits="$hits fullscreen"
       fi
     done
@@ -220,7 +221,7 @@ power() { # "ac" | "battery <percent>"
 metered() {
   fact_override metered && return 0
   command -v nmcli >/dev/null || { echo no; return; }
-  nmcli -t -f GENERAL.METERED dev show 2>/dev/null | grep -Eq ':yes( \(guessed\))?$' && echo yes || echo no
+  grep -Eq ':yes( \(guessed\))?$' < <(nmcli -t -f GENERAL.METERED dev show 2>/dev/null) && echo yes || echo no
 }
 
 free_gb()      { fact_override free_gb  || df -BG --output=avail /     2>/dev/null | tail -1 | tr -dc '0-9'; }
@@ -266,7 +267,7 @@ has_snapper_root() {
   [ -e /etc/snapper/configs/root ] && command -v snapper >/dev/null
 }
 can_snapshot() { [ "$SNAPSHOTS" != off ] && [ "$(root_fs)" = btrfs ] && has_snapper_root; }
-booted_from_snapshot() { findmnt -no OPTIONS / 2>/dev/null | grep -q 'subvol=[^,]*\.snapshots/[0-9]'; }
+booted_from_snapshot() { grep -q 'subvol=[^,]*\.snapshots/[0-9]' < <(findmnt -no OPTIONS / 2>/dev/null); }
 
 snapshots_tsv() { # level<TAB>message<TAB>fix — what doctor and status print
   local fs bl
@@ -365,14 +366,8 @@ lock_wait() { # lock_wait <seconds>: 0 when pacman's lock is free
   local waited=0 who
   while [ -e "$PACMAN_LOCK" ]; do
     who="$(pkg_busy)"
-    if [ -z "$who" ]; then
-      # nothing is running, so the lock was left behind by a crash or a power cut
-      local age=$(( $(now) - $(stat -c %Y "$PACMAN_LOCK" 2>/dev/null || now) ))
-      if [ "$age" -ge 300 ] || [ "${1:-0}" -gt 0 ]; then
-        rm -f "$PACMAN_LOCK" && { say "    removed a leftover lock from an earlier, interrupted run"; hist "removed stale pacman lock (age ${age}s)"; }
-        return 0
-      fi
-    fi
+    # A process name cannot establish ownership of a libalpm lock.
+    [ -n "$who" ] || return 1
     [ "$waited" -ge "${1:-0}" ] && return 1
     [ $((waited % 60)) = 0 ] && say "    another program is installing software (${who:-pacman}) — waiting for it to finish…"
     sleep 5; waited=$((waited + 5))
@@ -391,6 +386,20 @@ pkg_state()    { pacman -Q 2>/dev/null | md5sum | cut -c1-32; }
 # ── the update itself ────────────────────────────────────────────────────────
 # Sets these for the caller's report:
 R_STATUS=""; R_SUMMARY=""; R_COUNT=0; R_SNAP=""; R_REBOOT=no; R_PACNEW=0; R_FLATPAK=""; R_PROBLEMS=()
+snapshot_for_update() {
+  if can_snapshot; then
+    if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
+    else
+      R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
+      bad "$R_SUMMARY"; dim "check: sudo snapper -c root list"; return 1
+    fi
+  elif [ "$SNAPSHOTS" = require ]; then
+    R_STATUS=skipped; R_SUMMARY="Snapshots are required but this computer can't take one, so nothing was changed."
+    bad "$R_SUMMARY"; return 2
+  else
+    warn "no snapshot possible on this disk — continuing with every other safety check"
+  fi
+}
 apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   local mode="$1"; shift
   local extra=("$@") stamp before_units before_state rc
@@ -400,7 +409,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
 
   step "1. Getting ready"
   if ! lock_wait "$([ "$mode" = manual ] && echo 600 || echo 0)"; then
-    R_STATUS=skipped; R_SUMMARY="Another program was installing software, so nothing was changed."
+    R_STATUS=skipped; R_SUMMARY="The package database is locked, so no packages were changed."
     bad "$R_SUMMARY"; return 2
   fi
   local fg bf; fg="$(free_gb)"; bf="$(boot_free_mb)"
@@ -413,12 +422,13 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     bad "$R_SUMMARY"; dim "remove kernels you don't use, or ask for help — updating now could stop the computer from starting"; return 2
   fi
   ok "disk space: ${fg} GB free${bf:+, boot partition ${bf} MB free}"
+  before_units="$(failed_units)"
 
   step "2. Checking for updates"
   if ! run_logged sync pacman -Sy "${PACMAN_FLAGS[@]}"; then
     if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}" || rc=1; else rc=1; fi
     if [ "${rc:-0}" = 1 ]; then
-      R_STATUS=skipped; R_SUMMARY="Couldn't reach the update servers (no internet?), so nothing was changed."
+      R_STATUS=skipped; R_SUMMARY="Couldn't refresh the package database. No packages were installed."
       bad "$R_SUMMARY"; return 2
     fi
   fi
@@ -431,53 +441,49 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     # signing keys first: an outdated keyring makes every later download "invalid"
     local keys; keys="$(printf '%s\n' "$pending" | awk '{print $1}' | grep -Ex '(archlinux|cachyos)-keyring' | tr '\n' ' ')"
     if [ -n "$keys" ]; then
+      say "    taking a safety snapshot before the keyring update"
+      snapshot_for_update || return $?
       say "    updating the package signing keys first"
       # shellcheck disable=SC2086
       run_logged keyring pacman -S --needed "${PACMAN_FLAGS[@]}" $keys \
         || { R_STATUS=failed; R_SUMMARY="Couldn't update the package signing keys, so nothing else was changed."; bad "$R_SUMMARY"; return 1; }
     fi
 
-    step "3. Downloading (nothing is installed until everything is here)"
+    step "3. Downloading the remaining packages"
     if ! run_logged download pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}"; fi
       if ! run_logged download-retry pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
-        R_STATUS=skipped; R_SUMMARY="Some updates couldn't be downloaded, so nothing was changed. It will try again later."
-        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its safety signature check, so nothing was changed. This usually fixes itself within a day."
+        R_STATUS=skipped; R_SUMMARY="Some updates couldn't be downloaded. Prime will try again later."
+        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its signature check. Prime will try again later."
+        if [ -n "$keys" ]; then R_SUMMARY="$R_SUMMARY The package signing keys were already updated."; fi
         bad "$R_SUMMARY"; return 2
       fi
     fi
     ok "everything downloaded"
 
     step "4. Safety snapshot"
-    if can_snapshot; then
-      if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
-      else
-        R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
-        bad "$R_SUMMARY"; dim "check: sudo snapper -c root list"; return 1
-      fi
-    elif [ "$SNAPSHOTS" = require ]; then
-      R_STATUS=skipped; R_SUMMARY="Snapshots are required but this computer can't take one, so nothing was changed."
-      bad "$R_SUMMARY"; return 2
-    else
-      warn "no snapshot possible on this disk — continuing with every other safety check"
-    fi
+    if [ -z "$keys" ]; then snapshot_for_update || return $?; fi
 
     step "5. Installing — please keep the computer on"
-    before_units="$(failed_units)"; before_state="$(pkg_state)"
-    if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
+    # A closed terminal (HUP), Ctrl+C/stop (INT), or broken log pipe (PIPE)
+    # must never interrupt pacman while packages are being written.
+    trap '' HUP INT PIPE
+    before_state="$(pkg_state)"
+    if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]+"${extra[@]}"}"; then
       if [ "$(pkg_state)" = "$before_state" ]; then
-        R_STATUS=failed; R_SUMMARY="The update stopped before changing anything. Nothing was changed."
+        R_STATUS=failed; R_SUMMARY="The rest of the package update stopped before changing the installed package set."
         grep -q 'conflicting files\|are in conflict\|exists in filesystem' "$LOG" && R_SUMMARY="$R_SUMMARY Two packages want the same file — this usually needs a person (see the log)."
-        bad "$R_SUMMARY"; dim "details: $LOG"; return 1
+        bad "$R_SUMMARY"; dim "details: $LOG"; [ "$mode" = nightly ] && trap - HUP INT PIPE; return 1
       fi
       warn "the install stopped part-way — finishing it"
       lock_wait 30 >/dev/null || true
-      if ! INHIBIT=1 run_logged install-retry pacman -Su --needed "${PACMAN_FLAGS[@]}"; then
+      if ! INHIBIT=1 run_logged install-retry pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]+"${extra[@]}"}"; then
         R_STATUS=broken; R_SUMMARY="The update stopped part-way and couldn't finish by itself."
         bad "$R_SUMMARY"
         R_PROBLEMS+=("the update is unfinished")
       fi
     fi
+    [ "$mode" = nightly ] && trap - HUP INT PIPE
     [ "$R_STATUS" = broken ] || ok "installed"
   fi
 
@@ -552,7 +558,7 @@ health_after() { # health_after <failed units before> <stamp file>
 # ── reporting ────────────────────────────────────────────────────────────────
 write_lastrun() { # write_lastrun <mode>
   ensure_state
-  local seq; seq=$(( $(sget seq || echo 0) + 1 )); sput seq "$seq"
+  local seq; seq=$(( $(sget_int seq 0) + 1 )); sput seq "$seq"
   PRIME_R="$R_STATUS" PRIME_S="$R_SUMMARY" PRIME_C="$R_COUNT" PRIME_SN="$R_SNAP" PRIME_RB="$R_REBOOT" \
   PRIME_PN="$R_PACNEW" PRIME_FP="$R_FLATPAK" PRIME_M="$1" PRIME_SEQ="$seq" PRIME_LOG="$LOG" \
   PRIME_PR="$(printf '%s\n' "${R_PROBLEMS[@]+"${R_PROBLEMS[@]}"}")" \
@@ -613,11 +619,23 @@ report_result() { # after apply_update in nightly mode: tell the person, in plai
 
 # ── counting what's waiting (no changes: checkupdates uses its own database copy) ─
 lines() { grep -c . || true; }
-count_repo()     { fact_override repo_updates && return 0; command -v checkupdates >/dev/null || { echo 0; return; }; { timeout 120 checkupdates 2>/dev/null || true; } | lines; }
+count_repo() {
+  fact_override repo_updates && return 0
+  command -v checkupdates >/dev/null || { echo 0; return 0; }
+  local out rc=0
+  out="$(timeout 120 checkupdates 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0|2) printf '%s' "$out" | lines; return 0 ;;
+    *)   return 1 ;;
+  esac
+}
 count_security() { # packages with a known security fix waiting (arch-audit), "" when unknown
   fact_override security_updates && return 0
-  command -v arch-audit >/dev/null || return 0
-  { timeout 60 arch-audit -u -q 2>/dev/null || true; } | lines
+  command -v arch-audit >/dev/null || return 1
+  local out rc=0
+  out="$(timeout 60 arch-audit -u -q 2>/dev/null)" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  printf '%s' "$out" | lines
 }
 count_flatpak()  { fact_override flatpak_updates && return 0; command -v flatpak >/dev/null || { echo 0; return; }; { timeout 120 flatpak remote-ls --updates --system --columns=application 2>/dev/null || true; } | lines; }
 count_aur() {
@@ -645,10 +663,10 @@ cycle_gates() {
 
 due_reason() { # prints why a run is due now, or returns 1
   local t last_ok last_try overdue
-  t="$(now)"; last_ok="$(sget last-success || echo 0)"; last_try="$(sget last-attempt || echo 0)"
+  t="$(now)"; last_ok="$(sget_int last-success 0)"; last_try="$(sget_int last-attempt 0)"
   [ $(( t - last_try )) -ge 72000 ] || return 1          # at most one real check per ~20h
   [ "$POLICY" = ask ] && { quiet_now && return 1; echo "time for the daily check"; return 0; }
-  [ "$last_ok" = 0 ] && last_ok="$(sget installed-at || echo 0)"
+  [ "$last_ok" = 0 ] && last_ok="$(sget_int installed-at 0)"
   overdue=$(( t - last_ok >= CATCH_UP_DAYS * 86400 ))
   if in_hours "$(hour)" "$WINDOW_START" "$WINDOW_END"; then
     local aw; aw="$(away_minutes)"
@@ -670,13 +688,15 @@ due_reason() { # prints why a run is due now, or returns 1
 
 cmd_cycle() {
   need_root; real_guard; test_guard; ensure_state
+  exec 9>"$STATE/apply.lock" || return 1
+  flock -n 9 || { say "another Prime update is running"; return 0; }
   [ "$POLICY" = off ] && { say "automatic updates are off"; return 0; }
   if [ -e "$STATE/PAUSED" ]; then
     local until; until="$(sget PAUSED)"
     if [ -n "$until" ] && [ "$(now)" -ge "$until" ]; then rm -f "$STATE/PAUSED"; hist "pause ended"
     else say "paused"; return 0; fi
   fi
-  local fails; fails="$(sget failcount || echo 0)"
+  local fails; fails="$(sget_int failcount 0)"
   if [ "$fails" -ge "$FAIL_LIMIT" ]; then
     say "stopped after $fails failed runs — waiting for a person (prime-update, or: prime-system-update clear-failure)"
     return 0
@@ -688,7 +708,13 @@ cmd_cycle() {
   sput last-attempt "$(now)"
 
   local repo sec fp aur
-  repo="$(count_repo)"; fp=0; [ "$FLATPAK" = yes ] && fp="$(count_flatpak)"
+  if ! repo="$(count_repo)"; then
+    sput last-attempt "$(( $(now) - 72000 + 3600 ))"
+    hist "skipped: couldn't check for updates (offline or mirror error)"
+    say "not now: couldn't check for updates"
+    return 0
+  fi
+  fp=0; [ "$FLATPAK" = yes ] && fp="$(count_flatpak)"
   aur=0; [ "$AUR_NOTIFY" = yes ] && aur="$(count_aur)"
   sput pending "$repo $fp $aur"
 
@@ -703,8 +729,8 @@ cmd_cycle() {
       notify_users normal "Updates are ready" "$repo system update(s)$([ "${fp:-0}" -gt 0 ] && echo " and $fp app update(s)") are ready. A safety snapshot is taken first." ask
       hist "asked: $repo system + $fp app updates ready"; return 0 ;;
     security)
-      sec="$(count_security)"
-      local last_ok; last_ok="$(sget last-success || echo 0)"
+      sec="$(count_security)" || sec=""
+      local last_ok; last_ok="$(sget_int last-success 0)"
       # without arch-audit there is no way to tell, so fall back to a weekly full update
       local max_days="$SECURITY_MAX_DAYS"; [ -n "$sec" ] || { sec=0; max_days=7; }
       if [ "$sec" = 0 ] && [ $(( $(now) - last_ok )) -lt $(( max_days * 86400 )) ]; then
@@ -728,7 +754,9 @@ cmd_cycle() {
 }
 
 cmd_apply() {
-  need_root; real_guard; test_guard
+  need_root; real_guard; test_guard; ensure_state
+  exec 9>"$STATE/apply.lock" || return 1
+  flock -n 9 || { bad "Another Prime update is running. Try again when it finishes."; return 2; }
   local mode=nightly ensure="" extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -830,7 +858,7 @@ PY
   say "  setting:      $(policy_words)"
   say "  last update:  $(when_words "$(sget last-success)")"
   [ -e "$STATE/PAUSED" ] && say "  paused until: $(date -d "@$(sget PAUSED)" '+%a %d %b %H:%M' 2>/dev/null)"
-  local f; f="$(sget failcount || echo 0)"; [ "$f" -gt 0 ] && warn "the last $f automatic run(s) did not finish"
+  local f; f="$(sget_int failcount 0)"; [ "$f" -gt 0 ] && warn "the last $f automatic run(s) did not finish"
   if [ -r "$STATE/last-run.json" ]; then
     say "  last result:  $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["status"], "—", d["summary"] or "%d update(s)" % d["updates"])' "$STATE/last-run.json" 2>/dev/null)"
   fi
@@ -851,7 +879,9 @@ cmd_gates() {
 cmd_check() {
   step "What's waiting"
   local repo sec fp aur
-  repo="$(count_repo)"; sec="$(count_security)"; fp="$(count_flatpak)"; aur="$(count_aur)"
+  repo="$(count_repo)" || repo="?"
+  sec="$(count_security)" || sec=""
+  fp="$(count_flatpak)"; aur="$(count_aur)"
   say "  system:        ${repo:-0} update(s)${sec:+ — $sec with security fixes}"
   say "  App Store:     ${fp:-0} update(s)"
   [ -n "$MAIN_USER" ] && say "  AUR:           ${aur:-0} update(s) (installed only when you run Update everything)"

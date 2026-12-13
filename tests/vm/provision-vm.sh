@@ -5,11 +5,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="${PRIME_REPO_DIR:-$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || echo "$HOME/Projects/prime-linux")}"
 VM_DIR="${PRIME_VM_DIR:-$HOME/VMs/prime}"
+VM_USER="${PRIME_VM_USER:-sean}"
 [ -f "$SCRIPT_DIR/id_ed25519" ] && VM_DIR="$SCRIPT_DIR"
 cd "$VM_DIR"
 
 LOG="$VM_DIR/provision.log"
-SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes sean@127.0.0.1)
+SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes "$VM_USER@127.0.0.1")
 
 say() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }
 

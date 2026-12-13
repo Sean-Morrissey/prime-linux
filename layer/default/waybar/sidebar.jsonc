@@ -21,6 +21,7 @@
     "disable-scroll": false,
     "all-outputs": false,
     "active-only": false,
+    "tooltip": true,
     "on-click": "activate",
     "on-scroll-up": "~/.local/share/prime-linux/layer/bin/prime-hypr dispatch workspace e-1",
     "on-scroll-down": "~/.local/share/prime-linux/layer/bin/prime-hypr dispatch workspace e+1",
@@ -40,6 +41,7 @@
   "wlr/taskbar": {
     "format": "{icon}",
     "icon-size": 22,
+    "tooltip": true,
     "on-click": "activate",
     "on-click-middle": "close",
     "on-click-right": "~/.local/share/prime-linux/layer/bin/prime-context bar.taskbar",

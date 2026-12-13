@@ -24,7 +24,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -d "$XDG_RUNTIME_DIR/hypr" ]; then
-    export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -1)"
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -1)"
+    export HYPRLAND_INSTANCE_SIGNATURE
 fi
 
 # ── paths / tools ─────────────────────────────────────────────────────────────
@@ -326,14 +327,20 @@ journey_whiteboard_live() {
     timeout 10 grim "$d/board.png" 2>/dev/null
     client_geom "$target_title"
 
+    local accent_hex
+    accent_hex="$(grep -hoE '@define-color[[:space:]]+accent[[:space:]]+#[0-9a-fA-F]{6}' "$HOME/.config/prime/theme/colors.css" 2>/dev/null | head -1 | awk '{print $3}')"
+    accent_hex="${accent_hex:-#60a5fa}"
+
     local verdict
-    verdict="$("$PY" -W ignore::DeprecationWarning - "$d/board.png" "$CX" "$CY" "$CW" "$CH" <<'PY'
+    verdict="$("$PY" -W ignore::DeprecationWarning - "$d/board.png" "$CX" "$CY" "$CW" "$CH" "$accent_hex" <<'PY'
 import sys
 p = sys.argv[1]
 x, y, w, h = map(int, sys.argv[2:6])
+acc_hex = sys.argv[6].lstrip("#")
+acc_rgb = tuple(int(acc_hex[i:i+2], 16) for i in (0, 2, 4)) if len(acc_hex) == 6 else (0x60, 0xA5, 0xFA)
 if w <= 0 or h <= 0:
     print("NOCROP"); sys.exit(0)
-purple = 0; emerald = 0
+purple = 0; emerald = 0; themed = 0
 try:
     from PIL import Image
     im = Image.open(p).convert("RGB")
@@ -342,6 +349,7 @@ try:
     for px in crop.getdata():
         if abs(px[0]-0x6C)<45 and abs(px[1]-0x5C)<45 and abs(px[2]-0xE7)<45: purple += 1
         if abs(px[0]-0x34)<45 and abs(px[1]-0xD3)<45 and abs(px[2]-0x99)<45: emerald += 1
+        if abs(px[0]-acc_rgb[0])<45 and abs(px[1]-acc_rgb[1])<45 and abs(px[2]-acc_rgb[2])<45: themed += 1
     small = crop.resize((256, 270))
     cols = small.getcolors(256*270+1)
     distinct = len(cols) if cols else 256*270
@@ -365,12 +373,13 @@ except ImportError:
             seen.add((pr, pg, pb_v))
             if abs(pr-0x6C)<45 and abs(pg-0x5C)<45 and abs(pb_v-0xE7)<45: purple += 1
             if abs(pr-0x34)<45 and abs(pg-0xD3)<45 and abs(pb_v-0x99)<45: emerald += 1
+            if abs(pr-acc_rgb[0])<45 and abs(pg-acc_rgb[1])<45 and abs(pb_v-acc_rgb[2])<45: themed += 1
     distinct = len(seen)
-print(f"{distinct} {purple} {emerald}")
+print(f"{distinct} {purple} {emerald} {themed}")
 PY
 )"
-    local distinct purple emerald
-    read -r distinct purple emerald <<<"$verdict"
+    local distinct purple emerald themed
+    read -r distinct purple emerald themed <<<"$verdict"
 
     hyprctl dispatch "hl.dsp.window.close({ window = \"address:$BADDR\" })" >/dev/null 2>&1
     local gone
@@ -379,10 +388,10 @@ PY
     if [ "${distinct:-0}" -lt 50 ] 2>/dev/null; then
         report "$n" FAIL - "window appeared ${appear}ms but screenshot blank (${distinct} colours)"; return 1
     fi
-    if [ "${purple:-0}" -lt 200 ] && [ "${emerald:-0}" -lt 200 ] 2>/dev/null; then
-        report "$n" FAIL - "rendered (${distinct} colours) but card accent (#34D399 / #6C5CE7) not found (purple=$purple emerald=$emerald px)"; return 1
+    if [ "${purple:-0}" -lt 200 ] && [ "${emerald:-0}" -lt 200 ] && [ "${themed:-0}" -lt 200 ] 2>/dev/null; then
+        report "$n" FAIL - "rendered (${distinct} colours) but card accent (#34D399 / #6C5CE7 / $accent_hex) not found (purple=$purple emerald=$emerald themed=$themed px)"; return 1
     fi
-    report "$n" PASS "$appear" "appear ${appear}ms < 6000 · $panels panels · ${distinct} colours · accent $((purple+emerald)) px · $gone"
+    report "$n" PASS "$appear" "appear ${appear}ms < 6000 · $panels panels · ${distinct} colours · accent $((purple+emerald+themed)) px · $gone"
     return 0
 }
 
@@ -429,7 +438,8 @@ journey_minimise_restore() {
         fi
         "$PRIME_WINDOW" restore >/dev/null 2>&1
     fi
-    local t0r=$(now_ms) restore_ms ws2
+    local t0r restore_ms ws2
+    t0r=$(now_ms)
     while :; do
         ws2="$(hyprctl clients -j 2>/dev/null | jq -r --arg a "$KADDR" '.[] | select(.address==$a) | .workspace.name' 2>/dev/null | head -1)"
         restore_ms=$(( $(now_ms) - t0r ))
@@ -502,7 +512,7 @@ journey_focus_ring() {
     #     is the theme accent (emerald #34d399 → rgba(52,211,153)); and
     # (b) the keyboard path to the bar (Super+Alt+B → prime-bar --keys) opens.
     local accent
-    accent="$(grep -hoE '@define-color accent #[0-9a-fA-F]{6}' "$HOME/.config/prime/theme/colors.css" 2>/dev/null | head -1 | awk '{print $3}')"
+    accent="$(grep -hoE '@define-color[[:space:]]+accent[[:space:]]+#[0-9a-fA-F]{6}' "$HOME/.config/prime/theme/colors.css" 2>/dev/null | head -1 | awk '{print $3}')"
     local ring_file="$HOME/.config/prime/addons.d/my-desktop/waybar.css"
     [ -f "$ring_file" ] || ring_file="$LAYER/default/waybar/style.css"
     local ring_ok=0
@@ -556,7 +566,8 @@ journey_doctor_heals() {
     else
         report "$n" FAIL - "neither $PILL_PY nor $TOP_JSON exists"; return 1
     fi
-    local t0=$(now_ms)
+    local t0
+    t0=$(now_ms)
     PRIME_NO_PANEL=1 timeout 60 "$DOCTOR" > "$d/doctor-broken.txt" 2>&1
     local broken_ms=$(( $(now_ms) - t0 ))
     local broken_report
@@ -567,7 +578,8 @@ journey_doctor_heals() {
     elif [ -f "$TOP_JSON.bak" ]; then
         mv -f "$TOP_JSON.bak" "$TOP_JSON" 2>/dev/null
     fi
-    local t0c=$(now_ms)
+    local t0c
+    t0c=$(now_ms)
     PRIME_NO_PANEL=1 timeout 60 "$DOCTOR" > "$d/doctor-clean.txt" 2>&1
     local clean_ms=$(( $(now_ms) - t0c ))
     local clean_report

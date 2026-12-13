@@ -4,6 +4,13 @@
 # "thumbs"), Enter types the emoji into the app you were in and copies it too.
 set -u
 THEMES="$(dirname "$(readlink -f "$0")")/../default/rofi"
+for dep in rofimoji wl-copy wtype; do
+    command -v "$dep" >/dev/null 2>&1 || {
+        notify-send -a Prime "Emoji picker isn't available" "One of the required tools isn't installed." >/dev/null 2>&1 || true
+        exit 1
+    }
+done
+printf -v theme_arg '%q' "$THEMES/menu.rasi"
 exec rofimoji --selector rofi --action type copy --skin-tone neutral \
     --clipboarder wl-copy --typer wtype \
-    --selector-args "-theme $THEMES/menu.rasi -theme-str 'mainbox { children: [ inputbar, listview ]; }' -theme-str 'listview { lines: 10; }'"
+    --selector-args "-theme $theme_arg -theme-str 'mainbox { children: [ inputbar, listview ]; }' -theme-str 'listview { lines: 10; }'"

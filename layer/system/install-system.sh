@@ -29,9 +29,9 @@ ROOT=""; USER_NAME=""; POLICY=""; ENABLE=1; SECURITY=1
 cmd="${1:-}"; shift 2>/dev/null || true
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) ROOT="${2%/}"; shift ;;
-    --user) USER_NAME="$2"; shift ;;
-    --policy) POLICY="$2"; shift ;;
+    --root)   [ $# -ge 2 ] || { echo "--root requires an argument" >&2; exit 2; }; ROOT="${2%/}"; shift ;;
+    --user)   [ $# -ge 2 ] || { echo "--user requires an argument" >&2; exit 2; }; USER_NAME="$2"; shift ;;
+    --policy) [ $# -ge 2 ] || { echo "--policy requires an argument" >&2; exit 2; }; POLICY="$2"; shift ;;
     --no-enable) ENABLE=0 ;;
     --no-security) SECURITY=0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -50,6 +50,7 @@ FILES=(
   "system/updates/prime-system-update.timer|/etc/systemd/system/prime-system-update.timer|644"
   "system/libalpm/prime-desktop-backup-all|/usr/share/libalpm/scripts/prime-desktop-backup-all|755"
   "system/zz-prime-desktop-backup.hook|/etc/pacman.d/hooks/zz-prime-desktop-backup.hook|644"
+  "system/wayland-sessions/prime.desktop|/usr/share/wayland-sessions/prime.desktop|644"
 )
 MANIFEST="$ROOT/var/lib/prime-linux/system-files"
 live() { [ -z "$ROOT" ] && [ -d /run/systemd/system ]; }
@@ -72,8 +73,11 @@ install_all() {
   for f in "${FILES[@]}"; do
     IFS='|' read -r src dst mode <<<"$f"
     if ! cmp -s "$LAYER/$src" "$ROOT$dst"; then
-      install -D -o 0 -g 0 -m "$mode" "$LAYER/$src" "$ROOT$dst" 2>/dev/null \
-        || install -D -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
+      if [ -n "$ROOT" ]; then
+        install -D -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
+      else
+        install -D -o 0 -g 0 -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
+      fi
       changed=1
     fi
     echo "$dst" >> "$MANIFEST.new"

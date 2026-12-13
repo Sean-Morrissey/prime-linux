@@ -63,7 +63,11 @@ lang() {
         echo; say "Which languages do you want? (numbers, e.g. 1 2)"
         local i=1; while IFS=$'\t' read -r l spec desc; do say "$i) $desc"; i=$((i+1)); done <<<"$LANGS"
         picks="$(ask_text "Numbers, e.g. 1 2")" || return 0
-        for i in $picks; do l="$(sed -n "${i}p" <<<"$LANGS" | cut -f1)"; [ -n "$l" ] && want+=("$l"); done
+        for i in $picks; do
+            [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -ge 1 ] || continue
+            l="$(sed -n "${i}p" <<<"$LANGS" | cut -f1)"
+            [ -n "$l" ] && want+=("$l")
+        done
     fi
     have mise || { warn "mise isn't installed — run: prime-addon enable coding"; return 1; }
     for l in "${want[@]}"; do
@@ -100,11 +104,16 @@ github() {
 
 # ── containers ───────────────────────────────────────────────────────────────
 subids() {   # rootless Podman needs a range of sub-IDs for your account
-    grep -q "^$USER:" /etc/subuid 2>/dev/null && grep -q "^$USER:" /etc/subgid 2>/dev/null && return 0
+    local need_u=0 need_g=0 args=()
+    grep -q "^$USER:" /etc/subuid 2>/dev/null || need_u=1
+    grep -q "^$USER:" /etc/subgid 2>/dev/null || need_g=1
+    [ "$need_u" = 0 ] && [ "$need_g" = 0 ] && return 0
     local start
     start="$(cat /etc/subuid /etc/subgid 2>/dev/null | awk -F: '{e=$2+$3; if (e>m) m=e} END {print (m>100000 ? m : 100000)}')"
+    [ "$need_u" = 1 ] && args+=(--add-subuids "$start-$((start+65535))")
+    [ "$need_g" = 1 ] && args+=(--add-subgids "$start-$((start+65535))")
     say "Giving your account its own container ID range (needed for rootless containers)…"
-    sudo usermod --add-subuids "$start-$((start+65535))" --add-subgids "$start-$((start+65535))" "$USER"
+    sudo usermod "${args[@]}" "$USER"
 }
 docker_setup() {
     echo
@@ -149,7 +158,7 @@ setup() {
     say "Your code lives in ~/Projects (it's in the file manager's sidebar)."
     git_setup
     shell_on; say "Terminal: a git-aware prompt, 'z' to jump to folders, Ctrl+R history search, ll/la/tree."
-    subids || warn "Couldn't give your account its container ID range — Podman may not start containers. Settings → Apps → Coding → Check my coding setup says what to do $USER"
+    subids || warn "Couldn't give your account its container ID range — Podman may not start containers. Settings → Apps → Coding → Check my coding setup says what to do."
     say "Containers: Podman, without admin rights ('podman run …'). Docker on request."
     note "Add a language any time: Settings → Apps → Coding → Add a programming language"
     if [ -n "${PRIME_LANGS:-}" ]; then lang $PRIME_LANGS; fi

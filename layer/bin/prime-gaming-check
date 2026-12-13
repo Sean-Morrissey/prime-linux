@@ -12,7 +12,7 @@
 
 shopt -s nullglob
 set +e
-TMP_MAP="$(mktemp "${TMPDIR:-/tmp}/pgc_map.XXXXXX" 2>/dev/null || echo "/tmp/pgc_map.$$")"
+TMP_MAP="$(mktemp "${TMPDIR:-/tmp}/pgc_map.XXXXXX")" || exit 0
 trap 'rm -f "$TMP_MAP"; exit 0' EXIT
 
 # ------------------------------------------------------------------ helpers
@@ -28,8 +28,10 @@ STEAMROOT="${STEAMROOT:-$HOME/.local/share/Steam}"
 [ -d "$STEAMROOT" ] || STEAMROOT="$HOME/.steam/steam"
 STEAMAPPS="$STEAMROOT/steamapps"
 COMPATDIR="$STEAMROOT/compatibilitytools.d"
-UDID=$(ls -1 "$HOME/.steam/steam/userdata" 2>/dev/null | head -1)
-LCONF="$HOME/.steam/steam/userdata/${UDID:-0}/config/localconfig.vdf"
+USERDATA_DIR="$STEAMROOT/userdata"
+[ -d "$USERDATA_DIR" ] || USERDATA_DIR="$HOME/.steam/steam/userdata"
+UDID=$(ls -1 "$USERDATA_DIR" 2>/dev/null | head -1)
+LCONF="$USERDATA_DIR/${UDID:-0}/config/localconfig.vdf"
 
 echo "prime-gaming-check  |  $(date '+%F %T')"
 echo "steam root: $STEAMROOT"
@@ -53,7 +55,7 @@ for m in "$STEAMAPPS"/appmanifest_*.acf; do
   [ -f "$m" ] || continue
   n=$(acf_get "$m" name)
   case "$n" in
-    Proton*|"Steam Linux Runtime"*|"Steamworks"*|"Proton EasyAntiCheat"*) say "valve:     $(acf_get "$m" appid)  $n" ;;
+    "Proton EasyAntiCheat"*|Proton*|"Steam Linux Runtime"*|"Steamworks"*) say "valve:     $(acf_get "$m" appid)  $n" ;;
   esac
 done
 
@@ -158,25 +160,6 @@ else
     say "     e.g. ${sample:-<matches are only trace/fixme lines>}"
   done <<< "$ranked"
   [ "$i" -eq 0 ] && say "  no error signatures matched (log may be a clean/trace run)"
-fi
-
-# ---------------------------------------------- 5. game-specific UE5 log check
-DCLOG="$STEAMAPPS/compatdata/2016590/pfx/drive_c/users/steamuser/AppData/Local/DungeonCrawler/Saved/Logs/DungeonCrawler.log"
-if [ -f "$DCLOG" ]; then
-  div "DARK AND DARKER (2016590) — UE5 GAME LOG"
-  say "log: $DCLOG"
-  for f in "$STEAMAPPS/common/Dark and Darker/steam_appid.txt" \
-           "$STEAMAPPS/common/Dark and Darker/DungeonCrawler/Binaries/Win64/steam_appid.txt"; do
-    if [ -f "$f" ]; then
-      say "steam_appid.txt: $(tr -d '[:space:]' < "$f") ($f)"
-    else
-      say "steam_appid.txt: MISSING ($f)"
-    fi
-  done
-  api_line=$(grep -E 'STEAM: \[AppId: [0-9]+\] Client API initialized [01]' "$DCLOG" 2>/dev/null | tail -1 | tr -d '\r')
-  map_line=$(grep -E 'LoadMap: /Game/DungeonCrawler/Maps/' "$DCLOG" 2>/dev/null | tail -1 | tr -d '\r')
-  [ -n "$api_line" ] && say "steam api : $api_line"
-  [ -n "$map_line" ] && say "last map  : $map_line"
 fi
 
 echo

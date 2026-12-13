@@ -6,4 +6,4 @@ PartOf=prime-session.target
 # every minute, on the minute (a missed minute while asleep is caught up at wake)
 OnCalendar=*-*-* *:*:00
 AccuracySec=5s
-Persistent=false
+Persistent=true

@@ -18,15 +18,20 @@ done
 ck "every Prime tool Settings opens is in layer/bin${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
 ck "the pack tools it uses are in their packs" \
    "[ -x '$REPO/layer/addons/gaming/bin/prime-gaming' ] && [ -x '$REPO/layer/addons/ai/bin/prime-ai-setup' ]"
-ck "lists 22 pages, each with search words" \
+ck "lists the Settings pages with search words" \
    "[ \$(python3 '$APP' --list-pages | awk -F'\t' 'NF==3 && \$3!=\"\"' | wc -l) -ge 22 ]"
 ck "an unknown page is refused, not opened blank" "! python3 '$APP' --page nope"
 ck "mouse, keyboard, processor, graphics, storage, gaming and AI pages exist" \
    "for p in mouse keyboard processor graphics storage gaming assistant display sound network; do python3 '$APP' --list-pages | grep -q \"^\$p	\" || exit 1; done"
 
 # ── the settings toolbox behind the Mouse & Keyboard pages ─────────────────
-H="$T/home"; mkdir -p "$H/.config/hypr"; : > "$H/.config/hypr/hyprland.conf"
-run() { HOME="$H" "$REPO/layer/bin/prime-settings" run change_setting "{\"setting\":\"$1\",\"value\":$2}"; }
+H="$T/home"; mkdir -p "$H/.config/hypr" "$T/run"; chmod 700 "$T/run"; : > "$H/.config/hypr/hyprland.conf"
+xdg_run() {
+    env HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" \
+        XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_RUNTIME_DIR="$T/run" \
+        PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 "$@"
+}
+run() { xdg_run "$REPO/layer/bin/prime-settings" run change_setting "{\"setting\":\"$1\",\"value\":$2}"; }
 run mouse_speed '"-0.3"' >/dev/null
 run left_handed '"on"' >/dev/null
 run tap_to_click '"off"' >/dev/null
@@ -42,15 +47,32 @@ ck "a repeat rate of 500 is refused"          "run key_repeat_rate 500 | grep -q
 
 # ── window layout: Free (float, the default) or Tidy (tiled), switched and undone ─
 TH="$H/.config/prime/theme/hyprland.conf"
-HOME="$H" PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 bash "$REPO/layer/bin/prime-theme" --apply >/dev/null 2>&1
+HOME="$H" xdg_run "$REPO/layer/bin/prime-theme" --apply >/dev/null 2>&1
 ck "new windows float by default (like a Mac or Windows)" "grep -q '^windowrule = float on, match:class \.\*' '$TH'"
 run window_layout '"tidy"' >/dev/null
 ck "Tidy: the float rule is gone, so Hyprland tiles"      "! grep -q 'float on, match:class \.\*' '$TH'"
-HOME="$H" "$REPO/layer/bin/prime-settings" undo >/dev/null
+xdg_run "$REPO/layer/bin/prime-settings" undo >/dev/null
 ck "undo brings Free back"                               "grep -q 'float on, match:class \.\*' '$TH'"
 ck "a layout that isn't free or tidy is refused"         "run window_layout '\"sideways\"' | grep -q '\"ok\": *false'"
 ck "windows are solid (no see-through unfocused windows)" "grep -q 'inactive_opacity = 1.0' '$REPO/layer/default/hypr/looknfeel.conf'"
 ck "games: tearing allowed and adaptive sync on"         "grep -q 'allow_tearing = true' '$REPO/layer/default/hypr/looknfeel.conf' && grep -q 'vrr = 2' '$REPO/layer/default/hypr/looknfeel.conf'"
+
+# ── Appearance Studio: one saved update, recovery, and an original preset ───
+theme_studio() { xdg_run "$REPO/layer/bin/prime-theme" "$@"; }
+wall="$REPO/layer/wallpapers"
+ck "invalid Studio values leave the theme alone" \
+   'before="$(theme_studio --studio-state)"; ! theme_studio --studio-apply "$wall/prime-ember.jpg" invalid large && [ "$(theme_studio --studio-state)" = "$before" ]'
+ck "Studio applies wallpaper, accent and size together" \
+   'theme_studio --studio-apply "$wall/prime-ember.jpg" fb923c large &&
+    theme_studio --studio-state | jq -e ".accent == \"fb923c\" and .text == \"large\" and (.wallpaper | endswith(\"prime-ember.jpg\")) and .previous" &&
+    grep -q "#fb923c" "$H/.config/prime/theme/adw.css"'
+ck "a second Apply preserves the original preset and updates the previous look" \
+   'theme_studio --studio-apply "$wall/prime-aurora.jpg" 34d399 small &&
+    theme_studio --studio-state | jq -e ".original[1] == \"60a5fa\" and .original[2] == \"default\"" &&
+    jq -e ".previous[1] == \"fb923c\" and .previous[2] == \"large\"" "$H/.config/prime/theme.previous.json"'
+ck "Restore previous puts the complete last look back" \
+   'theme_studio --studio-restore &&
+    theme_studio --studio-state | jq -e ".accent == \"fb923c\" and .text == \"large\" and (.wallpaper | endswith(\"prime-ember.jpg\"))"'
 
 # ── password change: never on a command line, plain answers ───────────────
 cat > "$T/fakepasswd" <<'EOF'
@@ -79,8 +101,12 @@ ck "it's in the app list as Settings"        "grep -q '^Name=Settings$' '$REPO/l
 # ── every page builds (needs GTK 4 + libadwaita and a display) ─────────────
 PY="${PRIME_TEST_PY:-python3}"
 if "$PY" -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1')" 2>/dev/null && command -v xvfb-run >/dev/null; then
-    HOME="$H" PRIME_SETTINGS_DRY=1 timeout 120 xvfb-run -a "$PY" "$APP" --selftest > "$T/st" 2>&1
-    ck "all 22 pages build, search finds Mouse & Touchpad" "grep -q '^0 failure' '$T/st' && [ \$(grep -c '  PASS  ' '$T/st') -ge 23 ]"
+    env -u XDG_BACKEND -u XDG_SESSION_TYPE -u XAUTHORITY -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY \
+        HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" \
+        XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_RUNTIME_DIR="$T/run" \
+        GDK_BACKEND=x11 GSK_RENDERER=cairo PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 PRIME_SETTINGS_DRY=1 \
+        timeout 120 xvfb-run -a "$PY" "$APP" --selftest > "$T/st" 2>&1
+    ck "all pages build, Home navigation and search work" "grep -q '^0 failure' '$T/st' && [ \$(grep -c '  PASS  ' '$T/st') -ge 23 ]"
     grep -q '^0 failure' "$T/st" || grep -E 'FAIL|Error|Traceback' "$T/st" | head -20
 else
     echo "  SKIP  page build (no GTK 4 / libadwaita / Xvfb here)"

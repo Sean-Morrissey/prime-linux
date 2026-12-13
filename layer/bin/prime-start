@@ -23,6 +23,7 @@ Esc, a click anywhere outside, or the logo again closes it.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -51,6 +52,10 @@ except (ValueError, ImportError):
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 LAYER = os.path.realpath(os.path.join(BIN, ".."))
+LIB = os.path.join(LAYER, "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+import prime_tokens  # noqa: E402
 HOME = os.path.expanduser("~")
 PINNED = os.path.join(HOME, ".config/prime/pinned")
 IDENTITY = os.path.join(HOME, ".config/prime/identity.yaml")
@@ -94,77 +99,104 @@ def runtime_dir() -> str:
 # Plain names for apps whose own name is a brand or a project name
 FRIENDLY = {"kitty": "Terminal", "org.gnome.Software": "App Store"}
 
-PIDFILE = os.path.join(runtime_dir(), "prime-start.pid")
+LOCKFILE = os.path.join(runtime_dir(), "prime-start.lock")
 
 # Sizes in rem: they follow the system font (Theme → Text size).
 CSS = """
 window.prime-start, window.prime-start .background { background: transparent; }
 window.backdrop { background: transparent; }
 #card {
-    background-color: rgba(22, 22, 28, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background-color: @CARD_BG@;
+    border: 1px solid @HAIRLINE@;
     border-radius: 14px;
     font-family: "Inter", "Noto Sans", sans-serif;
-    color: #f4f4f6;
+    color: @FG@;
 }
 #searchbar {
     margin: 14px 16px 6px 16px; padding: 4px 12px; border-radius: 10px;
-    background-color: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: @HOVER@; border: 1px solid @HAIRLINE@;
 }
-#searchicon { color: rgba(255, 255, 255, 0.55); }
+#searchicon { color: @INK2@; }
 #search, #search:focus {
     background: transparent; border: none; box-shadow: none; outline: none;
-    font-size: 1.05rem; color: #f4f4f6; caret-color: @ACCENT@; min-height: 32px;
+    font-size: 1.05rem; color: @FG@; caret-color: @ACCENT@; min-height: 32px;
 }
 #search selection, #search selection:focus { background-color: rgba(10, 132, 255, 0.55); color: #ffffff; }
 .heading { padding: 10px 20px 4px 20px; }
 .heading label.title {
-    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.09em; color: rgba(255, 255, 255, 0.45);
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.09em; color: @INK3@;
 }
 button.link {
-    font-size: 0.8rem; font-weight: 600; color: rgba(255, 255, 255, 0.80);
-    background: rgba(255, 255, 255, 0.07); border: none; border-radius: 7px;
+    font-size: 0.8rem; font-weight: 600; color: @FG@;
+    background: @HOVER@; border: none; border-radius: 7px;
     padding: 2px 10px; min-height: 0; box-shadow: none; text-shadow: none;
 }
 button.link:hover, button.link:focus { background: alpha(@ACCENT@, 0.22); }
 flowbox { padding: 2px 12px; }
 flowboxchild { padding: 0; border-radius: 10px; outline: none; }
-flowboxchild:hover { background-color: rgba(255, 255, 255, 0.06); }
+flowboxchild:hover { background-color: @HOVER@; }
 flowboxchild:selected, flowboxchild:focus {
     background-color: alpha(@ACCENT@, 0.22);
 }
 .tile { padding: 10px 4px 8px 4px; }
-.tile label { font-size: 0.8rem; color: rgba(255, 255, 255, 0.86); }
+.tile label { font-size: 0.8rem; color: @FG@; }
 list, list row { background: transparent; }
 row.item { margin: 1px 10px; padding: 5px 10px; border-radius: 9px; outline: none; }
-row.item:hover { background-color: rgba(255, 255, 255, 0.05); }
+row.item:hover { background-color: @HOVER@; }
 row.item:selected, row.item:focus {
     background-color: alpha(@ACCENT@, 0.22);
 }
-row.item label.name { font-size: 0.95rem; color: #f4f4f6; }
-row.item label.detail { font-size: 0.8rem; color: rgba(255, 255, 255, 0.45); }
-.letter { font-size: 0.72rem; font-weight: 700; color: rgba(255, 255, 255, 0.40); padding: 8px 22px 2px 22px; }
-#empty { font-size: 0.9rem; color: rgba(255, 255, 255, 0.50); padding: 18px; }
+row.item label.name { font-size: 0.95rem; color: @FG@; }
+row.item label.detail { font-size: 0.8rem; color: @INK2@; }
+.letter { font-size: 0.72rem; font-weight: 700; color: @INK3@; padding: 8px 22px 2px 22px; }
+#empty { font-size: 0.9rem; color: @INK2@; padding: 18px; }
 #footer {
     margin-top: 6px; padding: 10px 14px 10px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.07); background-color: rgba(0, 0, 0, 0.12);
+    border-top: 1px solid @HAIRLINE@; background-color: @HOVER@;
     border-radius: 0 0 14px 14px;
 }
 #avatar {
-    font-size: 0.95rem; font-weight: 700; color: #0a0a0e; background-color: @ACCENT@;
+    font-size: 0.95rem; font-weight: 700; color: @ON_ACCENT@; background-color: @ACCENT@;
     border-radius: 999px; min-width: 2.1rem; min-height: 2.1rem;
 }
-#username { font-size: 0.95rem; font-weight: 600; }
+#username { font-size: 0.95rem; font-weight: 600; color: @FG@; }
 button.footer {
     background: transparent; border: none; box-shadow: none; border-radius: 9px;
-    padding: 6px; min-width: 0; min-height: 0; color: rgba(255, 255, 255, 0.80);
+    padding: 6px; min-width: 0; min-height: 0; color: @INK2@;
 }
-button.footer:hover, button.footer:focus { background-color: rgba(255, 255, 255, 0.09); }
+button.footer:hover, button.footer:focus { background-color: @HOVER@; color: @FG@; }
+menu.context-menu {
+    background-color: @CARD_BG@;
+    border: 1px solid @HAIRLINE@;
+    border-radius: 10px;
+    padding: 4px;
+    color: @FG@;
+}
+menu.context-menu menuitem {
+    border-radius: 7px;
+    padding: 6px 12px;
+    color: @FG@;
+}
+menu.context-menu menuitem:hover {
+    background-color: alpha(@ACCENT@, 0.22);
+}
 """
 
 
 def css_bytes() -> bytes:
-    return CSS.replace("@ACCENT@", spot.theme_accent()).encode()
+    tokens = prime_tokens.load_tokens(home=HOME, layer=LAYER)
+    pal = tokens["palette"]
+    css = (
+        CSS.replace("@ACCENT@", "#" + tokens["accent"])
+        .replace("@ON_ACCENT@", tokens["on_accent"])
+        .replace("@CARD_BG@", tokens["surfaces"]["card_bg"])
+        .replace("@HAIRLINE@", pal["hairline"])
+        .replace("@FG@", pal["ink_1"])
+        .replace("@INK2@", pal["ink_2"])
+        .replace("@INK3@", pal["ink_3"])
+        .replace("@HOVER@", pal["hover"])
+    )
+    return css.encode()
 
 
 # ── pins (pure, so the self-test can assert them) ─────────────────────────────
@@ -258,14 +290,15 @@ def user_name() -> str:
     return os.environ.get("USER") or os.path.basename(HOME) or "You"
 
 
-def enter_action(query: str, apps: list) -> tuple:
+def enter_action(query: str, apps: list, settings: list = ()) -> tuple:
     """What Enter does in the search field: open the top match, or hand the text to Spotlight."""
     q = query.strip()
     if not q:
         return ("none", "")
-    hits = spot.rank_apps(q, apps, 1)
+    hits = spot.rank_apps(q, apps, 4) + spot.rank_settings(q, settings, 3)
     if hits:
-        return ("launch", hits[0][2])
+        hit = spot.top_hit(hits, q)
+        return ("setting" if hit[0] == "setting" else "launch", hit[2])
     return ("spotlight", q)
 
 
@@ -308,12 +341,15 @@ class Start:
     def __init__(self, offscreen: bool = False):
         self.offscreen = offscreen
         self.apps = spot.load_apps()
+        self.settings = spot.load_settings()
         self.by_id = {did: (FRIENDLY.get(did, name), comment) for name, _exe, did, comment in self.apps}
         self.installed = set(self.by_id)
         self.pins = read_pins(self.installed)
         self.recents = spot.load_recent(4)
         self.page = "pinned"               # pinned | all | search
         self.mapped_at = 0.0
+        self._menu_open = False
+        self.backdrop = None
 
         self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
         self.win.get_style_context().add_class("prime-start")
@@ -407,7 +443,7 @@ class Start:
         self.first_focus = grid
         return grid
 
-    def app_list(self, rows: list, letters: bool) -> Gtk.Widget:
+    def app_list(self, rows: list, letters: bool, setting_ids: set = frozenset()) -> Gtk.Widget:
         lb = Gtk.ListBox()
         lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
         lb.set_activate_on_single_click(True)
@@ -418,7 +454,12 @@ class Start:
             row.did = did
             row.get_style_context().add_class("item")
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            box.pack_start(app_image(did, 28 if letters else 32), False, False, 0)
+            if did in setting_ids:
+                glyph = Gtk.Image.new_from_gicon(spot.icon_for("setting", did), Gtk.IconSize.DND)
+                glyph.set_pixel_size(32)
+            else:
+                glyph = app_image(did, 28 if letters else 32)
+            box.pack_start(glyph, False, False, 0)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             text.set_valign(Gtk.Align.CENTER)
             n = Gtk.Label(label=name, xalign=0.0)
@@ -432,15 +473,17 @@ class Start:
                 text.pack_start(d, False, False, 0)
             box.pack_start(text, True, True, 0)
             row.add(box)
-            named(row, name)
-            self._context(row, did)
+            named(row, f"Settings, {name}" if did in setting_ids else name)
+            if did not in setting_ids:
+                self._context(row, did)
             lb.add(row)
             initial = (name[:1].upper() if name[:1].isalpha() else "#")
             row.letter = initial if letters and initial != last else None
             last = initial if letters else last
         if letters:
             lb.set_header_func(self._letter_header)
-        lb.connect("row-activated", lambda _l, r: self.launch(r.did))
+        lb.connect("row-activated", lambda _l, r: self.run(spot.setting_command(r.did))
+                   if r.did in setting_ids else self.launch(r.did))
         self.first_focus = lb
         return lb
 
@@ -517,12 +560,15 @@ class Start:
         """Right-click (or the Menu key) on an app: Open · Pin / Unpin."""
         def popup(event=None):
             menu = Gtk.Menu()
+            menu.get_style_context().add_class("context-menu")
             for label, fn in (("Open", lambda *_: self.launch(did)),
                               ("Unpin from Start" if did in self.pins else "Pin to Start",
                                lambda *_: self.toggle_pin(did))):
                 item = Gtk.MenuItem(label=label)
                 item.connect("activate", fn)
                 menu.append(item)
+            menu.connect("deactivate", lambda *_: setattr(self, "_menu_open", False))
+            self._menu_open = True
             menu.show_all()
             menu.attach_to_widget(widget, None)
             if event is not None:
@@ -551,18 +597,46 @@ class Start:
             self.body.remove(c)
         self.link_button = None
         if self.page == "search":
-            hits = spot.rank_apps(q, self.apps, 7)
+            hits = spot.rank_apps(q, self.apps, 4) + spot.rank_settings(q, self.settings, 3)
             self.body.pack_start(self.heading("Best matches"), False, False, 0)
             if hits:
-                rows = [(main, did, self.by_id.get(did, ("", ""))[1]) for _k, main, did, _c in hits]
-                lb = self.app_list(rows, letters=False)
+                top = spot.top_hit(hits, q)
+                ordered = [top] + [hit for hit in hits if hit is not top]
+                setting_ids = {did for kind, _name, did, _detail in hits if kind == "setting"}
+                rows = [(name, did, spot.SETTING_HINTS.get(did, "Settings") if kind == "setting"
+                         else self.by_id.get(did, ("", ""))[1]) for kind, name, did, _detail in ordered[:7]]
+                lb = self.app_list(rows, letters=False, setting_ids=setting_ids)
                 lb.select_row(lb.get_row_at_index(0))
                 self.body.pack_start(lb, False, False, 0)
             else:
-                lab = Gtk.Label(label=f"No app called “{q}” — press Enter to search everything for it")
-                lab.set_name("empty")
-                lab.set_line_wrap(True)
-                self.body.pack_start(lab, False, False, 0)
+                lb = Gtk.ListBox()
+                lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+                lb.set_activate_on_single_click(True)
+                named(lb, "Search in Spotlight")
+                row = Gtk.ListBoxRow()
+                row.get_style_context().add_class("item")
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                glyph = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.DND)
+                glyph.set_pixel_size(28)
+                box.pack_start(glyph, False, False, 0)
+                text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                text.set_valign(Gtk.Align.CENTER)
+                n = Gtk.Label(label=f"Search “{q}” in Spotlight", xalign=0.0)
+                n.get_style_context().add_class("name")
+                n.set_ellipsize(Pango.EllipsizeMode.END)
+                d = Gtk.Label(label="No app or setting matched — open files, calculator & web search", xalign=0.0)
+                d.get_style_context().add_class("detail")
+                d.set_ellipsize(Pango.EllipsizeMode.END)
+                text.pack_start(n, False, False, 0)
+                text.pack_start(d, False, False, 0)
+                box.pack_start(text, True, True, 0)
+                row.add(box)
+                named(row, f"Search {q} in Spotlight")
+                lb.add(row)
+                lb.select_row(row)
+                lb.connect("row-activated", lambda *_: self.run([os.path.join(BIN, "prime-spotlight"), "--prefill", q]))
+                self.first_focus = lb
+                self.body.pack_start(lb, False, False, 0)
         elif self.page == "all":
             self.body.pack_start(self.heading("All apps", "‹ Back", self.show_pinned), False, False, 0)
             rows = sorted(((n, d, c) for d, (n, c) in self.by_id.items() if spot.listed(d)),
@@ -598,6 +672,9 @@ class Start:
 
     # ── actions ───────────────────────────────────────────────────────────────
     def close(self, *_a):
+        if self.backdrop is not None:
+            self.backdrop.destroy()
+            self.backdrop = None
         Gtk.main_quit()
         return False
 
@@ -612,9 +689,11 @@ class Start:
         self.run(["xdg-open", path])
 
     def on_enter(self):
-        action, payload = enter_action(self.entry.get_text(), self.apps)
+        action, payload = enter_action(self.entry.get_text(), self.apps, self.settings)
         if action == "launch":
             self.launch(payload)
+        elif action == "setting":
+            self.run(spot.setting_command(payload))
         elif action == "spotlight":
             self.run([os.path.join(BIN, "prime-spotlight"), "--prefill", payload])
 
@@ -632,9 +711,37 @@ class Start:
             return True
         if key == Gdk.KEY_Down and self.entry.has_focus():
             target = getattr(self, "first_focus", None)
-            if target is not None:
+            if isinstance(target, Gtk.FlowBox):
+                child = target.get_child_at_index(0)
+                if child is not None:
+                    target.select_child(child)
+                    child.grab_focus()
+                    return True
+            elif isinstance(target, Gtk.ListBox):
+                row = target.get_row_at_index(0)
+                if row is not None:
+                    target.select_row(row)
+                    row.grab_focus()
+                    return True
+            elif target is not None:
                 target.child_focus(Gtk.DirectionType.TAB_FORWARD)
             return True
+        if not self.entry.has_focus() and not (event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)):
+            if key == Gdk.KEY_BackSpace:
+                txt = self.entry.get_text()
+                self.entry.grab_focus()
+                if txt:
+                    self.entry.set_text(txt[:-1])
+                    self.entry.set_position(-1)
+                return True
+            if event.string and event.string.isprintable() and key not in (
+                Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_space
+            ):
+                self.entry.grab_focus()
+                pos = len(self.entry.get_text())
+                self.entry.insert_text(event.string, pos)
+                self.entry.set_position(-1)
+                return True
         return False
 
     # ── on screen ─────────────────────────────────────────────────────────────
@@ -676,52 +783,13 @@ class Start:
                 GtkLayerShell.set_monitor(w, mon)
         else:
             self.win.move(8, 40)
-            self.win.connect("focus-out-event", self.close)
+            self.win.connect("focus-out-event", lambda *_: False if self._menu_open else self.close())
         self.win.show_all()
         self.entry.grab_focus()
 
 
 def install_css():
-    style = Gtk.CssProvider()
-    style.load_from_data(css_bytes())
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style,
-                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
-
-# ── one at a time: a second press closes it ───────────────────────────────────
-
-def other_instance() -> int:
-    try:
-        pid = int(open(PIDFILE).read().strip())
-    except (OSError, ValueError):
-        return 0
-    if pid == os.getpid():
-        return 0
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            argv = fh.read().split(b"\0")
-        # the program itself (python3 …/prime-start), not one that only mentions it —
-        # the dock carries "-c …/prime-start" for its Start button
-        if not any(a.endswith(b"prime-start") for a in argv[:2]):
-            return 0                            # a stale file pointing at someone else
-    except OSError:
-        return 0
-    return pid
-
-
-def claim():
-    os.makedirs(os.path.dirname(PIDFILE), mode=0o700, exist_ok=True)
-    with open(PIDFILE + ".tmp", "w") as fh:
-        fh.write(str(os.getpid()))
-    os.replace(PIDFILE + ".tmp", PIDFILE)
-
-
-def release():
-    try:
-        if open(PIDFILE).read().strip() == str(os.getpid()):
-            os.unlink(PIDFILE)
-    except OSError:
-        pass
+    prime_tokens.apply_gtk3_theme(css_bytes().decode("utf-8"))
 
 
 # ── headless verification ─────────────────────────────────────────────────────
@@ -793,6 +861,8 @@ def selftest() -> int:
         act = enter_action(name[:4], apps)
         check("Enter opens the top match", act[0] == "launch" and act[1] in installed, str(act))
     check("Enter with no match goes to Spotlight", enter_action("zzqxv no such app", apps) == ("spotlight", "zzqxv no such app"))
+    check("Settings tasks open their native page from Start",
+          enter_action("refresh rate", apps, spot.load_settings()) == ("setting", "page:display"))
     check("Enter on an empty field does nothing", enter_action("   ", apps) == ("none", ""))
     shared = os.path.join(tmp, "shared"); os.mkdir(shared); os.chmod(shared, 0o777)
     mine = os.path.join(tmp, "mine"); os.mkdir(mine, 0o700)
@@ -843,18 +913,28 @@ def main() -> int:
     if a.screenshot:
         return screenshot(a.screenshot, a.query, a.all)
 
-    other = other_instance()
-    if other:                                   # the logo (or Super+X) again: close it
+    os.makedirs(os.path.dirname(LOCKFILE), mode=0o700, exist_ok=True)
+    with open(LOCKFILE, "a+") as lock:
         try:
-            os.kill(other, signal.SIGTERM)
-        except OSError:
-            pass
-        return 0
-    if not Gtk.init_check(sys.argv)[0]:
-        print("prime-start needs the desktop", file=sys.stderr)
-        return 1
-    claim()
-    try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            try:
+                lock.seek(0)
+                pid = int(lock.read().strip())
+                with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                    argv = fh.read().split(b"\0")
+                if any(a.endswith(b"prime-start") for a in argv[:2]):
+                    os.kill(pid, signal.SIGTERM)
+            except (OSError, ValueError):
+                pass
+            return 0
+        if not Gtk.init_check(sys.argv)[0]:
+            print("prime-start needs the desktop", file=sys.stderr)
+            return 1
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(os.getpid()))
+        lock.flush()
         install_css()
         start = Start()
         if a.all:
@@ -862,8 +942,6 @@ def main() -> int:
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, start.close)
         start.present()
         Gtk.main()
-    finally:
-        release()
     return 0
 
 

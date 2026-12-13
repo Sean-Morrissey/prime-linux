@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# prime:summary=reverse-engineering toolchain for your own binaries and hardware
-# prime-rea — launch or inspect the reverse-engineering toolchain (for your own
+# prime:summary=reverse-engineering tools for your own binaries and hardware
+# prime-rea — launch or inspect the reverse-engineering tools (for your own
 # binaries and hardware only):
 #   ghidra, rizin (or radare2), binwalk, strace, ltrace, wireshark
 #
@@ -45,8 +45,8 @@ find_bin() {
 }
 
 check_all() {
-    printf 'Reverse-Engineering Toolchain (for your own binaries & hardware only)\n'
-    printf '────────────────────────────────────────────────────────────────────────\n'
+    printf 'Reverse-Engineering Tools (for your own binaries & hardware only)\n'
+    printf '────────────────────────────────────────────────────────────────────\n'
     local t info label cmds pkg mode usage found
     for t in ghidra rizin binwalk strace ltrace wireshark; do
         info="$(tool_info "$t")"
@@ -54,7 +54,7 @@ check_all() {
         if found="$(find_bin "$cmds")"; then
             printf '  ✓ %-12s INSTALLED (%s)\n' "$t" "$found"
         else
-            printf '  · %-12s NOT INSTALLED — install with: sudo pacman -S %s\n' "$t" "$pkg"
+            printf '  · %-12s NOT INSTALLED — package: %s\n' "$t" "$pkg"
         fi
     done
     return 0
@@ -93,15 +93,14 @@ if FOUND="$(find_bin "$CMDS")"; then
     fi
     exit 0
 else
-    MSG="Not installed — install package: sudo pacman -S $PKG"
     echo "$LABEL"
     echo "────────────────────────────────────────────────────────"
     echo "Status : NOT INSTALLED"
-    echo "Install: sudo pacman -S $PKG"
+    echo "Package: $PKG"
     echo "Purpose: $USAGE"
     echo "Note   : For your own binaries and hardware only."
     if [ "${PRIME_REA_DRY:-0}" != "1" ] && [ -x "$BIN/prime-notify" ]; then
-        "$BIN/prime-notify" -a "Prime REA" -t "$LABEL not installed" -b "Install with: sudo pacman -S $PKG" >/dev/null 2>&1 || true
+        "$BIN/prime-notify" -A "Prime REA" -t "$LABEL not installed" -b "Not installed yet — package: $PKG" >/dev/null 2>&1 || true
     fi
     exit 0
 fi

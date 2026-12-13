@@ -46,8 +46,10 @@ GEN="$LAYER/bin/prime-theme"
 # ── environment for live checks (hyprctl, dbus, wtype) ───────────────────────
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
-[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && \
-    export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
+    export HYPRLAND_INSTANCE_SIGNATURE
+fi
 [ -z "${WAYLAND_DISPLAY:-}" ] && export WAYLAND_DISPLAY="wayland-1"
 
 # ── a Prime command, found the way the desktop session finds it ─────────────
@@ -153,9 +155,9 @@ PY
 # Contract 2 — contrast-budget (reads the real CSS, computes WCAG)
 # ─────────────────────────────────────────────────────────────────────────────
 contract_contrast() {
-  python3 - "$LAYER_CSS" "$OVERRIDE_CSS" <<'PY'
-import re, sys
-layer, override = sys.argv[1], sys.argv[2]
+  python3 - "$THEME_DIR/colors.css" "$LAYER_CSS" "$OVERRIDE_CSS" <<'PY'
+import os, re, sys
+theme_css, layer, override = sys.argv[1], sys.argv[2], sys.argv[3]
 
 def parse_colors(text):
     d = {}
@@ -169,10 +171,9 @@ def parse_ws_dot(text):
 
 colors = {}
 ws_dot = None
-# cascade order: layer defines, override wins
-import os
-for path in (layer, override):
-    if not os.path.exists(path):   # the personal add-on override is optional
+# cascade order: theme tokens define first, layer fallback/rules follow, personal override wins
+for path in (theme_css, layer, override):
+    if not os.path.exists(path):
         continue
     t = open(path).read()
     colors.update(parse_colors(t))
@@ -180,7 +181,18 @@ for path in (layer, override):
     if w:
         ws_dot = w
 
+def resolve_token(val):
+    seen = set()
+    while isinstance(val, str) and val.startswith("@"):
+        name = val[1:]
+        if name in seen or name not in colors:
+            break
+        seen.add(name)
+        val = colors[name]
+    return val
+
 def to_rgba(val):
+    val = resolve_token(val)
     m = re.match(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([0-9.]+)\s*)?\)', val)
     if m:
         return (int(m.group(1)), int(m.group(2)), int(m.group(3)),
@@ -195,7 +207,11 @@ def to_rgba(val):
         return (int(h[0]*2, 16), int(h[1]*2, 16), int(h[2]*2, 16), 1.0)
     raise ValueError("unparsable colour: %r" % val)
 
-BG = (12, 12, 16)  # #0c0c10 — the bar's solid background
+try:
+    bg_rgba = to_rgba(colors.get("surface_1", "#0c0c10"))
+    BG = bg_rgba[:3]
+except Exception:
+    BG = (12, 12, 16)  # #0c0c10 — the bar's solid background
 
 def lum(c):
     c = c / 255.0
@@ -265,18 +281,22 @@ contract_text_scale() {
   echo "    gsettings font-name        = $(gsettings get org.gnome.desktop.interface font-name 2>/dev/null)"
   line="$(grep -m1 '^gtk-font-name' "$HOME_DIR/.config/gtk-3.0/settings.ini" 2>/dev/null)"; echo "    gtk-3.0/settings.ini        = ${line:-<missing>}"
 
-  # all seven targets must be derived from prime-theme's size() function
-  echo "    -- wiring to prime-theme size() (grep the generator) --"
-  v="$(grep -nE 'prime-font-body:[[:space:]]*"Inter .*\$\(size ' "$GEN" 2>/dev/null | head -1)"; \
-      [ -n "$v" ] && ok "[1/7] fonts.rasi prime-font-body wired → $GEN:${v%%:*}" || { bad "[1/7] fonts.rasi prime-font-body NOT wired to size()"; rc=1; }
-  v="$(grep -nE 'font_size[[:space:]]+\$\(size ' "$GEN" 2>/dev/null | head -1)"; \
-      [ -n "$v" ] && ok "[2/7] kitty font_size wired → $GEN:${v%%:*}" || { bad "[2/7] kitty font_size NOT wired to size()"; rc=1; }
-  v="$(grep -nE 'font-size: .*\$\(size ' "$GEN" 2>/dev/null | head -1)"; \
-      [ -n "$v" ] && ok "[3/7] dock.css font-size wired → $GEN:${v%%:*}" || { bad "[3/7] dock.css font-size NOT wired to size()"; rc=1; }
-  v="$(grep -nE 'prime_titlebar_text[[:space:]]*=[[:space:]]*\$\((i?size) ' "$GEN" 2>/dev/null | head -1)"; \
-      [ -n "$v" ] && ok "[4/7] hyprland.conf \$prime_titlebar_text wired → $GEN:${v%%:*}" || { bad "[4/7] hyprland.conf \$prime_titlebar_text NOT wired to isize()/size()"; rc=1; }
-  v="$(grep -nE 'prime_font_clock[[:space:]]*=[[:space:]]*\$\((i?size) ' "$GEN" 2>/dev/null | head -1)"; \
-      [ -n "$v" ] && ok "[5/7] hyprlock.conf \$prime_font_clock wired → $GEN:${v%%:*}" || { bad "[5/7] hyprlock.conf \$prime_font_clock NOT wired to isize()/size()"; rc=1; }
+  # all seven targets must be derived from the single text-size ladder (prime-theme + prime_tokens.py)
+  local TOK="$CHECK_LAYER/lib/prime_tokens.py"
+  echo "    -- wiring to prime-theme / prime_tokens.py (grep the generator) --"
+  grep -q 'prime_tokens\.py' "$GEN" 2>/dev/null \
+      && ok "[0/7] prime-theme delegates token generation to prime_tokens.py" \
+      || { bad "[0/7] prime-theme does NOT invoke prime_tokens.py"; rc=1; }
+  v="$(grep -nE 'prime-font-body:.*f\[' "$TOK" 2>/dev/null | head -1)"; \
+      [ -n "$v" ] && ok "[1/7] fonts.rasi prime-font-body wired → $TOK:${v%%:*}" || { bad "[1/7] fonts.rasi prime-font-body NOT wired"; rc=1; }
+  v="$(grep -nE 'font_size.*kitty_pt' "$TOK" 2>/dev/null | head -1)"; \
+      [ -n "$v" ] && ok "[2/7] kitty font_size wired → $TOK:${v%%:*}" || { bad "[2/7] kitty font_size NOT wired"; rc=1; }
+  v="$(grep -nE 'font-size:.*rem' "$TOK" 2>/dev/null | head -1)"; \
+      [ -n "$v" ] && ok "[3/7] dock.css font-size wired (rem) → $TOK:${v%%:*}" || { bad "[3/7] dock.css font-size NOT wired"; rc=1; }
+  v="$(grep -nE 'prime_titlebar_text.*titlebar_px' "$TOK" 2>/dev/null | head -1)"; \
+      [ -n "$v" ] && ok "[4/7] hyprland.conf \$prime_titlebar_text wired → $TOK:${v%%:*}" || { bad "[4/7] hyprland.conf \$prime_titlebar_text NOT wired"; rc=1; }
+  v="$(grep -nE 'prime_font_clock.*lock_clock' "$TOK" 2>/dev/null | head -1)"; \
+      [ -n "$v" ] && ok "[5/7] hyprlock.conf \$prime_font_clock wired → $TOK:${v%%:*}" || { bad "[5/7] hyprlock.conf \$prime_font_clock NOT wired"; rc=1; }
   v="$(grep -nE 'font-name .*\$\(size ' "$GEN" 2>/dev/null | head -1)"; \
       [ -n "$v" ] && ok "[6/7] gsettings font-name wired → $GEN:${v%%:*}" || { bad "[6/7] gsettings font-name NOT wired to size()"; rc=1; }
   # GTK3 is not written by prime-theme: the layer is a shipped checkout that the

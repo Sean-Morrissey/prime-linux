@@ -1,0 +1,945 @@
+#!/usr/bin/env python3
+"""Prime Linux — Single-source-of-truth Design Token compiler and GTK theme helper.
+
+Reads `layer/default/tokens.json`, merges optional `~/.config/prime/tokens.json`
+overrides, active state from `~/.config/prime/theme.conf` and `settings.json`,
+enforces WCAG AA/AAA accent contrast per mode (dark / light / high-contrast),
+and atomically generates every theme target under `~/.config/prime/theme/`.
+"""
+from __future__ import annotations
+
+import argparse
+import colorsys
+import copy
+import fcntl
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve()
+LAYER = HERE.parent.parent
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _hex_to_rgb(h: str) -> tuple[int, int, int]:
+    s = h.strip().lstrip("#")
+    if len(s) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", s):
+        raise ValueError(f"invalid hex colour: {h!r}")
+    return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+
+
+def _rgb_to_hex(r: int, g: int, b: int) -> str:
+    return f"{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
+
+
+def _rel_lum(hex_color: str) -> float:
+    r, g, b = _hex_to_rgb(hex_color)
+    chan = []
+    for c in (r / 255.0, g / 255.0, b / 255.0):
+        chan.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * chan[0] + 0.7152 * chan[1] + 0.0722 * chan[2]
+
+
+def contrast_ratio(hex1: str, hex2: str) -> float:
+    """Return WCAG 2.1 contrast ratio between two 6-digit hex colours."""
+    l1 = _rel_lum(hex1)
+    l2 = _rel_lum(hex2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def hex_to_rgba_css(hex_color: str, alpha: float) -> str:
+    r, g, b = _hex_to_rgb(hex_color)
+    return f"rgba({r}, {g}, {b}, {alpha:.2f})"
+
+
+def hex_to_hypr_rgba(hex_color: str, alpha: float = 1.0) -> str:
+    s = hex_color.strip().lstrip("#").lower()
+    a = max(0, min(255, round(alpha * 255)))
+    return f"rgba({s}{a:02x})"
+
+
+def adapt_accent(accent_hex: str, bg_hex: str, min_ratio: float = 4.5, prefer_dark_fg: bool = False) -> tuple[str, str]:
+    """Ensure accent_hex meets min_ratio against bg_hex; return (accent_hex_nohash, on_accent_hex_hash)."""
+    clean = accent_hex.strip().lstrip("#").lower()
+    if not re.fullmatch(r"[0-9a-f]{6}", clean):
+        clean = "60a5fa"
+
+    if contrast_ratio(clean, bg_hex) < min_ratio:
+        r, g, b = _hex_to_rgb(clean)
+        h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+        bg_lum = _rel_lum(bg_hex)
+        # Move lightness away from background luminance via binary search
+        lo, hi = (l, 1.0) if bg_lum < 0.5 else (0.0, l)
+        best = clean
+        for _ in range(28):
+            mid = (lo + hi) / 2.0
+            rr, gg, bb = colorsys.hls_to_rgb(h, mid, s)
+            cand = _rgb_to_hex(round(rr * 255), round(gg * 255), round(bb * 255))
+            ratio = contrast_ratio(cand, bg_hex)
+            if ratio >= min_ratio:
+                best = cand
+                if bg_lum < 0.5:
+                    hi = mid
+                else:
+                    lo = mid
+            else:
+                if bg_lum < 0.5:
+                    lo = mid
+                else:
+                    hi = mid
+        if contrast_ratio(best, bg_hex) < min_ratio:
+            best = "ffffff" if bg_lum < 0.5 else "0a0a0e"
+        clean = best
+
+    c_dark = contrast_ratio(clean, "#0a0a0e")
+    c_light = contrast_ratio(clean, "#ffffff")
+    if prefer_dark_fg and c_dark >= 4.5:
+        on_accent = "#0a0a0e"
+    else:
+        on_accent = "#0a0a0e" if c_dark >= c_light else "#ffffff"
+    return clean, on_accent
+
+
+def parse_theme_conf(path: Path) -> dict[str, str]:
+    """Safely parse ~/.config/prime/theme.conf without executing shell code."""
+    out: dict[str, str] = {}
+    if not path.is_file():
+        return out
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        try:
+            parts = shlex.split(v)
+            val = parts[0] if parts else ""
+        except ValueError:
+            val = v.strip("'\"")
+        out[k] = val
+    return out
+
+
+def _read_settings(home: Path) -> dict[str, Any]:
+    p = home / ".config/prime/settings.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data.get("settings", {}) if isinstance(data.get("settings"), dict) else {}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _scale_val(base_pt: float, tenths: int) -> str:
+    val = round(base_pt * tenths / 10.0, 1)
+    s = f"{val:.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+def _iscale_val(base_pt: float, tenths: int) -> int:
+    return int(base_pt * tenths / 10.0 + 0.5)
+
+
+def load_tokens(home: str | Path | None = None, layer: str | Path | None = None) -> dict[str, Any]:
+    """Return the full resolved design token dictionary for the active desktop state."""
+    home_p = Path(home or os.path.expanduser("~"))
+    layer_p = Path(layer or LAYER)
+
+    raw = json.loads((layer_p / "default/tokens.json").read_text(encoding="utf-8"))
+    user_tok = home_p / ".config/prime/tokens.json"
+    if user_tok.is_file():
+        try:
+            u = json.loads(user_tok.read_text(encoding="utf-8"))
+            if isinstance(u, dict):
+                raw = _deep_merge(raw, u)
+        except (OSError, ValueError):
+            pass
+
+    conf = parse_theme_conf(home_p / ".config/prime/theme.conf")
+    settings = _read_settings(home_p)
+
+    wall = conf.get("WALL") or str(layer_p / "wallpapers/prime-tide.jpg")
+    if not Path(wall).is_file():
+        walls = sorted((layer_p / "wallpapers").glob("*.jpg"))
+        if walls:
+            wall = str(walls[0])
+
+    raw_accent = (conf.get("ACCENT") or "60a5fa").lstrip("#").lower()
+    if not re.fullmatch(r"[0-9a-f]{6}", raw_accent):
+        raw_accent = "60a5fa"
+
+    text_size = (conf.get("TEXT") or "default").lower()
+    scales = raw["meta"]["text_scales"]
+    if text_size not in scales:
+        text_size = "default"
+    base_pt = float(scales[text_size])
+
+    mode = (conf.get("MODE") or settings.get("appearance_mode") or "dark").lower()
+    if mode not in raw["modes"]:
+        mode = "dark"
+    palette = dict(raw["modes"][mode])
+
+    aliases = raw["meta"].get("density_aliases", {})
+    density_req = (conf.get("DENSITY") or settings.get("look") or "standard").lower()
+    density_name = aliases.get(density_req, density_req)
+    if density_name not in raw["meta"]["densities"]:
+        density_name = "standard"
+    density = dict(raw["meta"]["densities"][density_name])
+
+    # Explicit gaps/rounding/border settings override density defaults when present
+    gaps_in = int(settings.get("gaps_in", settings.get("gaps", density["gaps_in"])))
+    gaps_out = int(settings.get("gaps_out", min(gaps_in * 2, 60) if "gaps" in settings else density["gaps_out"]))
+    rounding = int(settings.get("rounding", density["radius_lg"]))
+    border_size = int(settings.get("border_size", 2 if mode == "high-contrast" else density["border_size"]))
+
+    reduce_motion = (
+        conf.get("REDUCE_MOTION") == "1"
+        or settings.get("reduce_motion") == "on"
+        or settings.get("animations") == "off"
+    )
+    anim_enabled = not reduce_motion and settings.get("animations", "on") != "off"
+    blur_enabled = not reduce_motion and settings.get("blur", "on") != "off" and mode != "high-contrast"
+    blur_size = int(settings.get("blur_size", raw["elevation"]["blur_size"]))
+    blur_passes = int(raw["elevation"]["blur_passes"])
+    cursor_size = int(settings.get("cursor_size", 32 if mode == "high-contrast" else 24))
+    window_layout = settings.get("window_layout", "free")
+
+    accent, on_accent = adapt_accent(
+        raw_accent,
+        palette["surface_1"],
+        min_ratio=float(palette.get("accent_min_contrast", 4.5)),
+        prefer_dark_fg=(mode == "dark"),
+    )
+
+    r, g, b = _hex_to_rgb(accent)
+    bar_bg = hex_to_rgba_css(palette["surface_1"], float(palette["glass_bar_alpha"]))
+    dock_bg = hex_to_rgba_css(palette["surface_2"], float(palette["glass_dock_alpha"]))
+    card_bg = hex_to_rgba_css(palette["surface_2"], float(palette["glass_card_alpha"]))
+
+    return {
+        "schema": raw["schema"],
+        "layer": str(layer_p),
+        "home": str(home_p),
+        "wallpaper": wall,
+        "raw_accent": raw_accent,
+        "accent": accent,
+        "accent_rgb": [r, g, b],
+        "on_accent": on_accent,
+        "text_size": text_size,
+        "base_pt": base_pt,
+        "mode": mode,
+        "density": density_name,
+        "density_tokens": density,
+        "reduce_motion": reduce_motion,
+        "anim_enabled": anim_enabled,
+        "blur_enabled": blur_enabled,
+        "blur_size": blur_size,
+        "blur_passes": blur_passes,
+        "gaps_in": gaps_in,
+        "gaps_out": gaps_out,
+        "rounding": rounding,
+        "border_size": border_size,
+        "cursor_size": cursor_size,
+        "window_layout": window_layout,
+        "typography": raw["typography"],
+        "spacing": raw["spacing"],
+        "motion": raw["motion"],
+        "elevation": raw["elevation"],
+        "palette": palette,
+        "surfaces": {
+            "bar_bg": bar_bg,
+            "dock_bg": dock_bg,
+            "card_bg": card_bg,
+        },
+        "fonts": {
+            "ui_pt": _scale_val(base_pt, 10),
+            "s": _scale_val(base_pt, 11),
+            "m": _scale_val(base_pt, 12),
+            "body": _scale_val(base_pt, 13),
+            "l": _scale_val(base_pt, 14),
+            "xl": _scale_val(base_pt, 15),
+            "mono_s": _scale_val(base_pt, 10),
+            "titlebar_px": _iscale_val(base_pt, 11),
+            "lock_clock": _iscale_val(base_pt, 72),
+            "lock_date": _iscale_val(base_pt, 22),
+            "lock_name": _iscale_val(base_pt, 15),
+            "lock_hint": _iscale_val(base_pt, 12),
+            "kitty_pt": _scale_val(base_pt, 12),
+        },
+    }
+
+
+def _atomic_write(path: Path, content: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _update_ini_key(path: Path, section: str, updates: dict[str, str]) -> None:
+    lines: list[str] = []
+    if path.is_file():
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+    out: list[str] = []
+    in_sec = False
+    found_sec = False
+    seen_keys: set[str] = set()
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if in_sec:
+                for k, v in updates.items():
+                    if k not in seen_keys:
+                        out.append(f"{k}={v}")
+                in_sec = False
+            if s[1:-1].strip() == section:
+                in_sec = True
+                found_sec = True
+            out.append(line)
+            continue
+        if in_sec and "=" in line and not s.startswith("#"):
+            k = line.split("=", 1)[0].strip()
+            if k in updates:
+                out.append(f"{k}={updates[k]}")
+                seen_keys.add(k)
+                continue
+        out.append(line)
+    if in_sec:
+        for k, v in updates.items():
+            if k not in seen_keys:
+                out.append(f"{k}={v}")
+    if not found_sec:
+        if out and out[-1] != "":
+            out.append("")
+        out.append(f"[{section}]")
+        for k, v in updates.items():
+            out.append(f"{k}={v}")
+    _atomic_write(path, "\n".join(out) + "\n")
+
+
+def _render_tokens_css(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    s = t["surfaces"]
+    a = t["accent"]
+    r, g, b = t["accent_rgb"]
+    fg_dim = hex_to_rgba_css(p["ink_1"], 0.72 if t["mode"] == "light" else 0.62)
+    fg_faint = hex_to_rgba_css(p["ink_1"], 0.62 if t["mode"] == "light" else 0.50)
+    if t["mode"] == "high-contrast":
+        fg_dim = "#e2e4ea"
+        fg_faint = "#c4c8d4"
+    return f"""/* written by prime_tokens.py ({t['mode']} · {t['density']} · text {t['text_size']}) */
+@define-color accent #{a};
+@define-color accent_fg     {t['on_accent']};
+@define-color accent_soft   rgba({r}, {g}, {b}, 0.16);
+@define-color surface_0     {p['surface_0']};
+@define-color surface_1     {p['surface_1']};
+@define-color surface_2     {p['surface_2']};
+@define-color surface_3     {p['surface_3']};
+@define-color bg            {s['bar_bg']};
+@define-color bg_bar        {s['bar_bg']};
+@define-color bg_dock       {s['dock_bg']};
+@define-color bg_card       {s['card_bg']};
+@define-color bg_solid      {p['surface_1']};
+@define-color fg            {p['ink_1']};
+@define-color ink_2         {p['ink_2']};
+@define-color fg_dim        {fg_dim};
+@define-color fg_faint      {fg_faint};
+@define-color hairline      {p['hairline']};
+@define-color border_strong {p['border_strong']};
+@define-color highlight     {p['hover']};
+@define-color active_fill   {p['active_fill']};
+@define-color focus_ring    {p['focus']};
+@define-color ok            {p['ok']};
+@define-color warn          {p['warn']};
+@define-color danger        {p['danger']};
+@define-color amber         {p['warn']};
+@define-color rose          {p['danger']};
+@define-color sapphire      {p['info']};
+"""
+
+
+def _render_colors_css(t: dict[str, Any]) -> str:
+    return _render_tokens_css(t)
+
+
+def _render_adw_css(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    a = t["accent"]
+    card = "rgba(255, 255, 255, 0.08)" if t["mode"] != "light" else "rgba(25, 30, 34, 0.05)"
+    if t["mode"] == "high-contrast":
+        card = p["surface_2"]
+    return f"""/* written by prime_tokens.py — loaded by Prime GTK 4 windows */
+@define-color accent_color #{a};
+@define-color accent_bg_color #{a};
+@define-color accent_fg_color {t['on_accent']};
+@define-color window_bg_color {p['surface_1']};
+@define-color window_fg_color {p['ink_1']};
+@define-color view_bg_color {p['surface_1']};
+@define-color view_fg_color {p['ink_1']};
+@define-color headerbar_bg_color {p['surface_1']};
+@define-color headerbar_fg_color {p['ink_1']};
+@define-color headerbar_backdrop_color {p['surface_1']};
+@define-color sidebar_bg_color {p['surface_2']};
+@define-color sidebar_fg_color {p['ink_1']};
+@define-color sidebar_backdrop_color {p['surface_2']};
+@define-color secondary_sidebar_bg_color {p['surface_2']};
+@define-color card_bg_color {card};
+@define-color card_fg_color {p['ink_1']};
+@define-color dialog_bg_color {p['surface_2']};
+@define-color dialog_fg_color {p['ink_1']};
+@define-color popover_bg_color {p['surface_2']};
+@define-color popover_fg_color {p['ink_1']};
+@define-color success_color {p['ok']};
+@define-color warning_color {p['warn']};
+@define-color error_color {p['danger']};
+"""
+
+
+def _render_gtk3_css(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    a = t["accent"]
+    return f"""/* written by prime_tokens.py — loaded by GTK 3 apps */
+@define-color theme_fg_color {p['ink_1']};
+@define-color theme_text_color {p['ink_1']};
+@define-color theme_bg_color {p['surface_1']};
+@define-color theme_base_color {p['surface_2']};
+@define-color theme_selected_bg_color #{a};
+@define-color theme_selected_fg_color {t['on_accent']};
+@define-color borders {p['border_strong']};
+"""
+
+
+def _render_qt_colors(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    a = "#" + t["accent"]
+    def argb(hx: str) -> str:
+        s = hx.strip().lstrip("#")
+        if len(s) == 6:
+            return f"#ff{s}"
+        return "#ff0c0c10"
+    win = argb(p["surface_1"])
+    base = argb(p["surface_2"])
+    alt = argb(p["surface_3"])
+    fg = argb(p["ink_1"])
+    dim = argb(p["ink_2"])
+    acc = argb(a)
+    on_acc = argb(t["on_accent"])
+    active = ", ".join([fg, base, win, alt, win, alt, fg, fg, fg, base, win, win, acc, on_acc, acc, acc, alt, fg, base, fg, dim])
+    return f"""[ColorScheme]
+active_colors={active}
+disabled_colors={active}
+inactive_colors={active}
+"""
+
+
+def _render_tokens_rasi(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    r, g, b = t["accent_rgb"]
+    d = t["density_tokens"]
+    return f"""/* written by prime_tokens.py */
+* {{
+    bg-base:       {t['surfaces']['card_bg']};
+    bg-input:      {p['hover']};
+    bg-selected:   rgba({r}, {g}, {b}, 0.22);
+    hairline:      {p['hairline']};
+    border-strong: {p['border_strong']};
+    border-focus:  rgba({r}, {g}, {b}, 0.55);
+    fg-primary:    {p['ink_1']};
+    fg-secondary:  {p['ink_2']};
+    fg-accent:     #{t['accent']};
+    radius-card:   {d['radius_lg']}px;
+    radius-input:  {d['radius_md']}px;
+    radius-row:    {d['radius_md']}px;
+}}
+"""
+
+
+def _render_colors_rasi(t: dict[str, Any]) -> str:
+    r, g, b = t["accent_rgb"]
+    return f"""/* written by prime_tokens.py */
+* {{
+    fg-accent:    #{t['accent']};
+    bg-selected:  rgba({r}, {g}, {b}, 0.22);
+    border-focus: rgba({r}, {g}, {b}, 0.50);
+}}
+"""
+
+
+def _render_fonts_rasi(t: dict[str, Any]) -> str:
+    f = t["fonts"]
+    return f"""/* written by prime_tokens.py from text size ({t['text_size']}) */
+* {{
+    prime-font-s:        "Inter {f['s']}";
+    prime-font-m:        "Inter Medium {f['m']}";
+    prime-font-body:     "Inter {f['body']}";
+    prime-font-body-m:   "Inter Medium {f['body']}";
+    prime-font-l:        "Inter {f['l']}";
+    prime-font-l-bold:   "Inter Bold {f['l']}";
+    prime-font-xl:       "Inter {f['xl']}";
+    prime-font-xl-bold:  "Inter Bold {f['xl']}";
+    prime-font-mono-s:   "JetBrainsMono Nerd Font {f['mono_s']}";
+}}
+"""
+
+
+def _render_hyprland_conf(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    a = t["accent"]
+    lines = [
+        f"# written by prime_tokens.py ({t['mode']} · {t['density']})",
+        f"$accent = rgb({a})",
+        f"$accent_border = rgba({a}66)",
+        f"$inactive_border = {hex_to_hypr_rgba('#ffffff' if t['mode'] != 'light' else '#191e22', 0.28 if t['mode'] == 'high-contrast' else 0.10)}",
+        f"$bar_bg = {hex_to_hypr_rgba(p['surface_0'], 0.95)}",
+        f"$bar_fg = rgb({p['ink_1'].lstrip('#')})",
+        f"$bar_inactive = {hex_to_hypr_rgba(p['ink_2'], 0.65)}",
+        f"$gaps_in = {t['gaps_in']}",
+        f"$gaps_out = {t['gaps_out']}",
+        f"$rounding = {t['rounding']}",
+        f"$border_size = {t['border_size']}",
+        f"$shadow_color = {hex_to_hypr_rgba('#000000', 0.34 if t['mode'] != 'light' else 0.16)}",
+        f"$shadow_inactive = {hex_to_hypr_rgba('#000000', 0.15 if t['mode'] != 'light' else 0.08)}",
+        f"$blur_enabled = {'true' if t['blur_enabled'] else 'false'}",
+        f"$blur_size = {t['blur_size']}",
+        f"$blur_passes = {t['blur_passes']}",
+        f"$anim_enabled = {'yes' if t['anim_enabled'] else 'no'}",
+        f"$prime_titlebar_text = {t['fonts']['titlebar_px']}",
+        f"$prime_cursor_size = {t['cursor_size']}",
+    ]
+    if t["window_layout"] != "tidy":
+        lines += [
+            "# window layout: free — Settings → Appearance → Window layout switches to tidy (tiled)",
+            "windowrule = float on, match:class .*",
+            "windowrule = center on, match:class .*",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _render_hyprlock_conf(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    f = t["fonts"]
+    r, g, b = t["accent_rgb"]
+    return f"""# written by prime_tokens.py
+$wallpaper = {t['wallpaper']}
+$accent = rgb({r}, {g}, {b})
+$surface_0 = rgb({p['surface_0'].lstrip('#')})
+$surface_1 = rgb({p['surface_1'].lstrip('#')})
+$ink_1 = rgb({p['ink_1'].lstrip('#')})
+$ink_2 = rgb({p['ink_2'].lstrip('#')})
+$warn = rgb({p['warn'].lstrip('#')})
+$danger = rgb({p['danger'].lstrip('#')})
+$prime_font_clock = {f['lock_clock']}
+$prime_font_date = {f['lock_date']}
+$prime_font_name = {f['lock_name']}
+$prime_font_hint = {f['lock_hint']}
+"""
+
+
+def _render_hyprpaper_conf(t: dict[str, Any]) -> str:
+    return f"""# written by prime_tokens.py
+splash = false
+wallpaper {{
+    monitor =
+    path = {t['wallpaper']}
+    fit_mode = cover
+}}
+"""
+
+
+def _render_kitty_conf(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    is_light = t["mode"] == "light"
+    bg_op = "0.96" if is_light or t["mode"] == "high-contrast" else "0.94"
+    ansi = (
+        """color0   #eceff2
+color8   #687279
+color1   #ae2c36
+color9   #dc2626
+color2   #087553
+color10  #059669
+color3   #875000
+color11  #b45309
+color4   #005da3
+color12  #0284c7
+color5   #7e22ce
+color13  #9333ea
+color6   #0f766e
+color14  #0d9488
+color7   #191e22
+color15  #0a0a0e"""
+        if is_light
+        else """color0   #14141a
+color8   #7a7a84
+color1   #f87171
+color9   #fca5a5
+color2   #34d399
+color10  #6ee7b7
+color3   #fbbf24
+color11  #fde047
+color4   #60a5fa
+color12  #93c5fd
+color5   #c084fc
+color13  #d8b4fe
+color6   #2dd4bf
+color14  #5eead4
+color7   #e4e4e7
+color15  #fafafa"""
+    )
+    return f"""# written by prime_tokens.py ({t['mode']})
+foreground              {p['ink_1']}
+background              {p['surface_0']}
+background_opacity      {bg_op}
+selection_foreground    {t['on_accent']}
+selection_background    #{t['accent']}
+cursor                  #{t['accent']}
+url_color               #{t['accent']}
+active_tab_background   #{t['accent']}
+active_tab_foreground   {t['on_accent']}
+inactive_tab_foreground {p['ink_2']}
+inactive_tab_background {p['surface_2']}
+tab_bar_background      {p['surface_0']}
+active_border_color     #{t['accent']}
+inactive_border_color   {p['surface_2']}
+{ansi}
+font_size               {t['fonts']['kitty_pt']}
+shell                   "{t['layer']}/bin/prime-terminal-shell"
+"""
+
+
+def _render_dock_css(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    d = t["density_tokens"]
+    r, g, b = t["accent_rgb"]
+    ms = 0 if t["reduce_motion"] else t["motion"]["fast_ms"]
+    return f"""/* written by prime_tokens.py — the dock at the bottom of the screen */
+@import url("file://{t['home']}/.config/prime/theme/tokens.css");
+window {{ background: transparent; }}
+#box {{
+    background-color: {t['surfaces']['dock_bg']};
+    border: 1px solid {p['hairline']};
+    border-radius: {d['radius_xl']}px;
+    padding: 8px;
+    box-shadow: {t['elevation']['shadow_card_css']};
+}}
+button, image {{ background: none; border-style: none; box-shadow: none; }}
+button {{
+    padding: 4px;
+    margin: 0 4px;
+    border-radius: {d['radius_md']}px;
+    color: {p['ink_1']};
+    font-size: 0.9375rem;
+    transition: background-color {ms}ms cubic-bezier(.2, .8, .3, 1),
+                box-shadow {ms}ms cubic-bezier(.2, .8, .3, 1);
+}}
+button:hover {{
+    background-color: {p['hover']};
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}}
+button:focus-visible, button:focus {{
+    box-shadow: inset 0 0 0 2px rgba({r}, {g}, {b}, 0.85);
+}}
+#active {{
+    border-bottom: 3px solid rgba({r}, {g}, {b}, 0.90);
+    border-radius: {d['radius_md']}px {d['radius_md']}px {d['radius_sm']}px {d['radius_sm']}px;
+}}
+"""
+
+
+def _render_swayosd_css(t: dict[str, Any]) -> str:
+    p = t["palette"]
+    d = t["density_tokens"]
+    return f"""/* written by prime_tokens.py — on-screen display popups */
+@import url("file://{t['home']}/.config/prime/theme/tokens.css");
+window#osd {{
+    border-radius: {d['radius_lg']}px;
+    border: 1px solid {p['hairline']};
+    background-color: {t['surfaces']['card_bg']};
+}}
+window#osd #container {{
+    margin: 12px 16px;
+}}
+window#osd image,
+window#osd label {{
+    color: {p['ink_1']};
+    font-family: "Inter", "JetBrainsMono Nerd Font Propo", sans-serif;
+    font-size: 0.9375rem;
+}}
+window#osd progressbar trough {{
+    min-height: 8px;
+    border-radius: 99px;
+    background-color: {p['hover']};
+}}
+window#osd progressbar progress {{
+    min-height: 8px;
+    border-radius: 99px;
+    background-color: #{t['accent']};
+}}
+"""
+
+
+def _render_swaync_css(t: dict[str, Any]) -> str:
+    out_dir = Path(t["home"]) / ".config/prime/theme"
+    layer_dir = Path(t["layer"])
+    lines = [
+        f'@import url("file://{out_dir}/tokens.css");',
+        f'@import url("file://{layer_dir}/default/swaync/style.css");',
+    ]
+    user_css = Path(t["home"]) / ".config/swaync/user.css"
+    if user_css.is_file():
+        lines.append(f'@import url("file://{user_css}");')
+    return "\n".join(lines) + "\n"
+
+
+def generate_all(home: str | Path | None = None, layer: str | Path | None = None) -> dict[str, Any]:
+    """Compile and atomically write all theme files under ~/.config/prime/theme/."""
+    t = load_tokens(home=home, layer=layer)
+    home_p = Path(t["home"])
+    out = home_p / ".config/prime/theme"
+    out.mkdir(parents=True, exist_ok=True)
+    lock_path = home_p / ".config/prime/theme.generate.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        _atomic_write(out / "tokens.css", _render_tokens_css(t))
+        _atomic_write(out / "colors.css", _render_colors_css(t))
+        _atomic_write(out / "adw.css", _render_adw_css(t))
+        _atomic_write(out / "gtk3.css", _render_gtk3_css(t))
+        _atomic_write(out / "qt-colors.conf", _render_qt_colors(t))
+        _atomic_write(out / "tokens.rasi", _render_tokens_rasi(t))
+        _atomic_write(out / "colors.rasi", _render_colors_rasi(t))
+        _atomic_write(out / "fonts.rasi", _render_fonts_rasi(t))
+        _atomic_write(out / "hyprland.conf", _render_hyprland_conf(t))
+        _atomic_write(out / "hyprlock.conf", _render_hyprlock_conf(t))
+        _atomic_write(out / "hyprpaper.conf", _render_hyprpaper_conf(t))
+        _atomic_write(out / "kitty.conf", _render_kitty_conf(t))
+        _atomic_write(out / "dock.css", _render_dock_css(t))
+        _atomic_write(out / "swayosd.css", _render_swayosd_css(t))
+        _atomic_write(out / "swaync.css", _render_swaync_css(t))
+        _atomic_write(out / "resolved.json", json.dumps(t, indent=2) + "\n")
+
+        # Keep GTK3 & GTK4 settings.ini aligned atomically
+        p = t["palette"]
+        prefer_dark = "0" if t["mode"] == "light" else "1"
+        anim_ini = "0" if t["reduce_motion"] else "1"
+        ini_updates = {
+            "gtk-font-name": f"Inter {t['fonts']['ui_pt']}",
+            "gtk-application-prefer-dark-theme": prefer_dark,
+            "gtk-theme-name": p["gtk_theme"],
+            "gtk-icon-theme-name": p["icon_theme"],
+            "gtk-enable-animations": anim_ini,
+        }
+        _update_ini_key(home_p / ".config/gtk-3.0/settings.ini", "Settings", ini_updates)
+        _update_ini_key(home_p / ".config/gtk-4.0/settings.ini", "Settings", ini_updates)
+
+        # Keep qt5ct/qt6ct colors synced if those dirs are configured
+        for qdir in ("qt5ct/colors", "qt6ct/colors"):
+            qp = home_p / ".config" / qdir / "prime.conf"
+            if (home_p / ".config" / qdir.split("/")[0]).is_dir():
+                _atomic_write(qp, _render_qt_colors(t))
+
+    return t
+
+
+def _focus_ring_css(tokens: dict[str, Any]) -> str:
+    p = tokens["palette"]
+    return f"""
+*:focus-visible {{
+    outline: 2px solid {p['focus']};
+    outline-offset: 2px;
+}}
+"""
+
+
+def apply_gtk4_theme(app_css: str = "", watch: bool = False, home: str | Path | None = None) -> dict[str, Any]:
+    """Apply active Prime tokens to a GTK4 / Libadwaita application safely."""
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, Gtk
+
+    tokens = load_tokens(home=home)
+    display = Gdk.Display.get_default()
+    sm = Adw.StyleManager.get_default()
+    if tokens["mode"] == "light":
+        sm.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+    else:
+        sm.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+
+    if display is None:
+        return tokens
+
+    settings = Gtk.Settings.get_for_display(display)
+    if settings is not None:
+        settings.set_property("gtk-enable-animations", not tokens["reduce_motion"])
+
+    out_dir = Path(tokens["home"]) / ".config/prime/theme"
+    providers: list[Gtk.CssProvider] = []
+
+    def _load_css_file(p: Path, prio: int) -> Gtk.CssProvider:
+        prov = Gtk.CssProvider()
+        if p.is_file():
+            try:
+                prov.load_from_path(str(p))
+            except Exception:
+                pass
+        Gtk.StyleContext.add_provider_for_display(display, prov, prio)
+        return prov
+
+    adw_prov = _load_css_file(out_dir / "adw.css", Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    tok_prov = _load_css_file(out_dir / "tokens.css", Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    providers.extend([adw_prov, tok_prov])
+
+    if app_css:
+        extra = Gtk.CssProvider()
+        full_css = app_css + _focus_ring_css(tokens)
+        if hasattr(extra, "load_from_string"):
+            extra.load_from_string(full_css)
+        else:
+            extra.load_from_data(full_css.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(display, extra, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        providers.append(extra)
+
+    if watch and (out_dir / "adw.css").is_file():
+        monitor = Gio.File.new_for_path(str(out_dir / "adw.css")).monitor_file(Gio.FileMonitorFlags.NONE, None)
+
+        def _on_change(_mon, _f, _other, event):
+            if event in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.MOVED_IN):
+                fresh = load_tokens(home=home)
+                sm.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if fresh["mode"] == "light" else Adw.ColorScheme.FORCE_DARK)
+                if settings is not None:
+                    settings.set_property("gtk-enable-animations", not fresh["reduce_motion"])
+                for prov, fname in ((adw_prov, "adw.css"), (tok_prov, "tokens.css")):
+                    fp = out_dir / fname
+                    if fp.is_file():
+                        try:
+                            prov.load_from_path(str(fp))
+                        except Exception:
+                            pass
+
+        monitor.connect("changed", _on_change)
+        # Anchor monitor lifetime on the display object
+        setattr(display, "_prime_theme_monitor", monitor)
+
+    setattr(display, "_prime_theme_providers", providers)
+    return tokens
+
+
+def apply_gtk3_theme(app_css: str = "", home: str | Path | None = None) -> dict[str, Any]:
+    """Apply active Prime tokens to a GTK3 application safely."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    tokens = load_tokens(home=home)
+    screen = Gdk.Screen.get_default()
+    if screen is None:
+        return tokens
+
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        settings.set_property("gtk-application-prefer-dark-theme", tokens["mode"] != "light")
+        settings.set_property("gtk-enable-animations", not tokens["reduce_motion"])
+
+    out_dir = Path(tokens["home"]) / ".config/prime/theme"
+    tok_path = out_dir / "tokens.css"
+    if tok_path.is_file():
+        tok_prov = Gtk.CssProvider()
+        try:
+            tok_prov.load_from_path(str(tok_path))
+            Gtk.StyleContext.add_provider_for_screen(screen, tok_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        except Exception:
+            pass
+
+    if app_css:
+        extra = Gtk.CssProvider()
+        extra.load_from_data((app_css + _focus_ring_css(tokens)).encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(screen, extra, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+    return tokens
+
+
+def check_contrast() -> int:
+    """Verify every built-in accent across all modes passes WCAG contrast floors."""
+    raw = json.loads((LAYER / "default/tokens.json").read_text(encoding="utf-8"))
+    accents = raw["meta"]["accents"]
+    modes = raw["modes"]
+    failures = 0
+    for mode_name, pal in modes.items():
+        bg = pal["surface_1"]
+        min_c = float(pal.get("accent_min_contrast", 4.5))
+        for name, hx in accents.items():
+            adapted, on_acc = adapt_accent(hx, bg, min_ratio=min_c, prefer_dark_fg=(mode_name == "dark"))
+            r_bg = contrast_ratio(adapted, bg)
+            r_fg = contrast_ratio(adapted, on_acc)
+            if r_bg < min_c or r_fg < 4.5:
+                print(f"FAIL {mode_name}/{name}: #{adapted} vs bg={r_bg:.2f} (need {min_c}), vs on_accent={r_fg:.2f}", file=sys.stderr)
+                failures += 1
+        # Check semantic ink tokens against surface_1 and surface_2
+        for ink_key in ("ink_1", "ink_2"):
+            for surf_key in ("surface_1", "surface_2"):
+                r_ink = contrast_ratio(pal[ink_key], pal[surf_key])
+                if r_ink < 4.5:
+                    print(f"FAIL {mode_name}/{ink_key} on {surf_key}: {r_ink:.2f}", file=sys.stderr)
+                    failures += 1
+    if failures == 0:
+        print(f"OK: {len(accents)} accents x {len(modes)} modes + semantic inks passed WCAG contrast")
+    return 1 if failures else 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Prime Linux Design Token Compiler")
+    ap.add_argument("--generate", action="store_true", help="Write all theme files")
+    ap.add_argument("--resolved", action="store_true", help="Print resolved tokens JSON")
+    ap.add_argument("--check-contrast", action="store_true", help="Verify WCAG contrast matrix")
+    ap.add_argument("--home", default=None, help="Override HOME directory")
+    ap.add_argument("--layer", default=None, help="Override layer directory")
+    args = ap.parse_args(argv)
+    if args.check_contrast:
+        return check_contrast()
+    if args.generate:
+        generate_all(home=args.home, layer=args.layer)
+        return 0
+    if args.resolved:
+        print(json.dumps(load_tokens(home=args.home, layer=args.layer), indent=2))
+        return 0
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -17,15 +17,22 @@ set -u
 # 0.57+ reads Lua. Asked once per Hyprland instance: the bar calls this on every
 # scroll, and `hyprctl version` is a round trip.
 is_lua() {
-  local cache="${XDG_RUNTIME_DIR:-/tmp}/prime-hypr-lua.${HYPRLAND_INSTANCE_SIGNATURE:-none}"
-  if [ ! -s "$cache" ]; then
-    local tag major minor
-    tag="$(hyprctl version -j 2>/dev/null | jq -r '.tag // empty' 2>/dev/null)"
-    tag="${tag#v}"; major="${tag%%.*}"; minor="${tag#*.}"; minor="${minor%%.*}"
-    case "$major$minor" in *[!0-9]*|"") return 1 ;; esac       # unknown: assume classic
-    if [ "$major" -gt 0 ] || [ "$minor" -ge 57 ]; then echo 1 > "$cache"; else echo 0 > "$cache"; fi
+  local sig="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+  local cache=""
+  if [ -n "$sig" ]; then
+    cache="${XDG_RUNTIME_DIR:-/tmp}/prime-hypr-lua.$sig"
+    if [ -s "$cache" ]; then
+      [ "$(cat "$cache")" = 1 ]
+      return
+    fi
   fi
-  [ "$(cat "$cache")" = 1 ]
+  local tag major minor res=0
+  tag="$(hyprctl version -j 2>/dev/null | jq -r '.tag // empty' 2>/dev/null)"
+  tag="${tag#v}"; major="${tag%%.*}"; minor="${tag#*.}"; minor="${minor%%.*}"
+  case "$major$minor" in *[!0-9]*|"") return 1 ;; esac       # unknown: assume classic
+  if [ "$major" -gt 0 ] || [ "$minor" -ge 57 ]; then res=1; fi
+  [ -n "$cache" ] && echo "$res" > "$cache"
+  [ "$res" = 1 ]
 }
 
 # A Lua long string, so quotes and backslashes in commands pass through untouched.

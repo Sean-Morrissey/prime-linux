@@ -1,16 +1,40 @@
 #!/usr/bin/env bash
 # prime:summary=Reduce motion on/off (animations and frosted blur)
-# Reduce motion on/off for this session: toggles both window animations and the
-# frosted blur (blur is the common vestibular trigger).
+# Reduce motion on/off: persists across restarts and toggles both window
+# animations and frosted blur (blur is a common vestibular trigger).
+set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 HYPR="$BIN/prime-hypr"
-# Hyprland 0.57 reports this option as "bool"; older versions as "int"
-if [ "$(hyprctl getoption animations:enabled -j | jq '.int // (if .bool then 1 else 0 end)')" = 1 ]; then
-    "$HYPR" keyword animations:enabled false >/dev/null
-    "$HYPR" keyword decoration:blur:enabled false >/dev/null
+CFG_HYPR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf"
+SETTINGS_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/prime/settings.json"
+
+cur_anim=""
+if raw_opt="$(hyprctl getoption animations:enabled -j 2>/dev/null)"; then
+    cur_anim="$(printf '%s' "$raw_opt" | jq -r '.int // (if .bool then 1 else 0 end)' 2>/dev/null || true)"
+fi
+if [ -z "$cur_anim" ] && [ -f "$SETTINGS_JSON" ]; then
+    rm_state="$(jq -r '.settings.reduce_motion // "off"' "$SETTINGS_JSON" 2>/dev/null || echo off)"
+    [ "$rm_state" = on ] && cur_anim=0 || cur_anim=1
+fi
+[ -n "$cur_anim" ] || cur_anim=1
+
+want_reduce="on"
+[ "$cur_anim" = 0 ] && want_reduce="off"
+case "${1:-}" in
+    on|true|1)  want_reduce="on" ;;
+    off|false|0) want_reduce="off" ;;
+esac
+
+if [ -f "$CFG_HYPR" ]; then
+    "$BIN/prime-settings" run change_setting "{\"setting\":\"reduce_motion\",\"value\":\"$want_reduce\"}" >/dev/null 2>&1 || true
+fi
+
+if [ "$want_reduce" = "on" ]; then
+    "$HYPR" keyword animations:enabled false >/dev/null 2>&1 || true
+    "$HYPR" keyword decoration:blur:enabled false >/dev/null 2>&1 || true
     "$BIN/prime-notify" -T 3000 -t "Reduce motion on" -b "Window animations and frosted blur are off." -a "$BIN/prime-system-settings --page accessibility"
 else
-    "$HYPR" keyword animations:enabled true >/dev/null
-    "$HYPR" keyword decoration:blur:enabled true >/dev/null
+    "$HYPR" keyword animations:enabled true >/dev/null 2>&1 || true
+    "$HYPR" keyword decoration:blur:enabled true >/dev/null 2>&1 || true
     "$BIN/prime-notify" -T 3000 -t "Motion back on" -b "Window animations and frosted blur are back on." -a "$BIN/prime-system-settings --page accessibility"
 fi

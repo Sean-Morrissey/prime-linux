@@ -17,26 +17,37 @@ ROW_OFF="󰖪  Turn Wi-Fi off"
 ROW_RESCAN="󰑓  Look for networks again"
 ROW_ADVANCED="󰒓  Network settings (wired, VPN, hidden networks)"
 
-strength() {  # signal % → a word
-    if   [ "$1" -ge 70 ]; then echo "strong"
-    elif [ "$1" -ge 45 ]; then echo "good"
-    elif [ "$1" -ge 25 ]; then echo "weak"
-    else echo "very weak"; fi
-}
-
 rows() {
     if [ "$(nmcli -t -f WIFI radio 2>/dev/null)" != enabled ]; then
         echo "$ROW_ON"; return
     fi
-    # IN-USE:SSID:SIGNAL:SECURITY, strongest first, each network once
-    nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
-        awk -F: '$2 != "" && !seen[$2]++' | sort -t: -k3,3nr |
-        while IFS=: read -r used ssid signal sec; do
-            state=""; [ "$used" = "*" ] && state="connected · "
-            lock="open"; [ -n "$sec" ] && [ "$sec" != "--" ] && lock="secured"
-            printf '%s  %s\t%s%s signal · %s\n' "$([ "$used" = "*" ] && echo "󰄬" || echo "󰤨")" "$ssid" \
-                "$state" "$(strength "${signal:-0}")" "$lock"
-        done
+    # Put SSID last and unescape nmcli terse colons (\:) safely.
+    nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list 2>/dev/null | python3 -c '
+import re, sys
+seen = set()
+items = []
+for raw in sys.stdin:
+    raw = raw.rstrip("\n")
+    parts = [re.sub(r"\\(.)", r"\1", p) for p in re.split(r"(?<!\\):", raw, maxsplit=3)]
+    if len(parts) < 4:
+        continue
+    used, sig, sec, ssid = parts
+    if not ssid or ssid in seen:
+        continue
+    seen.add(ssid)
+    try:
+        s = int(sig)
+    except ValueError:
+        s = 0
+    items.append((s, used == "*", ssid, sec))
+items.sort(key=lambda r: r[0], reverse=True)
+for s, is_used, ssid, sec in items:
+    word = "strong" if s >= 70 else "good" if s >= 45 else "weak" if s >= 25 else "very weak"
+    state = "connected · " if is_used else ""
+    lock = "secured" if sec and sec != "--" else "open"
+    icon = "󰄬" if is_used else "󰤨"
+    print(f"{icon}  {ssid}\t{state}{word} signal · {lock}")
+'
     echo "$ROW_RESCAN"
     echo "$ROW_OFF"
     command -v nm-connection-editor >/dev/null && echo "$ROW_ADVANCED"
@@ -66,11 +77,14 @@ case "$pick" in
         if [[ "$pick" == *"secured"* ]]; then
             pass="$(ROFI_HINT="the Wi-Fi password for $ssid  ·  hidden while you type  ·  Esc cancels" \
                     "$BIN/prime-rofi" -dmenu -password -p "󰌾 Password" -theme spotlight < /dev/null)" || exit 0
-            out="$(nmcli device wifi connect "$ssid" password "$pass" 2>&1)"
+            # Never pass the Wi-Fi password as a command-line argument.
+            out="$(printf '%s\n' "$pass" | nmcli --ask device wifi connect "$ssid" 2>&1)"
+            rc=$?
         else
             out="$(nmcli device wifi connect "$ssid" 2>&1)"
+            rc=$?
         fi
-        if [ $? = 0 ]; then notify "Connected to $ssid"
+        if [ "$rc" = 0 ]; then notify "Connected to $ssid"
         elif grep -qi "secrets\|password\|802-11-wireless-security" <<<"$out"; then
             nmcli connection delete id "$ssid" >/dev/null 2>&1
             notify "Couldn't join $ssid — the password wasn't accepted. Try again from the Wi-Fi icon."

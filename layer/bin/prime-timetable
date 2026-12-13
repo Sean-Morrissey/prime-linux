@@ -147,7 +147,7 @@ def notify(title: str, body: str) -> None:
         return
     bin_dir = os.path.dirname(os.path.realpath(__file__))
     subprocess.run([os.path.join(bin_dir, "prime-notify"), "-i", "x-office-calendar", "-t", title, "-b", body,
-                    "-a", os.path.join(bin_dir, "prime-system-settings") + " --page datetime"],
+                    "-a", os.path.join(bin_dir, "prime-timetable")],
                    capture_output=True, timeout=10)
 
 
@@ -338,12 +338,10 @@ def gui(screenshot: str = "") -> int:
                           flags=Gio.ApplicationFlags.NON_UNIQUE if screenshot else Gio.ApplicationFlags.DEFAULT_FLAGS)
 
     def activate(a):
-        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
-        css = os.path.join(HOME, ".config/prime/theme/adw.css")
-        if os.path.exists(css):
-            p = Gtk.CssProvider()
-            p.load_from_path(css)
-            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        layer = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+        sys.path.insert(0, os.path.join(layer, "lib"))
+        import prime_tokens
+        prime_tokens.apply_gtk4_theme(watch=True)
         w = a.get_active_window() or Win(a)
         w.present()
         if screenshot:

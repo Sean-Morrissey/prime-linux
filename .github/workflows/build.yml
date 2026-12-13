@@ -8,6 +8,8 @@ on:
       - "**.md"
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: true
@@ -20,7 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Shell syntax
         run: |
@@ -56,7 +60,7 @@ jobs:
     # (docs/BUILD-STATE-2026-09-27.md). Building and pushing it on every push,
     # PR and night burns CI minutes and the signing secret for a track nobody
     # ships; keep it reachable by hand (workflow_dispatch) without the noise.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: supervisor-tests
     runs-on: ubuntu-latest
     permissions:
@@ -70,7 +74,7 @@ jobs:
           - recipe.yml
     steps:
       - name: Build Custom Image
-        uses: blue-build/github-action@v1.11
+        uses: blue-build/github-action@24d146df25adc2cf579e918efe2d9bff6adea408 # v1.11
         with:
           recipe: ${{ matrix.recipe }}
           cosign_private_key: ${{ secrets.SIGNING_SECRET }}

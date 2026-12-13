@@ -46,7 +46,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      id-token: write
 
     steps:
       - name: Prepare environment
@@ -69,6 +68,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The repo (and therefore the image) is private, so the builder has to
       # authenticate before it can pull or it fails with a 401. The builder runs

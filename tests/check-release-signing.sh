@@ -42,11 +42,22 @@ ck "after a good update the computer still trusts only the old key" \
 git -C "$T/inst" switch -q -c main
 ck "other channels (main, edge) follow the branch unsigned" "bash $V $T/inst \$(git -C $T/inst rev-parse origin/stable) | grep -q 'not checked'"
 ck "…unless PRIME_REQUIRE_SIGNED=1"                      "! PRIME_REQUIRE_SIGNED=1 bash $V $T/inst \$(git -C $T/inst rev-parse origin/stable)"
-git -C "$T/inst" switch -q stable; : > "$T/inst/$KEYS"
-ck "no key published yet: allowed, and it says so"       "bash $V $T/inst \$(target) | grep -q 'no release key'"
+ck "mandatory verification refuses a missing key" "! PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS=$T/missing bash $V $T/inst v2"
+git -C "$T/inst" switch -q -c stable-managed
+ck "managed accepts a trusted release" "bash $V $T/inst v2"
+ck "managed rejects an unsigned release" "! bash $V $T/inst v4"
+git -C "$T/inst" switch -q --detach
+ck "detached checkout still requires verification" "! bash $V $T/inst v4"
+git -C "$T/inst" switch -q stable
+git -C "$T/inst" tag renamed v2^{}
+git -C "$T/inst" update-ref refs/tags/v9 "$(git -C "$T/inst" rev-parse refs/tags/v2)"
+git -C "$T/inst" tag -d v2 >/dev/null
+ck "tag name must match the signed name" "! bash $V $T/inst renamed"
+: > "$T/inst/$KEYS"
+ck "stable refuses an empty key file" "! bash $V $T/inst v1"
 printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\nnope\n' > "$T/inst/$KEYS"
 ck "a damaged key file refuses, never allows"            "! bash $V $T/inst \$(target)"
-ck "the shipped key file is empty or real keys"          "[ ! -s $REPO/$KEYS ] || grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
+ck "the shipped key file contains a public key"          "grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
 ck "nothing extra to install (no SSH server, no new package)" "! grep -qxE 'openssh|gnupg' $REPO/os/arch/packages.txt"
 ck "prime-update checks before it moves"                 "grep -q 'prime-release-verify' $REPO/layer/bin/prime-update && ! grep -q 'pull --ff-only' $REPO/layer/bin/prime-update"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

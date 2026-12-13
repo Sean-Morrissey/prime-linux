@@ -67,16 +67,15 @@ All of these, on the commit being tagged:
 ## Cutting a release
 
 ```bash
-git switch main && git pull
-# 1. tests (above)
-# 2. changelog: add a section at the top of CHANGELOG.md
-#    ## v2026.10.0 — 2026-10-15
-#    ### New   ### Fixed   ### Changed (what users notice; one line each)
-#    ### Upgrading — anything a migration does, in plain words
-git tag -a v2026.10.0 -F <(sed -n '/^## v2026.10.0/,/^## v/p' CHANGELOG.md | sed '$d')
-git switch stable && git merge --ff-only v2026.10.0
-git push origin main stable v2026.10.0
+# Merge the changelog and code through a reviewed pull request first.
+git switch main && git pull --ff-only
+# Run the release tests above on the exact commit to publish.
+tools/release-sign.sh v2026.10.0
+git push --atomic origin refs/tags/v2026.10.0 'refs/tags/v2026.10.0^{}:refs/heads/stable'
 ```
+
+Use a new version for corrections. Published version tags cannot be moved
+or deleted under the release rules.
 
 Hotfix: branch from the tag, fix, tag `v2026.10.1`, fast-forward `stable`, merge
 back into `main`.
@@ -120,7 +119,7 @@ Release tags are signed with GnuPG (`git tag -s`). GnuPG is already on every
 Arch/CachyOS machine — pacman itself uses it — so checking needs nothing extra
 (in particular, no SSH package: Prime never installs an SSH server).
 
-- **What is checked.** On the `stable` channel `prime-update` fetches, then runs
+- **What is checked.** On `stable`, `stable-managed` and detached checkouts, `prime-update` fetches, then runs
   `layer/bin/prime-release-verify` before moving: the new version must be a
   commit carrying a `v*` tag signed by a key in
   `layer/system/release/release-keys.asc` — **the copy already on that
@@ -136,25 +135,17 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   the README and the release notes so a careful installer can compare.
 - **Other channels.** `main`, `edge` and feature branches are for testers and
   follow the branch unsigned (`PRIME_REQUIRE_SIGNED=1` checks them too).
-- **Before the first key.** `release-keys.asc` ships empty; until a key is added
-  nothing can be checked, updates are allowed, and the verifier says so. **Make
-  the key before the repository goes public**, so the first public installs
-  already pin it.
+- **Missing keys.** Required verification stops if the installed public key is
+  missing, empty or unreadable. Restore it from a previously trusted backup
+  and check its fingerprint independently before retrying. Never use the
+  incoming update as its own trust anchor. A release must carry the original
+  signed tag name and point directly to the requested commit.
 
-Owner, once:
-
-```bash
-tools/release-sign.sh --new-key          # ed25519 signing key (passphrase!) → release-keys.asc
-git add layer/system/release/release-keys.asc && git commit -m "release: Prime's release key" && git push
-gpg --export-secret-keys --armor > prime-release-secret.asc   # → offline backup, then delete this file
-```
-
-Every release afterwards (replaces the plain `git tag` in "Cutting a release"):
-
-```bash
-tools/release-sign.sh v2026.10.0         # signs with the CHANGELOG notes, then checks it like computers will
-git push origin v2026.10.0 && git switch stable && git merge --ff-only v2026.10.0 && git push origin stable
-```
+For a new distribution only, initialize signing with
+`tools/release-sign.sh --new-key` and protect the key with a passphrase.
+Back up the specific signing key in encrypted offline storage outside the
+checkout and test recovery. Only the public key belongs in the repository.
+Existing installations must follow the rotation process below.
 
 Rotating the key: add the new public key to `release-keys.asc` in a release
 signed by the old one; drop the old key one release later.

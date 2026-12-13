@@ -24,11 +24,13 @@ jobs:
     name: Desktop layer tests (no install)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q shellcheck jq lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
+          sudo apt-get install -y -q shellcheck jq python3-yaml lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
             gir1.2-gtk-4.0 gir1.2-adw-1 \
             papirus-icon-theme
           mkdir -p "$HOME/.local/bin" && ln -sf "$(command -v fdfind)" "$HOME/.local/bin/fd"
@@ -65,12 +67,14 @@ jobs:
         run: bash backends/arch/test-system-update.sh
       - name: Owner's machine leaks
         env:
-          PRIME_AUTHOR_RE: ${{ secrets.PRIME_AUTHOR_RE }}   # the owner's name/handles, kept out of the public repo
+          PRIME_AUTHOR_RE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.PRIME_AUTHOR_RE || '' }}   # the owner's name/handles, kept out of the public repo
         run: bash tests/check-portable.sh
       - name: Update everything on a private-repo install without a GitHub login
         run: bash tests/check-update-private.sh
       - name: Never back to an old version (old clone, restarted history)
         run: bash tests/check-no-rewind.sh
+      - name: Check workflow pins and token permissions
+        run: /usr/bin/python3 tests/check-workflow-security.py
       - name: Updates on stable must be signed releases
         run: bash tests/check-release-signing.sh
       - name: hardware.conf picks the GPU that runs the desktop
@@ -97,7 +101,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: install.sh as a new user, checks, prime-uninstall
         run: bash tests/install-in-container.sh
 
@@ -107,7 +113,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: KVM and QEMU
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -118,7 +126,7 @@ jobs:
       - name: Newest CachyOS ISO name
         id: iso
         run: echo "latest=$(curl -fsSL https://mirror.cachyos.org/ISO/desktop/ | grep -oE 'href=\"[0-9]{6}/\"' | grep -oE '[0-9]{6}' | sort -n | tail -1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: tests/vm/.work/cachyos-desktop-linux-*.iso*
           key: cachyos-iso-${{ steps.iso.outputs.latest }}
@@ -131,7 +139,7 @@ jobs:
           bash tests/vm/run.sh all
       - name: Logs and screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vm-test
           path: |

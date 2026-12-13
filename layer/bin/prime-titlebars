@@ -13,8 +13,8 @@
 # installer — usually run from another desktop — leaves this to the first login.
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
-LOG="$HOME/.cache/prime-hyprpm.log"; mkdir -p "$HOME/.cache"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
+LOG="$STATE_DIR/hyprpm.log"; mkdir -p "$STATE_DIR"
 LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
 REPO_URL="https://github.com/hyprwm/hyprland-plugins"
 note() { notify-send -a Prime -t "${3:-5000}" "$1" "${2:-}" >/dev/null 2>&1 || true; }
@@ -41,11 +41,15 @@ matching_plugin_tag() {
     [ -n "$ver" ] || return 1
     major_minor="${ver%.*}"
     tags="$(git ls-remote --tags "$REPO_URL" 'refs/tags/v*' 2>/dev/null \
-        | awk '{print $2}' | sed 's|refs/tags/||; s/\^{}//' | sort -uV)"
+        | awk '{print $2}' | sed 's|refs/tags/||; s/\^{}//' | sort -u | sort -V)"
     [ -n "$tags" ] || return 1
     tag="$(printf '%s\n' "$tags" | grep -E "^v${major_minor//./\\.}(\\.|$)" | tail -1)"
     if [ -z "$tag" ]; then
-        tag="$(printf '%s\n' "$tags" | awk -v hv="v$ver" '$0 <= hv {best=$0} END {print best}')"
+        if printf '%s\n' "$tags" | grep -Fxq "v$ver"; then
+            tag="v$ver"
+        else
+            tag="$(printf '%s\n%s\n' "$tags" "v$ver" | sort -V | awk -v hv="v$ver" '$0 == hv {exit} {best=$0} END {print best}')"
+        fi
     fi
     [ -n "$tag" ] && printf '%s\n' "$tag"
 }

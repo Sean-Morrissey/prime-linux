@@ -48,8 +48,39 @@ local function split_n(s, n)
 end
 
 local function split_all(s)
-  local out = {}
-  for part in (s .. ","):gmatch("(.-),") do out[#out + 1] = trim(part) end
+  local out, cur = {}, {}
+  local quote = nil
+  local paren, bracket, brace = 0, 0, 0
+  local i, n = 1, #s
+  while i <= n do
+    local c = s:sub(i, i)
+    if c == "\\" and i < n then
+      cur[#cur + 1] = s:sub(i, i + 1)
+      i = i + 2
+    elseif quote then
+      cur[#cur + 1] = c
+      if c == quote then quote = nil end
+      i = i + 1
+    else
+      if c == '"' or c == "'" then
+        quote = c
+        cur[#cur + 1] = c
+      elseif c == "(" then paren = paren + 1; cur[#cur + 1] = c
+      elseif c == ")" then if paren > 0 then paren = paren - 1 end; cur[#cur + 1] = c
+      elseif c == "[" then bracket = bracket + 1; cur[#cur + 1] = c
+      elseif c == "]" then if bracket > 0 then bracket = bracket - 1 end; cur[#cur + 1] = c
+      elseif c == "{" then brace = brace + 1; cur[#cur + 1] = c
+      elseif c == "}" then if brace > 0 then brace = brace - 1 end; cur[#cur + 1] = c
+      elseif c == "," and paren == 0 and bracket == 0 and brace == 0 then
+        out[#out + 1] = trim(table.concat(cur))
+        cur = {}
+      else
+        cur[#cur + 1] = c
+      end
+      i = i + 1
+    end
+  end
+  out[#out + 1] = trim(table.concat(cur))
   return out
 end
 
@@ -122,10 +153,12 @@ local function exec_rules(cmd)
   return rest, t
 end
 
--- Shell commands written for the old hyprctl ("hyprctl dispatch killactive") go
--- through prime-hypr, which speaks both the old and the new syntax.
+-- Shell commands written for the old hyprctl ("hyprctl dispatch killactive",
+-- "hyprctl keyword ...") go through prime-hypr, which speaks both the old and the new syntax.
 function M.fix_cmd(cmd)
-  return (cmd:gsub("hyprctl%s+dispatch%s+", M.bin .. "/prime-hypr dispatch "))
+  local out = cmd:gsub("hyprctl%s+dispatch%s+", M.bin .. "/prime-hypr dispatch ")
+  out = out:gsub("hyprctl%s+keyword%s+", M.bin .. "/prime-hypr keyword ")
+  return out
 end
 
 local D = {}
@@ -268,6 +301,10 @@ end
 -- What each shortcut does, by "modmask:key", so prime-keys can run one from its
 -- list (0.57's `hyprctl binds` no longer says what a bind does in words).
 M.bind_registry = {}
+M.bind_keys_index = {}
+M.vars = {}
+M.workspace_monitors = {}
+M.user_overrode_super_drag = false
 
 function M.run_bind(modmask, key)
   local d = M.bind_registry[tostring(modmask) .. ":" .. tostring(key)]
@@ -401,12 +438,39 @@ local function rule_spec(value, is_layer)
   return spec
 end
 
+local DEFAULT_VARS = {
+  accent = "rgb(60a5fa)",
+  accent_border = "rgba(60a5fa66)",
+  inactive_border = "rgba(ffffff14)",
+  bar_bg = "rgba(0a0a0ef2)",
+  bar_fg = "rgb(ececef)",
+  bar_inactive = "rgba(b0b3bda6)",
+  gaps_in = "4",
+  gaps_out = "12",
+  rounding = "14",
+  border_size = "1",
+  shadow_color = "rgba(00000057)",
+  shadow_inactive = "rgba(00000026)",
+  blur_enabled = "true",
+  blur_size = "8",
+  blur_passes = "2",
+  anim_enabled = "yes",
+  prime_titlebar_text = "11",
+  prime_cursor_size = "24",
+}
+
 local Reader = {}
 Reader.__index = Reader
 
-function M.new_reader()
-  return setmetatable({ vars = {}, section = {}, block = nil, submap = nil,
-                        submap_binds = nil, exec_once = {}, depth = 0 }, Reader)
+function M.new_reader(vars)
+  local v = {}
+  for k, val in pairs(DEFAULT_VARS) do v[k] = val end
+  if type(vars) == "table" then
+    for k, val in pairs(vars) do v[k] = val end
+  end
+  return setmetatable({ vars = v, section = {}, block = nil, submap = nil,
+                        submap_binds = nil, exec_once = {}, depth = 0,
+                        workspace_monitors = {}, super_drag_overridden = false }, Reader)
 end
 
 function Reader:expand(v)
@@ -453,6 +517,9 @@ function Reader:do_bind(where, kw, value)
   if has_desc then opts.description = f[3]; i = 4 end
   local name, args = f[i] or "", f[i + 1] or ""
   local keys = bind_keys(mods, key)
+  if keys:lower() == "super + mouse:272" and not tostring(where):find("default/hypr/bindings.conf", 1, true) then
+    self.super_drag_overridden = true
+  end
   local in_submap = self.submap ~= nil
   local function register()
     local d = M.dsp(name, args)
@@ -460,7 +527,11 @@ function Reader:do_bind(where, kw, value)
     if opts.mouse and name == "resizewindow" then d = hl.dsp.window.resize() end
     local kb = hl.bind(keys, d, next(opts) and opts or nil)
     if kb and not in_submap and not opts.mouse then
-      M.bind_registry[tostring(kb.modmask) .. ":" .. tostring(kb.key)] = d
+      local reg_key = tostring(kb.modmask) .. ":" .. tostring(kb.key)
+      M.bind_registry[reg_key] = d
+      local idx_key = keys:lower()
+      M.bind_keys_index[idx_key] = M.bind_keys_index[idx_key] or {}
+      M.bind_keys_index[idx_key][reg_key] = true
     end
   end
   if self.submap then
@@ -483,7 +554,17 @@ function Reader:keyword(where, kw, value)
 
   if kw == "unbind" then
     local f = split_n(value, 2)
-    return try(where, hl.unbind, bind_keys(f[1], f[2] or ""))
+    local bk = bind_keys(f[1], f[2] or "")
+    local idx_key = bk:lower()
+    if idx_key == "super + mouse:272" and not tostring(where):find("default/hypr/bindings.conf", 1, true) then
+      self.super_drag_overridden = true
+    end
+    local reg_keys = M.bind_keys_index[idx_key]
+    if reg_keys then
+      for rk in pairs(reg_keys) do M.bind_registry[rk] = nil end
+      M.bind_keys_index[idx_key] = nil
+    end
+    return try(where, hl.unbind, bk)
   elseif kw == "source" then
     return self:source(where, value)
   elseif kw == "env" then
@@ -561,7 +642,8 @@ function Reader:monitor(where, value)
   elseif f[2] == "addreserved" then
     spec.reserved = { top = tonumber(f[3]), bottom = tonumber(f[4]), left = tonumber(f[5]), right = tonumber(f[6]) }
   else
-    spec.mode, spec.position, spec.scale = f[2], f[3], f[4]
+    spec.mode, spec.position = f[2], f[3]
+    if f[4] then spec.scale = tonumber(f[4]) or f[4] end
     local i = 5
     while f[i] do
       local k, v = f[i], f[i + 1]
@@ -590,6 +672,9 @@ function Reader:workspace_rule(where, value)
         spec[k] = (b ~= nil and k ~= "monitor" and k ~= "default_name") and b or (tonumber(v) or v)
       end
     end
+  end
+  if spec.monitor and spec.workspace then
+    self.workspace_monitors[tostring(spec.workspace)] = spec.monitor
   end
   try(where, hl.workspace_rule, spec)
 end
@@ -724,11 +809,37 @@ end
 -- so the script that asked hears about it.
 function M.set(key, value)
   local before = #M.errors
-  M.new_reader():line("hyprctl keyword", key .. " = " .. tostring(value))
+  M.new_reader(M.vars):line("hyprctl keyword", key .. " = " .. tostring(value))
   if #M.errors > before then
     local err = M.errors[#M.errors]
     while #M.errors > before do table.remove(M.errors) end
     error(err, 0)
+  end
+end
+
+local function recover_orphaned_workspaces(added_mon)
+  if not (hl and hl.get_monitors and hl.get_workspaces and hl.dispatch and hl.dsp) then return end
+  local ok_m, mons = pcall(hl.get_monitors)
+  if not ok_m or type(mons) ~= "table" or #mons == 0 or type(mons[1]) ~= "table" or not mons[1].name then
+    return
+  end
+  local live, fallback = {}, mons[1].name
+  for _, m in ipairs(mons) do
+    if type(m) == "table" and m.name then
+      live[m.name] = true
+      if m.focused then fallback = m.name end
+    end
+  end
+  local ok_w, wss = pcall(hl.get_workspaces)
+  if not ok_w or type(wss) ~= "table" then return end
+  for _, ws in ipairs(wss) do
+    if type(ws) == "table" and tonumber(ws.id) and tonumber(ws.id) > 0 then
+      if not ws.monitor or not live[ws.monitor] then
+        pcall(hl.dispatch, hl.dsp.workspace.move({ workspace = tostring(ws.id), monitor = fallback }))
+      elseif added_mon and M.workspace_monitors[tostring(ws.id)] == added_mon and live[added_mon] and ws.monitor ~= added_mon then
+        pcall(hl.dispatch, hl.dsp.workspace.move({ workspace = tostring(ws.id), monitor = added_mon }))
+      end
+    end
   end
 end
 
@@ -737,10 +848,22 @@ function M.load_conf(path)
   local r = M.new_reader()
   r:file(expand_home(path))
   if r.submap then r:close_submap() end
+  M.vars = r.vars
+  M.workspace_monitors = r.workspace_monitors
+  M.user_overrode_super_drag = r.super_drag_overridden
   if #r.exec_once > 0 then
     local cmds = r.exec_once
     try("exec-once", hl.on, "hyprland.start", function()
       for _, c in ipairs(cmds) do pcall(hl.exec_cmd, c) end
+    end)
+  end
+  if hl and hl.on then
+    try("monitor_removed", hl.on, "monitor_removed", function()
+      pcall(recover_orphaned_workspaces, nil)
+    end)
+    try("monitor_added", hl.on, "monitor_added", function(ev)
+      local mon_name = type(ev) == "table" and (ev.name or ev.monitor) or nil
+      pcall(recover_orphaned_workspaces, mon_name)
     end)
   end
   if hl and hl.bind and hl.get_cursor_pos and hl.get_monitor_at_cursor and hl.get_active_window then

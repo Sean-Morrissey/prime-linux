@@ -1,12 +1,15 @@
 [Unit]
 Description=Volume and brightness popups (swayosd)
 PartOf=prime-session.target
+After=graphical-session.target
 # swayosd-server needs the compositor too; without this, systemd's default limit
-# (5 starts / 10s) at RestartSec=2 means a slow boot leaves the volume and
+# (5 starts / 10s) at RestartSec=1s means a slow boot leaves the volume and
 # brightness keys doing nothing visible until the next login.
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/swayosd-server
+ExecStart=/bin/sh -c 's="%h/.config/prime/theme/swayosd.css"; [ -f "$s" ] && exec /usr/bin/swayosd-server --style "$s"; exec /usr/bin/swayosd-server'
 Restart=on-failure
-RestartSec=2
+RestartSec=1s
+RestartSteps=5
+RestartMaxDelaySec=30s

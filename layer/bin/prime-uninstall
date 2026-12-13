@@ -42,14 +42,22 @@ if [ $YES = 0 ] && [ $DRY = 0 ]; then read -rp "Continue? [y/N] " ok; [ "${ok,,}
 
 # ── the desktop session's pieces ─────────────────────────────────────────────
 run systemctl --user stop prime-session.target 'prime-bar@top' 'prime-bar@side' prime-dock prime-cliphist-text \
-    prime-cliphist-image prime-clip-persist prime-osd prime-battery-alert 2>/dev/null
-run systemctl --user disable --now prime-text-sync.path prime-hyprpm-watch.timer 2>/dev/null
+    prime-cliphist-image prime-clip-persist prime-osd prime-battery-alert \
+    prime-studio-catalog.service prime-checkup.service prime-timetable.service 2>/dev/null
+run systemctl --user disable --now prime-text-sync.path prime-hyprpm-watch.timer \
+    prime-studio-catalog.timer prime-checkup.timer prime-timetable.timer 2>/dev/null
 f="$HOME/.config/environment.d/60-prime-path.conf"
 [ -f "$f" ] && grep -q 'Prime Linux' "$f" && run rm -f "$f"
 for u in "$HOME"/.config/systemd/user/prime-* "$HOME"/.config/systemd/user/swaync.service.d; do
     [ -L "$u" ] && [[ "$(readlink "$u")" == "$PRIME_HOME"/* ]] && run rm -f "$u"
 done
+if [ -d "$HOME/.config/systemd/user/swaync.service.d" ] && [ -L "$HOME/.config/systemd/user/swaync.service.d/prime.conf" ]; then
+    [[ "$(readlink "$HOME/.config/systemd/user/swaync.service.d/prime.conf")" == "$PRIME_HOME"/* ]] \
+        && run rm -f "$HOME/.config/systemd/user/swaync.service.d/prime.conf" \
+        && run rmdir "$HOME/.config/systemd/user/swaync.service.d" 2>/dev/null || true
+fi
 run systemctl --user daemon-reload 2>/dev/null
+run systemctl --user try-restart swaync.service 2>/dev/null || true
 for c in "$HOME"/.local/bin/prime-*; do
     [ -L "$c" ] && [[ "$(readlink "$c")" == "$PRIME_HOME"/* ]] && run rm -f "$c"
 done
@@ -74,7 +82,7 @@ if [ -f "$MANIFEST" ]; then
                         # this file (it holds add-on names, never the string prime-linux),
                         # so check it by hand: an empty stub goes, a list with names stays.
                         grep -qE '^[[:space:]]*[^#[:space:]]' "$f" 2>/dev/null || run rm -f "$f" ;;
-                    */hypr/monitors.conf|*/hypr/keyboard.conf|*/hypr/hardware.conf|*/hypr/addons.conf|*/autostart/nm-applet.desktop)
+                    */hypr/monitors.conf|*/hypr/keyboard.conf|*/hypr/hardware.conf|*/hypr/addons.conf|*/autostart/nm-applet.desktop|*/xdg-desktop-portal/hyprland-portals.conf)
                         run rm -f "$f" ;;
                     *)  grep -q 'prime-linux' "$f" 2>/dev/null && run rm -f "$f" ;;
                 esac ;;
@@ -104,7 +112,7 @@ if [ -f "$MANIFEST" ]; then
     done < <(grep -E '^gsetting ' "$MANIFEST" | awk '!seen[$2" "$3]++')
     while read -r _ type app; do
         [ "$app" != "-" ] && [ -n "$app" ] && run xdg-mime default "$app" "$type"
-    done < <(grep -E '^mime ' "$MANIFEST" | head -1)
+    done < <(grep -E '^mime ' "$MANIFEST" | awk '!seen[$2]++')
     say "Theme, icons and fonts are back to how they were"
 fi
 

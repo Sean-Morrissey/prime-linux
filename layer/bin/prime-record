@@ -13,7 +13,9 @@
 # to wf-recorder when the GPU can't encode (virtual machines, very old GPUs).
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
-RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+[ -d "$RUNTIME" ] || RUNTIME="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
+mkdir -p "$RUNTIME" 2>/dev/null || true
 PIDF="$RUNTIME/prime-record.pid"; FILEF="$RUNTIME/prime-record.file"
 [ -f "$HOME/.config/user-dirs.dirs" ] && . "$HOME/.config/user-dirs.dirs"
 DIR="${XDG_VIDEOS_DIR:-$HOME/Videos}/Recordings"
@@ -27,6 +29,13 @@ stop() {
     local pid file; pid="$(cat "$PIDF")"; file="$(cat "$FILEF" 2>/dev/null)"
     kill -INT "$pid" 2>/dev/null
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null || true
+        for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    fi
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
     rm -f "$PIDF" "$FILEF"; bar
     if [ -s "$file" ]; then "$BIN/prime-notify" -T 6000 -t "Recording saved" -b "${file/#$HOME/\~}" -a "xdg-open $(printf '%q' "$file")"
     else "$BIN/prime-notify" -t "Recording didn't save" -b "Nothing was captured — Open shows the log" -a "xdg-open $(printf '%q' "$HOME/.cache/prime-record.log")"; fi
@@ -37,6 +46,7 @@ start() {
     recording && { note "Already recording" "Super+Shift+R stops it"; return 0; }
     mkdir -p "$DIR"
     if [ "$what" = area ]; then
+        command -v slurp >/dev/null 2>&1 || { note "Screen region tool isn't installed yet"; return 1; }
         geom="$(slurp -d 2>/dev/null)" || return 0          # Esc = cancel, quietly
         [ -n "$geom" ] || return 0
     else

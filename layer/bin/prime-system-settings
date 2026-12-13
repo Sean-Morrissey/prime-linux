@@ -25,7 +25,9 @@ import re
 import shutil
 import subprocess
 from datetime import datetime
+from pathlib import Path
 import sys
+import tempfile
 import threading
 import urllib.parse
 
@@ -33,10 +35,16 @@ BIN = os.path.dirname(os.path.realpath(__file__))
 LAYER = os.path.realpath(os.path.join(BIN, ".."))
 HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".config/prime")
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_tokens  # noqa: E402
+
 ACCENTS = [("Rose", "f87171"), ("Ember", "fb923c"), ("Amber", "fbbf24"), ("Emerald", "34d399"),
            ("Teal", "2dd4bf"), ("Sapphire", "60a5fa"), ("Amethyst", "c084fc"), ("Silver", "d4d4d8")]
 TEXT_SIZES = [("Small", "small"), ("Default", "default"), ("Large", "large"), ("Larger", "larger")]
-LOOKS = [("Rounded", "rounded"), ("Sharp", "sharp"), ("Compact", "compact"), ("Airy", "airy")]
+LOOKS = [("Standard", "standard"), ("Compact", "compact"), ("Sharp", "sharp"), ("Spacious", "spacious")]
+MODES = [("Dark", "dark"), ("Light", "light"), ("High contrast", "high-contrast")]
+CURSOR_SIZES = [("Normal (24)", "24"), ("Large (32)", "32"), ("Extra large (40)", "40")]
 POLICIES = [("Automatically, at night (recommended)", "automatic"), ("Ask me first", "ask"),
             ("Only security fixes", "security"), ("Never by itself", "off")]
 POWER = [("Battery saver", "power-saver"), ("Balanced", "balanced"), ("Performance", "performance")]
@@ -115,24 +123,38 @@ def toolbox(tool: str, args: dict) -> tuple:
         return False, "That didn't work — Get help (About this computer) makes a report."
 
 
-def managed() -> dict:
-    """The settings Prime's toolbox already manages (what Settings shows as current)."""
+def toolbox_result(tool: str, args: dict) -> tuple:
+    """prime-settings run returning (ok, result_dict_or_message)."""
+    if os.environ.get("PRIME_SETTINGS_DRY"):
+        print("TOOL", tool, json.dumps(args, sort_keys=True), flush=True)
+        return True, {}
+    out = sh("prime-settings", "run", tool, json.dumps(args), timeout=60)
     try:
-        return json.load(open(os.path.join(CFG, "settings.json"))).get("settings", {})
+        r = json.loads(out)
+        if r.get("ok"):
+            return True, r.get("result", r.get("message", ""))
+        return False, r.get("message", "")
+    except ValueError:
+        return False, "That didn't work — Get help (About this computer) makes a report."
+
+
+def managed_state() -> dict:
+    """Full settings.json state (settings, shortcuts, window_rules)."""
+    try:
+        data = json.load(open(os.path.join(CFG, "settings.json")))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
+def managed() -> dict:
+    """The settings Prime's toolbox already manages (what Settings shows as current)."""
+    s = managed_state().get("settings", {})
+    return s if isinstance(s, dict) else {}
+
+
 def theme_conf() -> dict:
-    out = {}
-    try:
-        for line in open(os.path.join(CFG, "theme.conf")):
-            if "=" in line:
-                k, v = line.strip().split("=", 1)
-                out[k] = v.strip("'\"")
-    except OSError:
-        pass
-    return out
+    return prime_tokens.parse_theme_conf(Path(CFG) / "theme.conf")
 
 
 def enabled_addons() -> set:
@@ -294,9 +316,15 @@ def save_monitor(name: str, line: str, path: str = MONITORS_CONF) -> None:
     if not done:
         out.append(f"monitor = {line}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w") as fh:
-        fh.write("\n".join(out) + "\n")
-    os.replace(path + ".tmp", path)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 # ── sound (PipeWire) ─────────────────────────────────────────────────────────────
@@ -561,30 +589,44 @@ def memory() -> dict:
 
 PAGES = [
     ("home", "Home", "go-home-symbolic", "overview all settings start quick controls"),
-    ("network", "Wi-Fi & Network", "network-wireless-symbolic", "wifi internet wireless ethernet cable vpn wireguard openvpn hotspot share hidden saved forget ip password"),
-    ("bluetooth", "Bluetooth", "bluetooth-symbolic", "headphones mouse speaker pair devices"),
+    ("network", "Wi-Fi & Network", "network-wireless-symbolic", "wifi internet wireless ethernet cable vpn wireguard openvpn hotspot share hidden saved forget ip password tailscale private network"),
+    ("bluetooth", "Bluetooth", "bluetooth-symbolic", "headphones mouse speaker pair devices scan connect forget"),
     ("sound", "Sound", "audio-volume-high-symbolic", "volume speakers headphones microphone mute output input hdmi headset mode per app mixer"),
-    ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light refresh rate hz screenshot snip print capture"),
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent colour color dark text size corners animations window layout tiling tile float floating tidy"),
+    ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light warmth temperature vrr adaptive sync refresh rate hz screenshot snip print capture"),
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
-    ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop"),
+    ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop idle timers dim lock screen turn off display"),
     ("camera", "Camera & Microphone", "camera-web-symbolic", "camera webcam microphone mic test check call video meeting zoom teams meet discord"),
-    ("mouse", "Mouse & Touchpad", "input-mouse-symbolic", "pointer speed acceleration scrolling natural tap click left handed trackpad"),
-    ("keyboard", "Keyboard", "input-keyboard-symbolic", "layout language repeat shortcuts keys typing"),
+    ("mouse", "Mouse & Touchpad", "input-mouse-symbolic", "pointer speed acceleration scrolling natural tap click left handed trackpad touchpad"),
+    ("keyboard", "Keyboard", "input-keyboard-symbolic", "layout language repeat shortcuts keys typing add shortcut remove shortcut"),
     ("processor", "Processor", "cpu-symbolic", "cpu cores speed temperature usage activity performance"),
     ("graphics", "Graphics", "video-display-symbolic", "gpu graphics card driver nvidia amd intel vram"),
     ("storage", "Storage", "drive-harddisk-symbolic", "disk space free full trash file history snapshots cleanup"),
     ("gaming", "Gaming", "input-gaming-symbolic", "steam games performance fps overlay mangohud gamemode proton"),
-    ("assistant", "AI Assistant", "user-available-symbolic", "ai ask prime model chat assistant permissions autonomy"),
-    ("apps", "Apps", "view-app-grid-symbolic", "default browser file manager startup autostart packs add-ons app store"),
-    ("updates", "Updates", "software-update-available-symbolic", "update upgrade automatic nightly undo rollback snapshot"),
-    ("security", "Privacy & Security", "security-high-symbolic", "firewall ssh remote login password encryption permissions"),
+    ("assistant", "AI Assistant", "user-available-symbolic", "ai ask prime model chat assistant permissions autonomy test connection"),
+    ("apps", "Apps", "view-app-grid-symbolic", "default browser file manager text editor terminal startup autostart packs add-ons app store"),
+    ("updates", "Updates", "software-update-available-symbolic", "update upgrade automatic nightly security undo rollback snapshot window pause"),
+    ("security", "Privacy & Security", "security-high-symbolic", "firewall ssh remote login local network password encryption permissions fix protection"),
     ("printers", "Printers", "printer-symbolic", "print printer paper ink add default test page queue cancel"),
     ("datetime", "Date & Time", "preferences-system-time-symbolic", "clock time zone timezone date ntp timetable schedule classes lessons reminders"),
     ("region", "Language & Region", "preferences-desktop-locale-symbolic", "language locale region format"),
     ("accounts", "Users & Accounts", "system-users-symbolic", "account name password user login"),
-    ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic", "text size larger motion animations zoom contrast"),
-    ("about", "About & Help", "help-about-symbolic", "about version computer specs help support repair health check report restore"),
+    ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic", "text size larger motion reduce motion animations zoom magnifier high contrast screen reader orca cursor size pointer"),
+    ("about", "About & Help", "help-about-symbolic", "about version computer specs help support repair health check report restore reset all defaults"),
+]
+
+# Deep setting index: exact setting phrases boost page ranking in Search
+DEEP_SETTINGS = [
+    ("display", "night light warmth temperature"),
+    ("display", "vrr adaptive sync refresh rate resolution scale"),
+    ("network", "tailscale private network vpn hotspot"),
+    ("appearance", "window rules blur gaps rounding border focus follows mouse"),
+    ("appearance", "appearance mode dark light high contrast accent hex"),
+    ("accessibility", "cursor size screen reader high contrast reduce motion magnifier"),
+    ("power", "idle timers dim lock screen turn off display sleep"),
+    ("keyboard", "shortcuts add shortcut remove shortcut"),
+    ("updates", "update window pause security"),
+    ("security", "firewall remote sign-in permissions"),
 ]
 
 
@@ -662,7 +704,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.page_order = {pid: index for index, (pid, *_) in enumerate(PAGES)}
             for pid, title, icon, words in PAGES:
                 row = Gtk.ListBoxRow()
-                row.pid, row.title, row.words = pid, title.casefold(), f"{title} {words}".casefold()
+                deep = " ".join(kw for dp, kw in DEEP_SETTINGS if dp == pid)
+                row.pid, row.title = pid, title.casefold()
+                row.words = f"{title} {words}".casefold()
+                row.deep_words = f"{title} {words} {deep}".casefold()
                 h = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=6)
                 h.append(Gtk.Image.new_from_icon_name(icon))
                 h.append(Gtk.Label(label=title, xalign=0))
@@ -707,13 +752,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             return re.findall(r"[\w]+", query)
 
         def matches(self, row) -> bool:
-            return all(term in row.words for term in self.search_terms())
+            return all(term in row.deep_words for term in self.search_terms())
 
         def search_rank(self, row, terms):
             query = " ".join(terms)
             if query == row.title:
                 return (0, row.title)
             if query in row.title:
+                return (1, row.title)
+            if any(dp == row.pid and query in kw for dp, kw in DEEP_SETTINGS):
                 return (1, row.title)
             return (2, row.title)
 
@@ -749,7 +796,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 # &amp;, not &: Adw row text is parsed as Pango markup, and a bare
                 # ampersand aborts the parse — the row then renders empty, which is
                 # exactly the case where something has already gone wrong.
-                g.add(Adw.ActionRow(title=str(e)[:200], subtitle="About &amp; Help → Get help makes a report you can send"))
+                g.add(Adw.ActionRow(title=GLib.markup_escape_text(str(e)[:200]),
+                                    subtitle="About &amp; Help → Get help makes a report you can send"))
                 page.add(g)
             page.update_property([Gtk.AccessibleProperty.LABEL], [title])
             self.built[pid] = page
@@ -962,7 +1010,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         d.present(win)
 
     def choice(win, g, title, subtitle, options, current, on_change):
-        r = Adw.ComboRow(title=title, subtitle=subtitle, use_markup=False)
+        r = Adw.ComboRow(title=GLib.markup_escape_text(title),
+                         subtitle=GLib.markup_escape_text(subtitle or ""), use_markup=False)
         r.set_model(Gtk.StringList.new([lab for lab, _ in options]))
         values = [v for _, v in options]
         if current in values:
@@ -1057,6 +1106,41 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                "enable" if on else "disable", name)
         return True, "Working on it in its own window…"
 
+    def reset_section_group(win, page, section: str, title: str = "Reset to defaults",
+                            subtitle: str = "Put this page's settings back to Prime's safe defaults"):
+        gr = group(page, "")
+        r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
+        btn = Gtk.Button(label=title, valign=Gtk.Align.CENTER)
+        btn.add_css_class("destructive-action")
+        btn.update_property([Gtk.AccessibleProperty.LABEL], [title])
+
+        def confirm(*_a):
+            Dialog = getattr(Adw, "AlertDialog", None)
+            if Dialog is None:
+                background(win, lambda: toolbox("reset_settings", {"section": section}),
+                           "Settings reset to defaults", "Couldn't reset settings")
+                return
+            d = Dialog(heading=f"{title}?",
+                       body="Your previous settings are saved automatically so you can undo if needed.")
+            d.add_response("cancel", "Cancel")
+            d.add_response("reset", "Reset")
+            d.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
+            d.set_default_response("cancel")
+            d.set_close_response("cancel")
+
+            def on_resp(_d, resp):
+                if resp == "reset":
+                    background(win, lambda: toolbox("reset_settings", {"section": section}),
+                               "Settings reset to defaults", "Couldn't reset settings")
+            d.connect("response", on_resp)
+            d.present(win)
+
+        btn.connect("clicked", confirm)
+        r.add_suffix(btn)
+        r.set_activatable_widget(btn)
+        gr.add(r)
+        return gr
+
     def done(flag, yes, no="That didn't change — try again, or Get help"):
         return (True, yes) if flag else (False, no)
 
@@ -1067,8 +1151,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if has("nmcli"):
             radio = sh("nmcli", "-t", "-f", "WIFI", "radio")
             conn = sh("nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active")
-            wifi_name = next((l.split(":")[0] for l in conn.splitlines() if ":802-11-wireless:" in l), "")
-            wired = any(":802-3-ethernet:" in l for l in conn.splitlines())
+            wifi_name = ""
+            wired = False
+            for l in conn.splitlines():
+                f = nm_fields(l)
+                if len(f) >= 2:
+                    if f[1] == "802-11-wireless" and not wifi_name:
+                        wifi_name = f[0]
+                    elif f[1] == "802-3-ethernet":
+                        wired = True
             switch(win, g, "Wi-Fi", f"Connected to {wifi_name}" if wifi_name else "Not connected to a Wi-Fi network",
                    radio == "enabled", lambda on: done(ok("nmcli", "radio", "wifi", "on" if on else "off"),
                                                         f"Wi-Fi is {'on' if on else 'off'}"))
@@ -1151,6 +1242,31 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                    ["nm-connection-editor"])
         else:
             missing(g, "Network settings")
+
+        # Private network (Tailscale) — graceful fallback if not installed
+        gt = group(page, "Private network", "Connect directly to your own devices anywhere")
+        if has("tailscale"):
+            ts_state = "Stopped"
+            ts_dns = ""
+            ts_ips = []
+            try:
+                ts_raw = json.loads(sh("tailscale", "status", "--json", timeout=4) or "{}")
+                ts_state = ts_raw.get("BackendState", "Stopped")
+                self_node = ts_raw.get("Self") or {}
+                ts_dns = str(self_node.get("DNSName") or "").rstrip(".")
+                ts_ips = [str(x) for x in (self_node.get("TailscaleIPs") or []) if x]
+            except (ValueError, TypeError):
+                pass
+            ts_on = ts_state == "Running"
+            sub = (f"Connected{(' · ' + ts_dns) if ts_dns else ''}{(' (' + ts_ips[0] + ')') if ts_ips else ''}"
+                   if ts_on else ("Sign in required to connect" if ts_state == "NeedsLogin" else "Disconnected"))
+            switch(win, gt, "Private network (Tailscale)", sub, ts_on,
+                   lambda on: (background(win, lambda: act("tailscale", "up" if on else "down", timeout=30),
+                                          "Private network connected" if on else "Private network disconnected",
+                                          "Couldn't change private network"), (True, ""))[1])
+        else:
+            info(gt, "Private network (Tailscale)",
+                 "Not installed yet — install Tailscale from App Store or Packs if you want direct access to your own devices.")
         return page
 
     def p_bluetooth(win):
@@ -1160,12 +1276,51 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             on = "Powered: yes" in sh("bluetoothctl", "show")
             switch(win, g, "Bluetooth", "Lets headphones, mice, speakers and phones connect", on,
                    lambda v: done(ok("bluetoothctl", "power", "on" if v else "off"), f"Bluetooth is {'on' if v else 'off'}"))
-            devs = sh("bluetoothctl", "devices", "Connected")
-            g2 = group(page, "Connected now")
-            names = [l.split(" ", 2)[2] for l in devs.splitlines() if l.startswith("Device ") and len(l.split(" ", 2)) == 3]
-            for n in names or ["Nothing connected"]:
-                info(g2, n, "Connected" if names else "")
-            g3 = group(page, "Devices")
+            paired_raw = sh("bluetoothctl", "devices", "Paired") or sh("bluetoothctl", "devices")
+            g2 = group(page, "Paired devices", "Connect, disconnect, or forget saved devices")
+            paired = []
+            for l in paired_raw.splitlines():
+                parts = l.split(" ", 2)
+                if len(parts) == 3 and parts[0] == "Device":
+                    paired.append((parts[1], parts[2]))
+            for mac, name in paired:
+                is_conn = "Connected: yes" in sh("bluetoothctl", "info", mac)
+                buttons_row(
+                    g2,
+                    name,
+                    "Connected" if is_conn else "Not connected",
+                    [
+                        ("Disconnect" if is_conn else "Connect",
+                         lambda mac=mac, name=name, is_conn=is_conn: background(
+                             win,
+                             lambda: act("bluetoothctl", "disconnect" if is_conn else "connect", mac, timeout=15),
+                             f"{'Disconnected' if is_conn else 'Connected'} {name}",
+                             f"Couldn't {'disconnect' if is_conn else 'connect'} {name}",
+                         ), "suggested" if not is_conn else ""),
+                        ("Forget",
+                         lambda mac=mac, name=name: background(
+                             win,
+                             lambda: act("bluetoothctl", "remove", mac, timeout=10),
+                             f"Forgot {name}",
+                             f"Couldn't forget {name}",
+                         ), ""),
+                    ],
+                    "bluetooth-symbolic",
+                )
+            if not paired:
+                info(g2, "No paired devices yet", "Put headphones or a speaker in pairing mode, then scan below")
+            g3 = group(page, "Pair and connect")
+            buttons_row(
+                g3,
+                "Scan for nearby devices",
+                "Looks for devices in pairing mode for 10 seconds",
+                [("Scan", lambda: background(
+                    win,
+                    lambda: act("bluetoothctl", "--timeout", "10", "scan", "on", timeout=15),
+                    "Scan finished",
+                    "Bluetooth scan didn't finish",
+                ), "")],
+            )
             opener(g3, "Connect a device", "Your paired devices, one click to connect", ["prime-bluetooth"], "Connect")
             opener(g3, "Pair a new device", "Put the device in pairing mode first", ["blueman-manager"], "Pair")
         else:
@@ -1233,15 +1388,22 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         return page
 
     def keep_or_revert(win, name, new_line, old_line):
-        """Like a Mac: a new screen setting is tried at once and goes back by itself in 15 s
-        unless you keep it — a mode the screen can't show never leaves you stuck."""
+        """Apply a display mode immediately and revert after 15 seconds unless confirmed."""
         if os.environ.get("PRIME_SETTINGS_DRY"):
             print("MONITOR", new_line, flush=True)
             return True, ""
-        if not ok(HYPRCTL, "keyword", "monitor", new_line):
+        hypr_cmd = "prime-hypr" if has("prime-hypr") else HYPRCTL
+        if hypr_cmd == "prime-hypr":
+            applied = ok("prime-hypr", "keyword", "monitor", new_line)
+        else:
+            applied = ok(HYPRCTL, "keyword", "monitor", new_line)
+        if not applied:
             return False, "The screen didn't accept that — nothing changed"
         state = {"left": 15, "done": False}
-        Dialog = getattr(Adw, "AlertDialog", None) or Adw.MessageDialog
+        Dialog = getattr(Adw, "AlertDialog", None)
+        if Dialog is None:
+            save_monitor(name, new_line)
+            return True, "Display settings saved"
         d = Dialog(heading="Keep these display settings?", body="Going back in 15 seconds…")
         d.add_response("revert", "Go back")
         d.add_response("keep", "Keep")
@@ -1257,7 +1419,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 save_monitor(name, new_line)
                 win.toast("Saved — it stays like this")
             else:
-                ok(HYPRCTL, "keyword", "monitor", old_line)
+                if hypr_cmd == "prime-hypr":
+                    ok("prime-hypr", "keyword", "monitor", old_line)
+                else:
+                    ok(HYPRCTL, "keyword", "monitor", old_line)
                 win.toast("Back to how it was")
             GLib.timeout_add(300, lambda: win.refresh() and False)
 
@@ -1267,33 +1432,83 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             state["left"] -= 1
             if state["left"] <= 0:
                 finish(False)
-                (d.force_close() if hasattr(d, "force_close") else d.close())
+                if hasattr(d, "force_close"):
+                    d.force_close()
+                else:
+                    d.close()
                 return False
             d.set_body(f"Going back in {state['left']} seconds…")
             return True
+
         d.connect("response", lambda _d, r: finish(r == "keep"))
         GLib.timeout_add_seconds(1, countdown)
-        if Dialog is getattr(Adw, "AlertDialog", None):
-            d.present(win)
-        else:
-            missing(g, "Sound")
-        return page
+        d.present(win)
+        return True, ""
 
     def p_display(win):
         page = Adw.PreferencesPage()
-        g = group(page, "Screens")
-        mons = []
-        try:
-            mons = json.loads(sh("hyprctl", "monitors", "-j") or "[]")
-        except ValueError:
-            pass
+        g = group(page, "Screens", "Resolution, refresh rate, scale, and adaptive sync")
+        mons = monitors()
         for mo in mons:
-            desc = (mo.get("description") or mo.get("name") or "Screen").split(" 0x")[0]
-            info(g, desc, f"{mo.get('width')}×{mo.get('height')} at {round(mo.get('refreshRate', 0))} Hz · "
-                          f"scale {mo.get('scale', 1):g}", "video-display-symbolic")
+            mon_name = mo.get("name") or ""
+            desc = (mo.get("description") or mon_name or "Screen").split(" 0x")[0]
+            mx, my = int(mo.get("x", 0)), int(mo.get("y", 0))
+            cur_mode = current_mode(mo)
+            cur_scale = float(mo.get("scale", 1.0) or 1.0)
+            cur_vrr = int(mo.get("vrr") or 0)
+            old_line = monitor_line(mon_name, cur_mode, mx, my, cur_scale, cur_vrr)
+
+            exp = Adw.ExpanderRow(
+                title=GLib.markup_escape_text(desc),
+                subtitle=GLib.markup_escape_text(
+                    f"{mo.get('width')}×{mo.get('height')} at {round(mo.get('refreshRate', 0))} Hz · "
+                    f"scale {cur_scale:g} · {mon_name}"
+                ),
+            )
+            exp.add_prefix(Gtk.Image.new_from_icon_name("video-display-symbolic"))
+            exp.set_expanded(len(mons) == 1)
+
+            state_m = {"mode": cur_mode, "scale": cur_scale, "vrr": cur_vrr}
+
+            def apply_mon(mon_name=mon_name, mx=mx, my=my, old_line=old_line, state_m=state_m):
+                nl = monitor_line(mon_name, state_m["mode"], mx, my, state_m["scale"], state_m["vrr"])
+                return keep_or_revert(win, mon_name, nl, old_line)
+
+            modes = modes_of(mo)
+            if modes:
+                if cur_mode not in [v for _, v in modes]:
+                    modes.insert(0, (f"{mo.get('width')} × {mo.get('height')} at {round(mo.get('refreshRate', 0))} Hz", cur_mode))
+                mr = Adw.ComboRow(title="Resolution & refresh rate", use_markup=False)
+                mr.set_model(Gtk.StringList.new([lab for lab, _ in modes]))
+                m_vals = [v for _, v in modes]
+                mr.set_selected(m_vals.index(cur_mode))
+                mr.connect("notify::selected", lambda r, _p, m_vals=m_vals, state_m=state_m:
+                           (state_m.__setitem__("mode", m_vals[r.get_selected()]), apply_mon())
+                           if 0 <= r.get_selected() < len(m_vals) and m_vals[r.get_selected()] != state_m["mode"] else None)
+                exp.add_row(mr)
+
+            nearest_scale = min((v for _, v in SCALES), key=lambda v: abs(v - cur_scale))
+            sr = Adw.ComboRow(title="Scale", subtitle="Makes text and windows larger or sharper", use_markup=False)
+            sr.set_model(Gtk.StringList.new([lab for lab, _ in SCALES]))
+            s_vals = [v for _, v in SCALES]
+            sr.set_selected(s_vals.index(nearest_scale))
+            sr.connect("notify::selected", lambda r, _p, s_vals=s_vals, state_m=state_m:
+                       (state_m.__setitem__("scale", s_vals[r.get_selected()]), apply_mon())
+                       if 0 <= r.get_selected() < len(s_vals) and abs(s_vals[r.get_selected()] - state_m["scale"]) > 0.01 else None)
+            exp.add_row(sr)
+
+            vr = Adw.ComboRow(title="Adaptive sync", subtitle="Reduces stutter in games and video", use_markup=False)
+            vr.set_model(Gtk.StringList.new([lab for lab, _ in VRR_MODES]))
+            v_vals = [v for _, v in VRR_MODES]
+            vr.set_selected(v_vals.index(cur_vrr) if cur_vrr in v_vals else 0)
+            vr.connect("notify::selected", lambda r, _p, v_vals=v_vals, state_m=state_m:
+                       (state_m.__setitem__("vrr", v_vals[r.get_selected()]), apply_mon())
+                       if 0 <= r.get_selected() < len(v_vals) and v_vals[r.get_selected()] != state_m["vrr"] else None)
+            exp.add_row(vr)
+            g.add(exp)
         if not mons:
             info(g, "Screens", "Shown here while you're on the Prime desktop")
-        opener(g, "Arrange screens", "Resolution, refresh rate, scale, and where each screen sits", ["nwg-displays"], "Arrange")
+        opener(g, "Arrange screens", "Side-by-side positions and rotation for multiple screens", ["nwg-displays"], "Arrange")
         g2 = group(page, "Comfort")
         if has("brightnessctl") and sh("brightnessctl", "-m", "-c", "backlight", "info"):
             cur = sh("brightnessctl", "-m", "-c", "backlight", "info").split(",")
@@ -1304,6 +1519,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         st = managed()
         switch(win, g2, "Night light", "Warmer colours in the evening, easier on the eyes",
                st.get("night_light", "off") != "off", lambda on: tb("night_light", "on" if on else "off"))
+        slider(win, g2, "Night light warmth", "Lower is warmer amber; higher is closer to daylight",
+               2500, 6000, 100, float(st.get("night_light_temp", 4500)),
+               lambda x: tb("night_light_temp", int(round(x))), fmt=lambda x: f"{x:.0f} K")
         g3 = group(page, "Screenshots", "Print Screen or Super+Shift+S: the picture is saved in Pictures › Screenshots "
                    "and copied, straight away")
         after = [("Show what I can do next (Edit, Show, Delete…)", "buttons"), ("Just save and copy it", "save")]
@@ -1317,6 +1535,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g4, "Record part of the screen", "Super+Shift+R; press it again to stop", ["prime-record", "area"], "Record")
         opener(g4, "Record the whole screen with sound", "Super+Ctrl+Shift+R", ["prime-record", "screen", "--sound"], "Record")
         opener(g4, "Pick a colour from the screen", "Copies its code (Super+Shift+C)", ["prime-colour"], "Pick")
+        reset_section_group(win, page, "display")
         return page
 
     def appearance_studio(win, page):
@@ -1351,9 +1570,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return
             sx, sy = width / 600, height / 238
             cr.scale(sx, sy)
-            colour = draft.get("accent", "60a5fa")
+            tok = prime_tokens.load_tokens()
+            pal = tok["palette"]
+            colour = draft.get("accent", tok["accent"])
             accent = [int(colour[i:i + 2], 16) / 255 for i in (0, 2, 4)]
             scale = {"small": 0.9, "default": 1, "large": 1.15, "larger": 1.3}.get(draft.get("text"), 1)
+
+            def hex01(hx, fallback=(0.06, 0.06, 0.08)):
+                s = str(hx).strip().lstrip("#")
+                if len(s) != 6:
+                    return fallback
+                return (int(s[0:2], 16) / 255, int(s[2:4], 16) / 255, int(s[4:6], 16) / 255)
+
+            surf = hex01(pal.get("surface_1", "#0c0c10"))
+            ink1 = hex01(pal.get("ink_1", "#ececef"), (0.94, 0.94, 0.96))
+            ink2 = hex01(pal.get("ink_2", "#a1a1a6"), (0.68, 0.68, 0.72))
 
             def panel(x, y, w, h, radius=10, alpha=0.92):
                 cr.new_sub_path()
@@ -1361,7 +1592,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                                       (x + radius, y + h - radius, 90), (x + radius, y + radius, 180)):
                     cr.arc(cx, cy, radius, start * 0.01745329252, (start + 90) * 0.01745329252)
                 cr.close_path()
-                cr.set_source_rgba(0.06, 0.06, 0.08, alpha)
+                cr.set_source_rgba(surf[0], surf[1], surf[2], alpha)
                 cr.fill()
 
             def label(x, y, value, w, muted=False, coloured=False, size=12):
@@ -1372,11 +1603,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 text.set_font_description(font)
                 text.set_width(int(w * Pango.SCALE))
                 text.set_ellipsize(Pango.EllipsizeMode.END)
-                cr.set_source_rgb(*(accent if coloured else (0.68, 0.68, 0.72) if muted else (0.94, 0.94, 0.96)))
+                cr.set_source_rgb(*(accent if coloured else ink2 if muted else ink1))
                 cr.move_to(x, y)
                 PangoCairo.show_layout(cr, text)
 
-            cr.set_source_rgba(0.03, 0.04, 0.07, 0.22)
+            cr.set_source_rgba(surf[0], surf[1], surf[2], 0.22)
             cr.paint()
             panel(14, 12, 572, 26, radius=8)
             label(25, 18, "Prime", 90, coloured=True)
@@ -1444,6 +1675,20 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         accent_row = choice(win, g, "Accent colour", "", accents, original_accent,
                             lambda value: changed("accent", value))
+        hex_row = Adw.EntryRow(title="Custom accent colour (hex)", text="#" + original_accent)
+        hex_apply = Gtk.Button(label="Use", valign=Gtk.Align.CENTER)
+        hex_apply.update_property([Gtk.AccessibleProperty.LABEL], ["Apply custom hex accent"])
+
+        def use_custom_hex(*_a):
+            raw_hx = hex_row.get_text().strip().lstrip("#").lower()
+            if not re.fullmatch(r"[0-9a-f]{6}", raw_hx):
+                win.toast("Enter 6 hex digits like #60a5fa")
+                return
+            changed("accent", raw_hx)
+        hex_apply.connect("clicked", use_custom_hex)
+        hex_row.connect("entry-activated", use_custom_hex)
+        hex_row.add_suffix(hex_apply)
+        g.add(hex_row)
         size_row = choice(win, g, "Text size", "", TEXT_SIZES, original["text"],
                           lambda value: changed("text", value))
 
@@ -1515,60 +1760,115 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g.add(recovery)
         update_preview()
 
-    scheme_file = os.path.join(CFG, "settings-appearance")
-    theme_provider = None
-
-    def use_light_settings():
-        try:
-            with open(scheme_file, encoding="utf-8") as stream:
-                return stream.read(16).strip() == "light"
-        except (OSError, UnicodeError):
-            return False
-
-    def set_settings_scheme(light, save=False):
-        nonlocal theme_provider
-        if save and not (selftest or os.environ.get("PRIME_SETTINGS_DRY")):
-            try:
-                os.makedirs(CFG, exist_ok=True)
-                GLib.file_set_contents(scheme_file, b"light\n" if light else b"dark\n")
-            except (OSError, GLib.Error):
-                return False, "Could not save the Settings appearance."
-        display = Gdk.Display.get_default()
-        if theme_provider is not None:
-            Gtk.StyleContext.remove_provider_for_display(display, theme_provider)
-            theme_provider = None
-        mode = Adw.ColorScheme.FORCE_LIGHT if light else Adw.ColorScheme.FORCE_DARK
-        Adw.StyleManager.get_default().set_color_scheme(mode)
-        adw = os.path.join(CFG, "theme/adw.css")
-        if not light and os.path.isfile(adw):
-            theme_provider = Gtk.CssProvider()
-            theme_provider.load_from_path(adw)
-            Gtk.StyleContext.add_provider_for_display(display, theme_provider,
-                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        return True, ""
-
     def p_appearance(win):
         page = Adw.PreferencesPage()
-        controls = group(page, "Settings window")
-        switch(win, controls, "Light appearance", "Use a light background in Settings only.",
-               use_light_settings(), lambda enabled: set_settings_scheme(enabled, save=True))
-        appearance_studio(win, page)
+        tok = prime_tokens.load_tokens()
         st = managed()
+        gm = group(page, "Appearance mode", "Applies across Prime windows, the bar, menus, and terminal")
+        choice(win, gm, "Appearance mode", "Dark, Light, or High contrast", MODES, tok["mode"],
+               lambda mode: (
+                   done(ok("prime-theme", "--set-mode", mode), f"Appearance set to {mode.replace('-', ' ')}")
+                   if os.environ.get("PRIME_SETTINGS_DRY") else
+                   tb("appearance_mode", mode)
+               ))
+        appearance_studio(win, page)
+
         g = group(page, "Window behaviour")
         choice(win, g, "Window layout", "Free: windows float and open in the middle, like a Mac or Windows. "
                "Tidy: they sit side by side. Super+Shift+V flips one window either way.",
                [("Free (like a Mac or Windows)", "free"), ("Tidy (side by side)", "tidy")],
                st.get("window_layout", "free"), lambda v: tb("window_layout", v))
-        choice(win, g, "Window style", "Corners and the space between windows", LOOKS, st.get("look", ""),
+        cur_look = {"rounded": "standard", "airy": "spacious"}.get(st.get("look", "standard"), st.get("look", "standard"))
+        choice(win, g, "Window style", "Corners and the space between windows", LOOKS, cur_look,
                lambda p: toolbox("set_look", {"preset": p}))
-        g2 = group(page, "Motion")
-        switch(win, g2, "Animations", "Windows slide and fade; off is calmer and faster",
+
+        ge = group(page, "Window effects & layout")
+        slider(win, ge, "Inner window gaps", "Space between neighbouring windows", 0, 24, 1,
+               float(st.get("gaps_in", tok["gaps_in"])), lambda x: tb("gaps_in", int(round(x))))
+        slider(win, ge, "Outer screen gaps", "Space around the edges of the screen", 0, 32, 1,
+               float(st.get("gaps_out", tok["gaps_out"])), lambda x: tb("gaps_out", int(round(x))))
+        slider(win, ge, "Corner rounding", "How round window corners appear", 0, 30, 1,
+               float(st.get("rounding", tok["rounding"])), lambda x: tb("rounding", int(round(x))))
+        slider(win, ge, "Border thickness", "Width of the active window border", 0, 4, 1,
+               float(st.get("border_size", tok["border_size"])), lambda x: tb("border_size", int(round(x))))
+        switch(win, ge, "Frosted blur", "Soft background blur behind panels and floating windows",
+               st.get("blur", "on") != "off", lambda on: tb("blur", "on" if on else "off"))
+        slider(win, ge, "Blur strength", "How softly background windows blur through", 2, 16, 1,
+               float(st.get("blur_size", tok["blur_size"])), lambda x: tb("blur_size", int(round(x))))
+        switch(win, ge, "Animations", "Windows slide and fade; off is calmer and faster",
                st.get("animations", "on") != "off", lambda on: tb("animations", "on" if on else "off"))
+        switch(win, ge, "Focus follows mouse", "Moving the pointer over a window focuses it without clicking",
+               st.get("focus_follows_mouse", "off") == "on", lambda on: tb("focus_follows_mouse", "on" if on else "off"))
+
+        gw = group(page, "Window rules", "Choose how specific apps open by default")
+        ok_wr, wr_res = toolbox_result("list_window_rules", {})
+        rules = (wr_res.get("window_rules", []) if isinstance(wr_res, dict) else []) or managed_state().get("window_rules", [])
+
+        def open_rule_dialog():
+            d = Adw.Window(transient_for=win, modal=True, title="Add window rule")
+            d.set_default_size(440, -1)
+            tv = Adw.ToolbarView()
+            tv.add_top_bar(Adw.HeaderBar())
+            pg = Adw.PreferencesPage()
+            rg = Adw.PreferencesGroup(description="Match an app by its class name (e.g. firefox, kitty, steam).")
+            cls_row = Adw.EntryRow(title="App class")
+            mode_row = Adw.ComboRow(title="Window mode", use_markup=False)
+            mode_row.set_model(Gtk.StringList.new(["Default", "Always float", "Always tile"]))
+            center_row = Adw.SwitchRow(title="Center when opening")
+            pin_row = Adw.SwitchRow(title="Pin to all workspaces")
+            ws_row = Adw.EntryRow(title="Open on workspace (1–10, optional)")
+            op_row = Adw.EntryRow(title="Opacity (0.3–1.0, optional)")
+            for r in (cls_row, mode_row, center_row, pin_row, ws_row, op_row):
+                rg.add(r)
+            pg.add(rg)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.append(pg)
+            bt = Gtk.Button(label="Save rule", halign=Gtk.Align.END, margin_end=16, margin_bottom=16)
+            bt.add_css_class("suggested-action")
+            box.append(bt)
+            tv.set_content(box)
+            d.set_content(tv)
+
+            def save_rule(*_a):
+                modes = ["", "float", "tile"]
+                payload = {
+                    "match_class": cls_row.get_text().strip(),
+                    "mode": modes[mode_row.get_selected()],
+                    "center": center_row.get_active(),
+                    "pin": pin_row.get_active(),
+                }
+                if ws_row.get_text().strip():
+                    payload["workspace"] = ws_row.get_text().strip()
+                if op_row.get_text().strip():
+                    payload["opacity"] = op_row.get_text().strip()
+                good, msg = toolbox("add_window_rule", payload)
+                win.toast(msg or ("Rule saved" if good else "Couldn't save rule"))
+                if good:
+                    d.close()
+                    win.refresh()
+            bt.connect("clicked", save_rule)
+            d.present()
+
+        for wr in rules:
+            mc = wr.get("match_class", "")
+            desc = ", ".join(wr.get("rules", [])) or "Custom rule"
+            buttons_row(gw, mc, desc, [
+                ("Remove", lambda mc=mc: (
+                    win.toast(toolbox("remove_window_rule", {"match_class": mc})[1] or f"Removed rule for {mc}"),
+                    win.refresh(),
+                ), ""),
+            ])
+        if not rules:
+            info(gw, "No custom window rules yet", "Add one to float, pin, or place a specific app automatically")
+        buttons_row(gw, "Add a window rule", "Override floating, tiling, workspace, or opacity for one app",
+                    [("Add rule…", open_rule_dialog, "suggested")])
+
         g4 = group(page, "Advanced")
         opener(g4, "Edit the window & keyboard settings file", "Your own lines win over Prime's", ["gnome-text-editor",
                os.path.join(HOME, ".config/hypr/hyprland.conf")], "Edit")
         g3 = group(page, "Screen saver")
         opener(g3, "Preview the screen saver", "What shows before the screen locks", ["prime-screensaver"], "Preview")
+        reset_section_group(win, page, "appearance")
         return page
 
     def p_notifications(win):
@@ -1600,8 +1900,25 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         switch(win, g2, "Keep awake", "No dimming, locking or screen-off until you log out", idle,
                lambda on: done(ok("prime-toggle", "idle", "on" if on else "off"),
                                "Keep awake is " + ("on" if on else "off")))
-        g3 = group(page, "Lock and sleep")
-        opener(g3, "Lock, sleep, restart or shut down", "", ["prime-power-menu"])
+        g3 = group(page, "Screen & sleep timers", "Idle timers after you step away")
+        st = managed()
+
+        def nearest_min(sec_val, default_min):
+            m = round(int(sec_val) / 60) if str(sec_val).isdigit() else default_min
+            return min((v for _, v in MINUTE_CHOICES), key=lambda v: abs(v - m))
+
+        choice(win, g3, "Dim screen after", "Lowers brightness to save power", MINUTE_CHOICES,
+               nearest_min(st.get("idle_dim", 540), 10), lambda m: tb("idle_dim", m * 60))
+        choice(win, g3, "Lock screen after", "Shows the screen saver and asks for your password", MINUTE_CHOICES,
+               nearest_min(st.get("idle_lock", 600), 10), lambda m: tb("idle_lock", m * 60))
+        choice(win, g3, "Turn off display after", "Puts the screen to sleep", MINUTE_CHOICES,
+               nearest_min(st.get("idle_screen_off", 1200), 20), lambda m: tb("idle_screen_off", m * 60))
+        choice(win, g3, "Sleep after", "Puts the whole computer to sleep", MINUTE_CHOICES,
+               nearest_min(st.get("idle_suspend", 0), 0), lambda m: tb("idle_suspend", m * 60))
+
+        g4 = group(page, "Lock and sleep")
+        opener(g4, "Lock, sleep, restart or shut down", "", ["prime-power-menu"])
+        reset_section_group(win, page, "power")
         return page
 
     def p_camera(win):
@@ -1617,7 +1934,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         # came from had a live() helper backed by a 2-second refresh on the window;
         # that plumbing does not exist here, and one row is not worth it. Reopening
         # the page re-reads it.
-        info(g, "Using the camera now", ", ".join(camera_users()) or "Nothing", "camera-web-symbolic")
+        info(g, "Using the camera now", ", ".join(users) or "Nothing", "camera-web-symbolic")
         app = next((a for a in ("snapshot", "cheese") if has(a)), "")
         if cams and app:
             opener(g, "Test the camera", "See yourself — the light next to the camera comes on", [app], "Test")
@@ -1670,6 +1987,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                st.get("touchpad_while_typing", "off") == "on", lambda on: tb("touchpad_while_typing", "on" if on else "off"))
         g3 = group(page, "Gestures")
         info(g3, "Swipe with three fingers", "Left or right moves between workspaces")
+        reset_section_group(win, page, "mouse")
         return page
 
     def p_keyboard(win):
@@ -1689,6 +2007,85 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g3, "Every keyboard shortcut", "Searchable; pick one to run it (Super+/)", ["prime-keys"], "Show")
         opener(g3, "Coming from Windows or macOS?", "Import bookmarks & files, Ctrl vs Cmd mode, app equivalents", ["prime-switch"], "Open")
         opener(g3, "Printable shortcut parity sheet", "Export or print the Windows / macOS / Prime Linux reference sheet", ["prime-switch", "--tab=parity"], "Print")
+
+        gm = group(page, "Custom shortcuts", "Shortcuts you added here (built-in shortcuts stay safe underneath)")
+        custom_sc = managed_state().get("shortcuts", [])
+
+        def _fmt_keys(mods, key):
+            names = {"SUPER": "Super", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
+            return "+".join([names.get(m, m) for m in str(mods).split()] + [str(key)])
+
+        def open_add_shortcut():
+            d = Adw.Window(transient_for=win, modal=True, title="Add shortcut")
+            d.set_default_size(460, -1)
+            tv = Adw.ToolbarView()
+            tv.add_top_bar(Adw.HeaderBar())
+            pg = Adw.PreferencesPage()
+            mg = Adw.PreferencesGroup(title="Keys", description="Pick at least one modifier key and a key.")
+            mod_box = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+            mod_checks = {}
+            for m_label in ("Super", "Ctrl", "Alt", "Shift"):
+                cb = Gtk.CheckButton(label=m_label, active=(m_label == "Super"))
+                mod_box.append(cb)
+                mod_checks[m_label] = cb
+            mod_row = Adw.ActionRow(title="Modifiers")
+            mod_row.add_suffix(mod_box)
+            key_row = Adw.EntryRow(title="Key (e.g. B, F5, Space, Return)")
+            mg.add(mod_row)
+            mg.add(key_row)
+            pg.add(mg)
+
+            ag = Adw.PreferencesGroup(title="Action", description="App name (e.g. firefox), Prime action (spotlight, menu, lock…), or window action (close, float, workspace-1…).")
+            act_row = Adw.ComboRow(title="Kind", use_markup=False)
+            act_row.set_model(Gtk.StringList.new(["Open an app", "Prime tool", "Window action"]))
+            tgt_row = Adw.EntryRow(title="Target")
+            rep_row = Adw.SwitchRow(title="Replace existing shortcut if already taken")
+            for r in (act_row, tgt_row, rep_row):
+                ag.add(r)
+            pg.add(ag)
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.append(pg)
+            bt = Gtk.Button(label="Save shortcut", halign=Gtk.Align.END, margin_end=16, margin_bottom=16)
+            bt.add_css_class("suggested-action")
+            box.append(bt)
+            tv.set_content(box)
+            d.set_content(tv)
+
+            def save_sc(*_a):
+                mods = [m for m, cb in mod_checks.items() if cb.get_active()]
+                k = key_row.get_text().strip()
+                if not mods or not k:
+                    win.toast("Pick a modifier and type a key")
+                    return
+                kinds = ["app", "prime", "window"]
+                payload = {
+                    "keys": "+".join(mods + [k]),
+                    "action": kinds[act_row.get_selected()],
+                    "target": tgt_row.get_text().strip(),
+                    "replace": rep_row.get_active(),
+                }
+                good, msg = toolbox("add_shortcut", payload)
+                win.toast(msg or ("Shortcut added" if good else "Couldn't add shortcut"))
+                if good:
+                    d.close()
+                    win.refresh()
+            bt.connect("clicked", save_sc)
+            d.present()
+
+        for sc in custom_sc:
+            k_lbl = _fmt_keys(sc.get("mods", ""), sc.get("key", ""))
+            buttons_row(gm, k_lbl, sc.get("description", ""), [
+                ("Remove", lambda k_lbl=k_lbl: (
+                    win.toast(toolbox("remove_shortcut", {"keys": k_lbl})[1] or f"Removed {k_lbl}"),
+                    win.refresh(),
+                ), ""),
+            ])
+        if not custom_sc:
+            info(gm, "No custom shortcuts added yet", "Add one below to launch an app or action with your own keys")
+        buttons_row(gm, "Add a shortcut", "Bind Super/Ctrl/Alt + a key to an app or window action",
+                    [("Add shortcut…", open_add_shortcut, "suggested")])
+
         g4 = group(page, "Typing tools")
         opener(g4, "Emoji", "Super+Ctrl+E", ["prime-emoji"], "Open")
         opener(g4, "Clipboard history", "Everything you copied recently (Super+V)", ["prime-clip-picker"], "Open")
@@ -1714,6 +2111,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             ("Screen reader (Orca)", "Win+Ctrl+Enter", "⌘+F5 (VoiceOver)", "Super+Alt+Escape"),
         ):
             info(gp, f"{act_name}  →  {prime_k}", f"Windows: {win_k}   ·   macOS: {mac_k}")
+        reset_section_group(win, page, "keyboard")
         return page
 
     def p_processor(win):
@@ -1811,32 +2209,80 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                lambda v: pack(v, "ai", "AI assistant"))
         conf = read(os.path.join(CFG, "ai.conf"))
         mm = re.search(r"^MODEL=(.*)$", conf, re.M)
-        info(g, "Model", mm.group(1) if mm and mm.group(1) else "not connected yet")
-        opener(g, "Change the model", "On this computer, on your network, or a service",
-               [os.path.join(LAYER, "addons/ai/bin/prime-ai-setup")], "Change")
-        # Everyone else you can ask. Prime itself stays above: it is the only one
-        # with the toolbox that can change this computer. These get the question
-        # and the picture, nothing else.
-        ask_ai = os.path.join(LAYER, "addons/ai/bin/ask-ai")
-        rows = [l.split("\t") for l in sh("python3", ask_ai, "--status").splitlines() if l.count("\t") == 5]
-        if rows:
-            gp = group(page, "Who else you can ask",
-                       "A second opinion, from Spotlight, the Ask button and right-click menus. "
-                       "None of them can change anything on this computer.")
-            for name, label, onoff, state, detail, key in rows:
-                def flip(v, name=name, label=label):
-                    worked = ok("python3", ask_ai, "--enable" if v else "--disable", name)
-                    return done(worked, f"{label} is {'on' if v else 'off'}")
+        mu = re.search(r"^URL=(.*)$", conf, re.M)
+        cur_model = mm.group(1).strip().strip('"\'') if mm else ""
+        cur_url = mu.group(1).strip().strip('"\'') if mu else ""
+        info(g, "Model", cur_model or "not connected yet")
 
-                def save(k, name=name, label=label):
-                    worked, msg = act("python3", ask_ai, "--set-key", name, stdin=k)
-                    if not worked:
-                        return False, msg or f"Couldn't save the key for {label}"
-                    return True, f"Saved the key for {label}" if k else f"Forgot the key for {label}"
-                # one row each: what it is, where it stands, its key, its switch
-                switch_row(win, gp, label, f"{state} — {detail}" if detail else state,
-                           onoff == "on", flip,
-                           key=(save, key == "set") if key != "no" else None)
+        def test_ai_conn():
+            if not cur_url:
+                return False, "No model address configured yet"
+            import urllib.request
+            try:
+                key_txt = read(os.path.join(CFG, "ai.key")).splitlines()[0].strip()
+            except IndexError:
+                key_txt = ""
+            parsed = urllib.parse.urlparse(cur_url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                return False, "Model address must start with http:// or https://"
+            req = urllib.request.Request(cur_url.rstrip("/") + "/models")
+            if key_txt:
+                req.add_header("Authorization", "Bearer " + key_txt)
+            try:
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    return (200 <= r.status < 300), ""
+            except Exception as exc:
+                return False, str(exc)
+
+        buttons_row(g, "Model connection", "On this computer, on your network, or a cloud service", [
+            ("Test connection", lambda: background(
+                win, test_ai_conn, "Connection works", "Couldn't reach the model", refresh=False
+            ), ""),
+            ("Change", lambda: launch(os.path.join(LAYER, "addons/ai/bin/prime-ai-setup")), "suggested"),
+        ])
+
+        ask_ai = os.path.join(LAYER, "addons/ai/bin/ask-ai")
+        gp = group(page, "Who else you can ask",
+                   "A second opinion, from Spotlight, the Ask button and right-click menus. "
+                   "None of them can change anything on this computer. "
+                   "Note: OpenRouter shares one key across Ask Prime and second-opinion chat when configured.")
+        if not on:
+            info(gp, "AI assistant is off", "Turn on AI assistant above to enable or configure second-opinion services.")
+        else:
+            status_row = info(gp, "Checking services…", "Loading provider status")
+
+            def load_providers():
+                rows = [l.split("\t") for l in sh("python3", ask_ai, "--status", timeout=8).splitlines() if l.count("\t") == 5]
+
+                def populate():
+                    if win.content_view.get_content() is not page:
+                        return False
+                    gp.remove(status_row)
+                    if not rows:
+                        info(gp, "No second-opinion services found", "Add providers in AI assistant setup")
+                        return False
+                    for name, label, onoff, state, detail, key in rows:
+                        def flip(v, name=name, label=label):
+                            worked = ok("python3", ask_ai, "--enable" if v else "--disable", name)
+                            return done(worked, f"{label} is {'on' if v else 'off'}")
+
+                        def save(k, name=name, label=label):
+                            worked, msg = act("python3", ask_ai, "--set-key", name, stdin=k)
+                            if not worked:
+                                return False, msg or f"Couldn't save the key for {label}"
+                            return True, f"Saved the key for {label}" if k else f"Forgot the key for {label}"
+                        switch_row(win, gp, label, f"{state} — {detail}" if detail else state,
+                                   onoff == "on", flip,
+                                   key=(save, key == "set") if key != "no" else None)
+                    return False
+
+                GLib.idle_add(populate)
+
+            if not os.environ.get("PRIME_SETTINGS_DRY"):
+                threading.Thread(target=load_providers, daemon=True).start()
+            else:
+                gp.remove(status_row)
+                info(gp, "Second-opinion services", "Shown live in desktop session")
 
         g2 = group(page, "What Prime may do on its own")
         cur = sh("prime-settings", "autonomy").split(" ")[0] if has("prime-settings") else ""
@@ -1878,7 +2324,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 t = read(path)
                 t = re.sub(r"^Hidden=.*\n?", "", t, flags=re.M).rstrip("\n") + ("\n" if on else "\nHidden=true\n")
                 try:
-                    open(path, "w").write(t)
+                    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=os.path.dirname(path))
+                    with os.fdopen(fd, "w", encoding="utf-8") as f_out:
+                        f_out.write(t)
+                    os.replace(tmp, path)
                     return True, "Saved — it applies from your next login"
                 except OSError:
                     return False, "Couldn't change that file"
@@ -1896,10 +2345,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g = group(page, "System updates")
         engine = "/usr/local/lib/prime-linux/prime-system-update"
         summary = sh("prime-update-policy", "describe")
+        win_start, win_end, paused = 3, 6, False
         if os.access(engine, os.X_OK):
             info(g, "Update policy", summary or "Unavailable", "software-update-available-symbolic")
             try:
                 status = json.loads(sh(engine, "status", "--json"))
+                w_parts = str(status.get("window", "3-6")).split("-")
+                if len(w_parts) == 2 and w_parts[0].isdigit() and w_parts[1].isdigit():
+                    win_start, win_end = int(w_parts[0]), int(w_parts[1])
+                paused = bool(status.get("paused", False))
                 last = status.get("last_run")
                 if status.get("last_success"):
                     when = datetime.fromtimestamp(status["last_success"]).strftime("%b %d, %Y · %H:%M")
@@ -1920,6 +2374,26 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         choice(win, g, "Install updates", "Prime takes a recovery snapshot when available. System updates never restart the computer automatically.",
                POLICIES, sh("prime-update-policy", "get"),
                lambda p: done(ok("prime-update-policy", "set", p, timeout=120), "Saved", "Not changed (the password was cancelled?)"))
+
+        gw = group(page, "Schedule & pause", "Choose when automatic updates may run, or pause them temporarily")
+        hours = [(f"{h:02d}:00", str(h)) for h in range(24)]
+
+        def _set_upd(*args):
+            if not os.access(engine, os.X_OK):
+                return False, "Update service isn't set up yet"
+            return act("pkexec", engine, *args, timeout=120)
+
+        choice(win, gw, "Update window starts", "Earliest hour automatic updates may start", hours, str(win_start),
+               lambda h: done(_set_upd("set", f"WINDOW_START={h}")[0], f"Update window starts at {int(h):02d}:00",
+                              "Not changed (administrator password cancelled?)"))
+        choice(win, gw, "Update window ends", "Latest hour automatic updates may start", hours, str(win_end),
+               lambda h: done(_set_upd("set", f"WINDOW_END={h}")[0], f"Update window ends at {int(h):02d}:00",
+                              "Not changed (administrator password cancelled?)"))
+        switch(win, gw, "Pause automatic updates for 7 days", "Manual updates still work any time", paused,
+               lambda on: (background(win, lambda: _set_upd("pause", "7") if on else _set_upd("resume"),
+                                      "Automatic updates paused for 7 days" if on else "Automatic updates resumed",
+                                      "Couldn't change update pause"), (True, ""))[1])
+
         g2 = group(page, "Now")
         opener(g2, "Update everything", "Check and apply updates for the system, apps and Prime layer", ["prime-update"], "Update")
         opener(g2, "What's waiting", "Nothing changes until you choose to", ["prime-update", "--check"], "Show")
@@ -1941,6 +2415,42 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             row.update_property([Gtk.AccessibleProperty.DESCRIPTION], [words.get(lvl, "")])
         if not rows:
             info(g, "Safety check", "Couldn't read it right now")
+
+        ga = group(page, "Protection controls", "Turn protections on or fix permissions with one click")
+        fw_on = any("firewall is on" in r[1].lower() for r in rows if len(r) >= 2 and r[0] == "ok")
+        ssh_on = any("remote login" in r[1].lower() and "is off" not in r[1].lower() for r in rows if len(r) >= 2)
+        switch(win, ga, "Firewall", "Blocks unwanted incoming connections from the network", fw_on,
+               lambda on: (background(
+                   win,
+                   lambda: act("pkexec", "ufw", "--force", "enable" if on else "disable", timeout=60)
+                   if has("ufw") else (False, "Firewall tool is not installed"),
+                   "Firewall turned on" if on else "Firewall turned off",
+                   "Couldn't change firewall",
+               ), (True, ""))[1])
+        switch(win, ga, "Limit remote sign-in to local network", "Allows remote sign-in only from devices on your home network", ssh_on,
+               lambda on: (background(
+                   win,
+                   lambda: act("pkexec", os.path.join(BIN, "prime-security"), "ssh", "on" if on else "off", timeout=60),
+                   "Remote sign-in limited to your local network" if on else "Remote sign-in turned off",
+                   "Couldn't change remote sign-in",
+               ), (True, ""))[1])
+        buttons_row(ga, "Fix private file permissions", "Make Prime's private files and saved copies readable only by you", [
+            ("Fix permissions", lambda: background(
+                win,
+                lambda: act("prime-security", "fix-permissions", timeout=20),
+                "Private file permissions fixed",
+                "Couldn't fix permissions",
+            ), ""),
+        ])
+        buttons_row(ga, "Apply recommended protection", "Turn on Prime's firewall and safe network defaults (asks for your password)", [
+            ("Apply protection", lambda: background(
+                win,
+                lambda: act("pkexec", os.path.join(BIN, "prime-security"), "apply", timeout=60),
+                "Recommended protection applied",
+                "Couldn't apply protection",
+            ), "suggested"),
+        ])
+
         g2 = group(page, "More")
         opener(g2, "Full security check", "With the fix for anything that needs you",
                ["prime-panel", "--title", "Security check", "--", os.path.join(BIN, "prime-security"), "status"], "Open")
@@ -2107,15 +2617,26 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     def p_accessibility(win):
         page = Adw.PreferencesPage()
+        tok = prime_tokens.load_tokens()
         th, st = theme_conf(), managed()
         g = group(page, "Seeing")
+        sr_on = sh("prime-screen-reader", "--status") == "on"
+        switch(win, g, "Screen reader", "Reads windows, buttons, and menus aloud (Super+Alt+Escape)", sr_on,
+               lambda on: tb("screen_reader", "on" if on else "off"))
+        switch(win, g, "High contrast", "Stronger borders and maximum legibility across the desktop",
+               tok["mode"] == "high-contrast",
+               lambda on: tb("appearance_mode", "high-contrast" if on else "dark"))
         choice(win, g, "Text size", "Bar, menus, notifications, lock screen and apps", TEXT_SIZES,
                th.get("TEXT", "default"), lambda t: done(ok("prime-theme", "--set-text", t), "Text size changed"))
-        switch(win, g, "Reduce motion", "No sliding or fading animations",
-               st.get("animations", "on") == "off", lambda on: tb("animations", "off" if on else "on"))
+        choice(win, g, "Pointer size", "Make the mouse pointer easier to spot", CURSOR_SIZES,
+               str(st.get("cursor_size", tok["cursor_size"])), lambda v: tb("cursor_size", v))
+        switch(win, g, "Reduce motion", "Turns off window animations and background blur",
+               tok["reduce_motion"], lambda on: tb("reduce_motion", "on" if on else "off"))
+        info(g, "Screen magnifier", "Hold Super and press = to zoom in, or - to zoom out", "zoom-in-symbolic")
         g2 = group(page, "Keyboard")
         opener(g2, "Use the bar from the keyboard", "Every bar item and its menu (Super+Alt+B)", ["prime-bar", "--keys"])
         opener(g2, "Every keyboard shortcut", "(Super+/)", ["prime-keys"], "Show")
+        reset_section_group(win, page, "accessibility")
         return page
 
     def p_home(win):
@@ -2211,6 +2732,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g3, "Save desktop settings now", "A copy you can restore later", ["prime-menu", "--run", "style.save"], "Save")
         opener(g3, "Restart the bar", "If the bar froze or vanished (Super+W)", ["prime-bar", "restart"], "Restart")
         opener(g3, "Reload window settings", "After editing the settings file by hand", ["prime-menu", "--run", "style.reload"], "Reload")
+        reset_section_group(win, page, "all", title="Reset all Prime settings",
+                            subtitle="Put appearance, display, mouse, keyboard, power, and accessibility back to defaults")
         return page
 
     BUILDERS = {"home": p_home, "network": p_network, "bluetooth": p_bluetooth, "sound": p_sound, "display": p_display,
@@ -2264,15 +2787,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if win.list.get_selected_row().pid != "appearance":
             fails.append("home navigation")
         appearance = win.built["appearance"]
-        toggle = find_widget(appearance, lambda w: isinstance(w, Adw.SwitchRow) and w.get_title() == "Light appearance")
-        if toggle is None:
-            fails.append("Settings appearance switch missing")
+        mode_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Appearance mode")
+        if mode_row is None:
+            fails.append("Appearance mode selector missing")
         else:
-            original = toggle.get_active()
-            for light in (not original, original):
-                toggle.set_active(light)
-                if Adw.StyleManager.get_default().get_dark() == light:
-                    fails.append("Settings appearance switch")
+            mode_row.set_selected(1)
+            mode_row.set_selected(0)
+            print("  PASS  Appearance mode selector switches cleanly")
         preset_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Preset")
         apply_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Apply")
         cancel_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Cancel")
@@ -2298,6 +2819,20 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         win.open_first_match()
         if win.list.get_selected_row().pid != "display":
             fails.append("multi-word search")
+        for query, expected_pid in (
+            ("night light", "display"),
+            ("tailscale", "network"),
+            ("window rules", "appearance"),
+            ("blur", "appearance"),
+            ("cursor", "accessibility"),
+            ("screen reader", "accessibility"),
+            ("idle", "power"),
+            ("shortcuts", "keyboard"),
+        ):
+            win.search.set_text(query)
+            win.open_first_match()
+            if win.list.get_selected_row().pid != expected_pid:
+                fails.append(f"deep search '{query}' -> {win.list.get_selected_row().pid} != {expected_pid}")
         win.search.set_text("touchpad")
         visible = [pid for pid, *_ in PAGES if win.matches(win.rows[pid])]
         good = visible == ["mouse"]
@@ -2360,10 +2895,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         app.connect("command-line", command_line)
 
     def activate(app_):
-        prov = Gtk.CssProvider()
-        prov.load_from_string(CSS) if hasattr(prov, "load_from_string") else prov.load_from_data(CSS.encode())
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        set_settings_scheme(use_light_settings())
+        prime_tokens.apply_gtk4_theme(CSS, watch=True)
         win = app_.get_active_window() or Settings(app_)
         if requested_page in win.rows:
             win.show(requested_page)

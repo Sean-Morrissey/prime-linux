@@ -23,7 +23,17 @@ fi
 say() { [ -n "${PRIME_PANEL:-}" ] && echo "@$1 $2" || printf '  %s\n' "$2"; }
 
 section() { printf '\n== %s\n' "$1"; }
-plain() { sed -e 's/\x1b\[[0-9;]*m//g' -e "s|$HOME|~|g"; }
+plain() {
+    awk -v h="$HOME" '{
+        gsub(/\033\[[0-9;]*m/, "")
+        if (h != "") {
+            while ((i = index($0, h)) > 0) {
+                $0 = substr($0, 1, i - 1) "~" substr($0, i + length(h))
+            }
+        }
+        print
+    }'
+}
 
 report() {
     printf 'Prime Linux help report — %s\n' "$(date '+%Y-%m-%d %H:%M')"
@@ -43,7 +53,12 @@ report() {
     section "Safety summary"
     PRIME_NO_PANEL=1 "$BIN/prime-security" status 2>&1 | plain
     section "Last install (end of log)"
-    tail -n 25 "$(ls -t "${XDG_STATE_HOME:-$HOME/.local/state}"/prime/logs/install-*.log 2>/dev/null | head -1)" 2>/dev/null | plain
+    last_log="$(ls -t "${XDG_STATE_HOME:-$HOME/.local/state}"/prime/logs/install-*.log 2>/dev/null | head -1 || true)"
+    if [ -n "$last_log" ] && [ -r "$last_log" ]; then
+        tail -n 25 "$last_log" 2>/dev/null | plain
+    else
+        echo "(no install log yet)"
+    fi
     section "Recent problems from Prime's background services (this boot)"
     journalctl --user -b -p warning --no-pager -o short-monotonic -n 40 -t prime-bar -t waybar -t prime-health -t prime-osd 2>/dev/null | plain || true
 }

@@ -306,7 +306,7 @@ else
     else
         # never lost on a re-run: an edited copy of ours is set aside (prime-uninstall
         # doesn't restore it); a file of your own is backed up like any other
-        if head -1 "$hwf" | grep -q '^# Written by the Prime Linux installer'; then
+        if grep -q '^# Written by the Prime Linux installer' < <(head -1 "$hwf"); then
             run mkdir -p "$BACKUP/hypr"; run cp -a "$hwf" "$BACKUP/hypr/hardware.conf.edited-$STAMP"
             info "~/.config/hypr/hardware.conf — your edits saved to ${BACKUP/#$HOME/\~}/hypr/, refreshed"
         else backup hypr/hardware.conf; info "~/.config/hypr/hardware.conf — yours backed up, replaced"; fi

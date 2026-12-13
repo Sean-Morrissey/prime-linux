@@ -194,8 +194,8 @@ gaming() { # prints what looks like a game, or nothing
     rt="/run/user/$uid"
     for sig in "$rt"/hypr/*/; do
       [ -d "$sig" ] || continue
-      if runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
-           timeout 3 hyprctl -j activewindow 2>/dev/null | grep -Eq '"fullscreen": *([1-9]|true)'; then
+      if grep -Eq '"fullscreen": *([1-9]|true)' < <(runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
+           timeout 3 hyprctl -j activewindow 2>/dev/null); then
         hits="$hits fullscreen"
       fi
     done
@@ -221,7 +221,7 @@ power() { # "ac" | "battery <percent>"
 metered() {
   fact_override metered && return 0
   command -v nmcli >/dev/null || { echo no; return; }
-  nmcli -t -f GENERAL.METERED dev show 2>/dev/null | grep -Eq ':yes( \(guessed\))?$' && echo yes || echo no
+  grep -Eq ':yes( \(guessed\))?$' < <(nmcli -t -f GENERAL.METERED dev show 2>/dev/null) && echo yes || echo no
 }
 
 free_gb()      { fact_override free_gb  || df -BG --output=avail /     2>/dev/null | tail -1 | tr -dc '0-9'; }
@@ -267,7 +267,7 @@ has_snapper_root() {
   [ -e /etc/snapper/configs/root ] && command -v snapper >/dev/null
 }
 can_snapshot() { [ "$SNAPSHOTS" != off ] && [ "$(root_fs)" = btrfs ] && has_snapper_root; }
-booted_from_snapshot() { findmnt -no OPTIONS / 2>/dev/null | grep -q 'subvol=[^,]*\.snapshots/[0-9]'; }
+booted_from_snapshot() { grep -q 'subvol=[^,]*\.snapshots/[0-9]' < <(findmnt -no OPTIONS / 2>/dev/null); }
 
 snapshots_tsv() { # level<TAB>message<TAB>fix — what doctor and status print
   local fs bl

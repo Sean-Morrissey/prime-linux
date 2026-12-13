@@ -46,8 +46,10 @@ GEN="$LAYER/bin/prime-theme"
 # ── environment for live checks (hyprctl, dbus, wtype) ───────────────────────
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
-[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && \
-    export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
+    export HYPRLAND_INSTANCE_SIGNATURE
+fi
 [ -z "${WAYLAND_DISPLAY:-}" ] && export WAYLAND_DISPLAY="wayland-1"
 
 # ── a Prime command, found the way the desktop session finds it ─────────────

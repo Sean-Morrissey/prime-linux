@@ -129,7 +129,8 @@ enable_multilib() {
     say "Steam and Windows games need 32-bit libraries, which come from the"
     say "\"multilib\" package repository. It's switched off on this computer."
     ask "Switch it on now? (edits /etc/pacman.conf; a backup copy is kept)" y || return 1
-    local backup="/etc/pacman.conf.prime-$(date +%Y%m%d-%H%M%S)"
+    local backup
+    backup="/etc/pacman.conf.prime-$(date +%Y%m%d-%H%M%S)"
     sudo cp /etc/pacman.conf "$backup" || return 1
     if grep -qE '^[[:space:]]*#[[:space:]]*\[multilib\]' /etc/pacman.conf; then
         sudo awk '

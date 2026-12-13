@@ -104,7 +104,7 @@ ck "Show in folder opens Pictures › Screenshots"   "grep -q 'Pictures/Screensh
 echo '{"settings": {"after_screenshot": "save"}}' > "$H/.config/prime/settings.json"; : > "$T/pick"; snip
 ck "\"just save and copy\": no buttons at all"     "[ -s '$T/clip' ] && ! grep -q -- '--action' '$T/notes'"
 echo ai > "$H/.config/prime/addons"
-mkdir -p "$T/layer"; cp -r "$REPO/layer/bin" "$REPO/layer/addons" "$T/layer/"
+mkdir -p "$T/layer"; cp -R "$REPO/layer/bin" "$REPO/layer/addons" "$T/layer/"
 printf '#!/bin/sh\necho "$*" > "%s/asked"\n' "$T" > "$T/layer/addons/ai/bin/prime-ask"; chmod +x "$T/layer/addons/ai/bin/prime-ask"
 asnip() { rm -f "$T/notes" "$T/asked"; HOME="$H" XDG_RUNTIME_DIR="$T" PATH="$F:$PATH" timeout 20 bash "$T/layer/bin/prime-snip" area "$@"; }
 echo '{"settings": {}}' > "$H/.config/prime/settings.json"; : > "$T/pick"; asnip

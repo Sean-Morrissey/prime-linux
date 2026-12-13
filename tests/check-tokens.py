@@ -158,6 +158,8 @@ def check_generate_all() -> None:
             text = p.read_text(encoding="utf-8")
             assert text.strip(), f"empty generated file: {fname}"
             if fname.endswith(".css"):
+                if fname in ("tokens.css", "colors.css"):
+                    assert ":root" not in text, f"GTK3-incompatible :root selector found in {fname}"
                 hits = [
                     f"{fname}:{n}: {line.strip()}"
                     for n, line in enumerate(text.splitlines(), 1)

@@ -356,16 +356,13 @@ def _render_tokens_css(t: dict[str, Any]) -> str:
     s = t["surfaces"]
     a = t["accent"]
     r, g, b = t["accent_rgb"]
-    d = t["density_tokens"]
-    sp = t["spacing"]
-    m = t["motion"]
     fg_dim = hex_to_rgba_css(p["ink_1"], 0.72 if t["mode"] == "light" else 0.62)
     fg_faint = hex_to_rgba_css(p["ink_1"], 0.62 if t["mode"] == "light" else 0.50)
     if t["mode"] == "high-contrast":
         fg_dim = "#e2e4ea"
         fg_faint = "#c4c8d4"
     return f"""/* written by prime_tokens.py ({t['mode']} · {t['density']} · text {t['text_size']}) */
-@define-color accent        #{a};
+@define-color accent #{a};
 @define-color accent_fg     {t['on_accent']};
 @define-color accent_soft   rgba({r}, {g}, {b}, 0.16);
 @define-color surface_0     {p['surface_0']};
@@ -392,20 +389,6 @@ def _render_tokens_css(t: dict[str, Any]) -> str:
 @define-color amber         {p['warn']};
 @define-color rose          {p['danger']};
 @define-color sapphire      {p['info']};
-
-:root {{
-  --prime-radius-sm: {d['radius_sm']}px;
-  --prime-radius-md: {d['radius_md']}px;
-  --prime-radius-lg: {d['radius_lg']}px;
-  --prime-radius-xl: {d['radius_xl']}px;
-  --prime-space-xs: {sp['xs']}px;
-  --prime-space-sm: {sp['sm']}px;
-  --prime-space-md: {sp['md']}px;
-  --prime-space-lg: {sp['lg']}px;
-  --prime-space-xl: {sp['xl']}px;
-  --prime-motion-fast: {0 if t['reduce_motion'] else m['fast_ms']}ms;
-  --prime-motion-base: {0 if t['reduce_motion'] else m['base_ms']}ms;
-}}
 """
 
 

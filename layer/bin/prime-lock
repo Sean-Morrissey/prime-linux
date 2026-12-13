@@ -11,6 +11,7 @@
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 CONF="$BIN/../default/hypr/hyprlock.conf"
+[ -f "$HOME/.config/hypr/hyprlock.conf" ] && CONF="$HOME/.config/hypr/hyprlock.conf"
 pidof hyprlock >/dev/null && exit 0
 if [ "${1:-}" = --now ] || [ -n "${PRIME_NO_SCREENSAVER:-}" ]; then exec hyprlock -c "$CONF"; fi
 export PRIME_LOCKER="hyprlock -c '$CONF'"

@@ -23,15 +23,22 @@ current() {
 
 write_conf() {   # write_conf "us,de"
     mkdir -p "$(dirname "$CONF")"
-    cat > "$CONF" <<EOF
-# Keyboard layouts — written by Settings → Keyboard layout (prime-keyboard).
-# Switch between them with Super+Ctrl+Space. You can edit this file too.
-input {
-    kb_layout = $1
-}
-EOF
+    local variant="" options=""
+    if [ -f "$CONF" ]; then
+        variant="$(sed -nE 's/^\s*kb_variant\s*=\s*(.*)/\1/p' "$CONF" | tail -1)"
+        options="$(sed -nE 's/^\s*kb_options\s*=\s*(.*)/\1/p' "$CONF" | tail -1)"
+    fi
+    {
+        echo "# Keyboard layouts — written by Settings → Keyboard layout (prime-keyboard)."
+        echo "# Switch between them with Super+Ctrl+Space. You can edit this file too."
+        echo "input {"
+        echo "    kb_layout = $1"
+        [ -n "$variant" ] && echo "    kb_variant = $variant"
+        [ -n "$options" ] && echo "    kb_options = $options"
+        echo "}"
+    } > "$CONF"
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-        "$BIN/prime-hypr" keyword input:kb_layout "$1" >/dev/null 2>&1
+        "$BIN/prime-hypr" keyword input:kb_layout "$1" >/dev/null 2>&1 || true
     fi
     pkill -RTMIN+11 -x waybar 2>/dev/null || true
 }
@@ -41,18 +48,21 @@ describe() { awk -v c="$1" '/^! layout/{f=1;next} /^!/{f=0} f && $1==c {$1=""; s
 case "${1:-}" in
     current) current ;;
     next)
-        hyprctl switchxkblayout all next >/dev/null 2>&1
-        km="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_keymap // empty')"
+        hyprctl switchxkblayout all next >/dev/null 2>&1 || true
+        km="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_keymap // empty' 2>/dev/null || true)"
         note "Keyboard: ${km:-next layout}"
         pkill -RTMIN+11 -x waybar 2>/dev/null || true ;;
     status)
         cur="$(current)"
         case "$cur" in *,*) ;; *) echo '{"text":""}'; exit 0 ;; esac
-        idx="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_layout_index // 0')"
+        idx="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_layout_index // 0' 2>/dev/null || echo 0)"
+        case "$idx" in ''|*[!0-9]*) idx=0 ;; esac
         IFS=, read -r -a L <<<"$cur"
-        code="${L[${idx:-0}]:-${L[0]}}"
-        printf '{"text":"󰌌  %s","tooltip":"Keyboard: %s\\nSuper+Ctrl+Space or click to switch · right-click for more","class":"multi"}\n' \
-            "$code" "$(describe "$code")" ;;
+        code="${L[$idx]:-${L[0]}}"
+        desc="$(describe "$code")"
+        [ -n "$desc" ] || desc="$code"
+        jq -cn --arg code "$code" --arg desc "$desc" \
+            '{text: ("󰌌  " + $code), tooltip: ("Keyboard: " + $desc + "\nSuper+Ctrl+Space or click to switch · right-click for more"), class: "multi"}' ;;
     "")
         [ -r "$LST" ] || { note "Keyboard layouts list not found" "$LST"; exit 1; }
         cur="$(current)"; IFS=, read -r -a ON <<<"$cur"

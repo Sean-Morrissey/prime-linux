@@ -16,7 +16,6 @@ import re
 import signal
 import subprocess
 import sys
-import time
 
 import gi
 
@@ -26,8 +25,11 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 GLib.set_prgname("prime-activity")
 BIN = os.path.dirname(os.path.realpath(__file__))
+LAYER = os.path.realpath(os.path.join(BIN, ".."))
 sys.dont_write_bytecode = True          # never leave a cache file inside the layer
+sys.path.insert(0, os.path.join(LAYER, "lib"))
 import importlib.machinery, importlib.util  # noqa: E402,E401
+import prime_tokens  # noqa: E402
 
 # the window style, header and helpers are shared with prime-panel (GTK 4 + libadwaita)
 _loader = importlib.machinery.SourceFileLoader("prime_panel", os.path.join(BIN, "prime-panel"))
@@ -38,8 +40,9 @@ COLS = (("App", True, 0), ("Processor", False, 150), ("Memory", False, 110))
 CSS = """
 .prime-card #activity { background: transparent; }
 .prime-card #activity row { padding: 0 8px; border-radius: 8px; }
-.prime-card #activity row:selected { background-color: alpha(@ACCENT@, 0.22); }
-.prime-card .colhead { font-size: 0.85rem; font-weight: 600; color: rgba(255, 255, 255, 0.55); padding: 8px 14px; }
+.prime-card #activity row:selected { background-color: alpha(@accent, 0.22); }
+.prime-card #activity row:focus-visible { outline: 2px solid @focus_ring; outline-offset: 2px; }
+.prime-card .colhead { font-size: 0.85rem; font-weight: 600; color: @fg_dim; padding: 8px 14px; }
 .prime-card .cell { font-size: 1rem; padding: 7px 14px; }
 """
 
@@ -99,21 +102,25 @@ def snapshot() -> list:
     return rows
 
 
-def cells(values: list) -> Gtk.Box:
+def cells(values: list) -> tuple[Gtk.Box, list[Gtk.Label]]:
     """One line of the table: the app's name takes the room, the numbers keep their width."""
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    labels: list[Gtk.Label] = []
     for (title, expand, width), value in zip(COLS, values):
-        lab = Gtk.Label(label=value, xalign=0.0, hexpand=expand, ellipsize=Pango.EllipsizeMode.END if expand else Pango.EllipsizeMode.NONE)
+        lab = Gtk.Label(label=value, xalign=0.0, hexpand=expand,
+                        ellipsize=Pango.EllipsizeMode.END if expand else Pango.EllipsizeMode.NONE)
         lab.add_css_class("cell")
         if width:
             lab.set_size_request(width, -1)
         box.append(lab)
-    return box
+        labels.append(lab)
+    return box, labels
 
 
 class Activity:
     def __init__(self, offscreen: bool = False, loop=None):
         self.loop, self.pids = loop, []
+        self._row_widgets: list[tuple[Gtk.ListBoxRow, list[Gtk.Label]]] = []
         self.win, card = panel.card_window("Activity — Prime")
         self.win.set_default_size(760, 560)
         self.win.connect("close-request", lambda *_: (self.loop.quit() if self.loop else None) or False)
@@ -157,17 +164,34 @@ class Activity:
     def refresh(self) -> bool:
         sel = self.selected_pid()
         rows = snapshot()[:SHOWN]
-        while (child := self.view.get_first_child()) is not None:
-            self.view.remove(child)
+        # Reuse existing ListBoxRow widgets in place so focus and screen-reader state are preserved.
+        while len(self._row_widgets) > len(rows):
+            old_row, _ = self._row_widgets.pop()
+            self.view.remove(old_row)
         self.pids = []
-        for pid, name, cpu, mem, mb in rows:
-            row = Gtk.ListBoxRow()
-            row.set_child(cells([name, f"{cpu:4.1f}%  {level(cpu)}", f"{mb} MB"]))
-            panel.labelled(row, f"{name}: processor {cpu:.1f} percent, {level(cpu)}; memory {mb} megabytes")
-            self.view.append(row)
+        selected_row = None
+        for idx, (pid, name, cpu, mem, mb) in enumerate(rows):
+            vals = [name, f"{cpu:4.1f}%  {level(cpu)}", f"{mb} MB"]
+            a11y = f"{name}: processor {cpu:.1f} percent, {level(cpu)}; memory {mb} megabytes"
+            if idx < len(self._row_widgets):
+                row, labels = self._row_widgets[idx]
+                for lab, val in zip(labels, vals):
+                    if lab.get_text() != val:
+                        lab.set_text(val)
+                if getattr(row, "prime_name", None) != a11y:
+                    panel.labelled(row, a11y)
+            else:
+                row = Gtk.ListBoxRow()
+                box, labels = cells(vals)
+                row.set_child(box)
+                panel.labelled(row, a11y)
+                self.view.append(row)
+                self._row_widgets.append((row, labels))
             self.pids.append((pid, name))
             if pid == sel:
-                self.view.select_row(row)
+                selected_row = row
+        if selected_row is not None and self.view.get_selected_row() is not selected_row:
+            self.view.select_row(selected_row)
         try:
             la = os.getloadavg()[0] / max(os.cpu_count() or 1, 1) * 100
         except OSError:
@@ -179,7 +203,10 @@ class Activity:
         row = self.view.get_selected_row()
         if row is None:
             return 0, ""
-        return self.pids[row.get_index()]
+        idx = row.get_index()
+        if idx < 0 or idx >= len(self.pids):
+            return 0, ""
+        return self.pids[idx]
 
     def selected_pid(self) -> int:
         return self.selected()[0]
@@ -219,11 +246,7 @@ def main() -> int:
         print("Activity needs the desktop", file=sys.stderr)
         return 1
     panel.install_css()
-    style = Gtk.CssProvider()
-    css = CSS.replace("@ACCENT@", panel.theme_accent())
-    style.load_from_string(css) if hasattr(style, "load_from_string") else style.load_from_data(css.encode())
-    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style,
-                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+    prime_tokens.apply_gtk4_theme(CSS, watch=True)
     if "--screenshot" in sys.argv:
         path = sys.argv[sys.argv.index("--screenshot") + 1]
         a = Activity(offscreen=True)

@@ -24,10 +24,17 @@ PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .co
 SAVE='cd "$HOME" 2>/dev/null || exit 0
 umask 077
 dir=.config-backups/desktop
-mkdir -p "$dir" || exit 0
+mkdir -p -m 700 "$dir" && chmod 700 "$dir" || exit 0
 have=(); for p in "$@"; do [ -e "$p" ] && have+=("$p"); done
 [ ${#have[@]} -gt 0 ] || exit 0
-tar --exclude=.config/hypr/wallpapers --exclude=.config/prime/ai.key -czf "$dir/$(date +%Y%m%d_%H%M%S)_before-update.tar.gz" -- "${have[@]}"
+tmp="$(mktemp "$dir/.tmp.XXXXXX.tar.gz")" || exit 0
+if tar --exclude=.config/hypr/wallpapers --exclude=.config/prime/ai.key \
+       --exclude=.config/prime/capabilities.yaml --exclude=.config/prime/audit.jsonl \
+       -czf "$tmp" -- "${have[@]}"; then
+    mv -f "$tmp" "$dir/$(date +%Y%m%d_%H%M%S)_before-update.tar.gz"
+else
+    rm -f "$tmp"
+fi
 ls -1t "$dir"/*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r -d "\n" rm -f --'
 
 while IFS=: read -r name _ uid _ _ home _; do

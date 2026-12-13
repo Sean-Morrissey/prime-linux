@@ -9,6 +9,7 @@
 set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 VM_DIR="${PRIME_VM_DIR:-$HOME/VMs/prime}"
+VM_USER="${PRIME_VM_USER:-sean}"
 [ -f "$SCRIPT_DIR/arch-cloud.qcow2" ] && VM_DIR="$SCRIPT_DIR"
 cd "$VM_DIR"
 
@@ -58,4 +59,4 @@ qemu-system-x86_64 \
   -serial file:serial.log \
   -pidfile vm.pid -daemonize
 
-echo "vm started (pid $(cat vm.pid)); ssh -i $VM_DIR/id_ed25519 -p 2222 sean@127.0.0.1"
+echo "vm started (pid $(cat vm.pid)); ssh -i $VM_DIR/id_ed25519 -p 2222 $VM_USER@127.0.0.1"

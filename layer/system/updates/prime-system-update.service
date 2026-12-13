@@ -17,5 +17,5 @@ IOSchedulingClass=idle
 TimeoutStartSec=4h
 KillSignal=SIGINT
 SendSIGKILL=no
-# 1 = the update failed (reported to the person), 2 = skipped: both are normal outcomes
-SuccessExitStatus=1 2
+# 2 = skipped (a gate held off the run); real failures (1) mark the unit failed
+SuccessExitStatus=2

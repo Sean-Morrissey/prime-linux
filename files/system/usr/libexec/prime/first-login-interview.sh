@@ -21,9 +21,11 @@ if [ "${1:-}" = "--decline" ]; then
   exit 0
 fi
 
-# already done, or already refused
-[ -e "$IDENTITY" ] && exit 0
-[ -e "$DECLINED" ] && exit 0
+# already done, or already refused (bypass with --force from Prime Setup launcher)
+if [ "${1:-}" != "--force" ]; then
+  [ -e "$IDENTITY" ] && exit 0
+  [ -e "$DECLINED" ] && exit 0
+fi
 
 # A terminal, whatever this desktop calls one. If none of these exist we exit quietly
 # rather than throwing an error box at somebody on their first login.

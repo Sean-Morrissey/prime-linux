@@ -26,115 +26,123 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-# ─────────────────────────────────────────────────────────────────────────────
-# theme (Workstream B luxury tokens: surface-0 #0a0a0e, surface-1 #0c0c10,
-# surface-2 #14141a, ink-1 #ececef, ink-2 #a1a1a6, accent #34d399, radius 6/10/14)
-# ─────────────────────────────────────────────────────────────────────────────
-ACCENT = "#34d399"
-CSS = b"""
-* { font-family: Inter, "Inter", "Noto Sans", sans-serif; }
-window {
-  background-color: #0c0c10;
-  color: #ececef;
-}
-headerbar {
+BIN = os.path.dirname(os.path.realpath(__file__))
+LAYER = os.path.realpath(os.path.join(BIN, ".."))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_tokens  # noqa: E402
+
+
+def _build_css() -> str:
+    t = prime_tokens.load_tokens()
+    p = t["palette"]
+    accent = "#" + t["accent"]
+    on_accent = t["on_accent"]
+    r, g, b = t["accent_rgb"]
+    return f"""
+* {{ font-family: Inter, "Inter", "Noto Sans", sans-serif; }}
+window {{
+  background-color: {p['surface_1']};
+  color: {p['ink_1']};
+}}
+headerbar {{
   background-image: none;
-  background-color: #0a0a0e;
+  background-color: {p['surface_0']};
   box-shadow: none;
   border: none;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+  border-bottom: 1px solid {p['hairline']};
   min-height: 48px;
   padding: 0 12px;
-}
-headerbar .title {
-  color: #ececef;
+}}
+headerbar .title {{
+  color: {p['ink_1']};
   font-weight: 600;
-  font-size: 15px;
-}
-headerbar .subtitle { color: #a1a1a6; font-size: 11px; }
-headerbar button {
+  font-size: 0.9375rem;
+}}
+headerbar .subtitle {{ color: {p['ink_2']}; font-size: 0.6875rem; }}
+headerbar button {{
   background-image: none;
   background-color: transparent;
   border: none;
   border-radius: 10px;
   box-shadow: none;
-  color: #a1a1a6;
-}
-headerbar button:hover { background-color: rgba(255,255,255,0.08); color: #ececef; }
+  color: {p['ink_2']};
+}}
+headerbar button:hover {{ background-color: {p['hover']}; color: {p['ink_1']}; }}
 
 /* sidebar & lists */
-list, list row { background-color: transparent; color: #ececef; border: none; }
-.sidebar { background-color: transparent; border: none; }
-.sidebar row { padding: 8px 16px; border-radius: 10px; color: #a1a1a6; }
-.sidebar row:hover { background-color: rgba(255,255,255,0.04); }
-.sidebar row:selected { background-color: rgba(52,211,153,0.14); }
-.sidebar row:focus { outline: 2px solid #34d399; outline-offset: -2px; }
-.sidebar row label { font-size: 14px; }
-.sidebar row:selected label { color: #34d399; font-weight: 600; }
+list, list row {{ background-color: transparent; color: {p['ink_1']}; border: none; }}
+.sidebar {{ background-color: transparent; border: none; }}
+.sidebar row {{ padding: 8px 16px; border-radius: 10px; color: {p['ink_2']}; }}
+.sidebar row:hover {{ background-color: {p['hover']}; }}
+.sidebar row:selected {{ background-color: rgba({r},{g},{b},0.16); }}
+.sidebar row:focus, .sidebar row:focus-visible {{ outline: 2px solid {p['focus']}; outline-offset: -2px; }}
+.sidebar row label {{ font-size: 0.875rem; }}
+.sidebar row:selected label {{ color: {accent}; font-weight: 600; }}
 
 /* cards */
-.card {
-  background-color: #14141a;
-  border: 1px solid rgba(255,255,255,0.08);
+.card {{
+  background-color: {p['surface_2']};
+  border: 1px solid {p['hairline']};
   border-radius: 14px;
   padding: 16px 24px;
-}
-.card-title {
-  color: #a1a1a6;
-  font-size: 11px;
+}}
+.card-title {{
+  color: {p['ink_2']};
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 1px;
-}
-.metric-label { color: #a1a1a6; font-size: 12px; }
-.metric-value { color: #ececef; font-size: 22px; font-weight: 600; }
-.metric-value.accent { color: #34d399; }
-.metric-unit { color: #a1a1a6; font-size: 12px; }
-.kv-label { color: #a1a1a6; font-size: 13px; }
-.kv-value { color: #ececef; font-size: 13px; }
-.row-title { color: #ececef; font-size: 14px; font-weight: 600; }
-.row-sub { color: #a1a1a6; font-size: 12px; }
-.badge { color: #a1a1a6; font-size: 12px; }
-.ok { color: #34d399; font-size: 12px; }
-.warn { color: #fbbf24; font-size: 12px; }
-.err { color: #f87171; font-size: 12px; }
+}}
+.metric-label {{ color: {p['ink_2']}; font-size: 0.75rem; }}
+.metric-value {{ color: {p['ink_1']}; font-size: 1.375rem; font-weight: 600; }}
+.metric-value.accent {{ color: {accent}; }}
+.metric-unit {{ color: {p['ink_2']}; font-size: 0.75rem; }}
+.kv-label {{ color: {p['ink_2']}; font-size: 0.8125rem; }}
+.kv-value {{ color: {p['ink_1']}; font-size: 0.8125rem; }}
+.row-title {{ color: {p['ink_1']}; font-size: 0.875rem; font-weight: 600; }}
+.row-sub {{ color: {p['ink_2']}; font-size: 0.75rem; }}
+.badge {{ color: {p['ink_2']}; font-size: 0.75rem; }}
+.ok {{ color: {p['ok']}; font-size: 0.75rem; }}
+.warn {{ color: {p['warn']}; font-size: 0.75rem; }}
+.err {{ color: {p['danger']}; font-size: 0.75rem; }}
 
 /* bars */
-progressbar trough { background-color: rgba(255,255,255,0.06); min-height: 6px; border-radius: 6px; }
-progressbar progress { background-color: #34d399; border-radius: 6px; }
+progressbar trough {{ background-color: {p['hover']}; min-height: 6px; border-radius: 6px; }}
+progressbar progress {{ background-color: {accent}; border-radius: 6px; }}
 
 /* buttons & inputs */
-button { border-radius: 10px; padding: 8px 16px; background-image: none; }
-button:focus { outline: 2px solid #34d399; outline-offset: -2px; }
-button.dim {
-  background-color: rgba(255,255,255,0.06);
-  color: #ececef;
-  border: 1px solid rgba(255,255,255,0.08);
-}
-button.dim:hover { background-color: rgba(255,255,255,0.11); }
-button.accent {
-  background-color: #34d399;
-  color: #0a0a0e;
+button {{ border-radius: 10px; padding: 8px 16px; background-image: none; }}
+button:focus, button:focus-visible {{ outline: 2px solid {p['focus']}; outline-offset: -2px; }}
+button.dim {{
+  background-color: {p['hover']};
+  color: {p['ink_1']};
+  border: 1px solid {p['hairline']};
+}}
+button.dim:hover {{ background-color: {p['active_fill']}; }}
+button.accent {{
+  background-color: {accent};
+  color: {on_accent};
   font-weight: 600;
   border: none;
-}
-button.accent:hover { background-color: #4ade80; }
-switch { background-color: rgba(255,255,255,0.12); border-radius: 10px; }
-switch:checked { background-color: #34d399; }
+}}
+button.accent:hover {{ opacity: 0.92; }}
+switch {{ background-color: {p['hover']}; border-radius: 10px; }}
+switch:checked {{ background-color: {accent}; }}
 
-entry {
-  background-color: #0a0a0e;
-  border: 1px solid rgba(255,255,255,0.08);
+entry {{
+  background-color: {p['surface_0']};
+  border: 1px solid {p['hairline']};
   border-radius: 10px;
-  color: #ececef;
+  color: {p['ink_1']};
   padding: 8px 12px;
-}
+}}
 
-scrolledwindow { border: none; background-color: transparent; }
-scrollbar slider { background-color: rgba(255,255,255,0.14); border-radius: 6px; min-width: 8px; min-height: 8px; }
-scrollbar trough { background-color: transparent; }
+scrolledwindow {{ border: none; background-color: transparent; }}
+scrollbar slider {{ background-color: {p['border_strong']}; border-radius: 6px; min-width: 8px; min-height: 8px; }}
+scrollbar trough {{ background-color: transparent; }}
 
 /* confirm / result dialogs */
-dialog { background-color: #14141a; color: #ececef; }
+dialog {{ background-color: {p['surface_2']}; color: {p['ink_1']}; }}
 """
 
 
@@ -237,30 +245,20 @@ def uw_to_w(uw):
 # ─────────────────────────────────────────────────────────────────────────────
 # collectors — each returns a plain dict, so they can be exercised standalone
 # ─────────────────────────────────────────────────────────────────────────────
-_HW_AMDGPU = None
-_HW_K10TEMP = None
-_HW_NVME = None
+def _cpu_temp_hwmon():
+    for name in ("k10temp", "zenpower", "coretemp", "acpitz"):
+        hw = find_hwmon(name)
+        if hw:
+            return hw
+    return None
 
 
-def _amdgpu_hwmon():
-    global _HW_AMDGPU
-    if _HW_AMDGPU is None:
-        _HW_AMDGPU = find_hwmon("amdgpu")
-    return _HW_AMDGPU
-
-
-def _k10temp_hwmon():
-    global _HW_K10TEMP
-    if _HW_K10TEMP is None:
-        _HW_K10TEMP = find_hwmon("k10temp")
-    return _HW_K10TEMP
-
-
-def _nvme_hwmon():
-    global _HW_NVME
-    if _HW_NVME is None:
-        _HW_NVME = find_hwmon("nvme")
-    return _HW_NVME
+def _gpu_hwmon():
+    for name in ("amdgpu", "i915", "xe", "nouveau"):
+        hw = find_hwmon(name)
+        if hw:
+            return hw, name
+    return None, None
 
 
 def _drm_card():
@@ -283,9 +281,25 @@ def cpu_state():
     cur_khz = read_int(os.path.join(cpu0, "scaling_cur_freq"))
     avail_gov = read_text(os.path.join(cpu0, "scaling_available_governors")) or ""
     avail_epp = read_text(os.path.join(cpu0, "energy_performance_available_preferences")) or ""
-    hw = _k10temp_hwmon()
-    tctl = mdeg_to_c(read_int(os.path.join(hw, "temp1_input"))) if hw else None
-    tccd = mdeg_to_c(read_int(os.path.join(hw, "temp3_input"))) if hw else None
+    hw = _cpu_temp_hwmon()
+    tctl = None
+    tccd = None
+    if hw:
+        for cand in ("temp1_input", "temp2_input"):
+            val = mdeg_to_c(read_int(os.path.join(hw, cand)))
+            if val != "—":
+                tctl = val
+                break
+        tccd = mdeg_to_c(read_int(os.path.join(hw, "temp3_input")))
+    if not tctl or tctl == "—":
+        tz_base = "/sys/class/thermal"
+        if os.path.isdir(tz_base):
+            for tz in sorted(os.listdir(tz_base)):
+                if tz.startswith("thermal_zone"):
+                    val = mdeg_to_c(read_int(os.path.join(tz_base, tz, "temp")))
+                    if val != "—":
+                        tctl = val
+                        break
 
     load = None
     try:
@@ -297,7 +311,7 @@ def cpu_state():
     try:
         cpu_model = re.search(r"model name\s*:\s*(.*)", open("/proc/cpuinfo").read()).group(1)
     except Exception:
-        cpu_model = "unknown CPU"
+        cpu_model = "unknown processor"
     ncores = 0
     if os.path.isdir("/sys/devices/system/cpu"):
         for e in os.listdir("/sys/devices/system/cpu"):
@@ -333,7 +347,7 @@ def lact_state():
 
 def gpu_state():
     dev = _drm_card()
-    hw = _amdgpu_hwmon()
+    hw, drv = _gpu_hwmon()
     lact = lact_state()
     out = {
         "temp_c": None,
@@ -345,6 +359,7 @@ def gpu_state():
         "vram_used": None,
         "vram_total": None,
         "perf_level": None,
+        "vendor": drv or "generic",
         "lact_installed": lact["installed"],
         "lact_active": lact["active"],
     }
@@ -362,6 +377,39 @@ def gpu_state():
         out["vram_used"] = read_int(os.path.join(dev, "mem_info_vram_used"))
         out["vram_total"] = read_int(os.path.join(dev, "mem_info_vram_total"))
         out["perf_level"] = read_text(os.path.join(dev, "power_dpm_force_performance_level"))
+        if (not out["sclk_mhz"] or out["sclk_mhz"] == "—") and os.path.exists(os.path.join(dev, "gt_cur_freq_mhz")):
+            gf = read_int(os.path.join(dev, "gt_cur_freq_mhz"))
+            if gf is not None:
+                out["sclk_mhz"] = str(gf)
+    if which("nvidia-smi") and (out["temp_c"] in (None, "—") or out["vram_total"] is None):
+        rc, nv_out, _ = run_cmd([
+            "nvidia-smi",
+            "--query-gpu=temperature.gpu,power.draw,power.limit,clocks.current.graphics,clocks.current.memory,memory.used,memory.total,pstate",
+            "--format=csv,noheader,nounits",
+        ], timeout=4)
+        if rc == 0 and nv_out.strip():
+            parts = [x.strip() for x in nv_out.splitlines()[0].split(",")]
+            if len(parts) >= 8:
+                out["vendor"] = "nvidia"
+                if parts[0].isdigit():
+                    out["temp_c"] = parts[0]
+                try:
+                    out["power_w"] = "%.0f" % float(parts[1])
+                except ValueError:
+                    pass
+                try:
+                    out["power_cap_w"] = "%.0f" % float(parts[2])
+                except ValueError:
+                    pass
+                if parts[3].isdigit():
+                    out["sclk_mhz"] = parts[3]
+                if parts[4].isdigit():
+                    out["mclk_mhz"] = parts[4]
+                if parts[5].isdigit() and parts[6].isdigit():
+                    out["vram_used"] = int(parts[5]) * 1024 * 1024
+                    out["vram_total"] = int(parts[6]) * 1024 * 1024
+                if parts[7]:
+                    out["perf_level"] = parts[7]
     return out
 
 
@@ -426,12 +474,12 @@ def gpu_model():
     if _GPU_MODEL is None:
         rc, out, _ = run_cmd(["lspci"], timeout=6)
         if rc == 0:
-            m = re.search(r"VGA compatible controller: (.*)", out)
-            if not m:
-                m = re.search(r"Display controller: (.*)", out)
-            _GPU_MODEL = m.group(1).strip() if m else "AMD GPU (amdgpu)"
+            m = (re.search(r"VGA compatible controller: (.*)", out)
+                 or re.search(r"3D controller: (.*)", out)
+                 or re.search(r"Display controller: (.*)", out))
+            _GPU_MODEL = m.group(1).strip() if m else "Graphics adapter"
         else:
-            _GPU_MODEL = "AMD GPU (amdgpu)"
+            _GPU_MODEL = "Graphics adapter"
     return _GPU_MODEL
 
 
@@ -597,10 +645,32 @@ def storage_state():
     return {"filesystems": entries}
 
 
+def _block_disks():
+    """Return physical disk devices (NVMe and SATA/SAS) dynamically."""
+    disks = []
+    if os.path.isdir("/sys/block"):
+        for name in sorted(os.listdir("/sys/block")):
+            if re.match(r"^(nvme\d+n\d+|sd[a-z]+|vd[a-z]+)$", name):
+                disks.append("/dev/" + name)
+    return disks
+
+
 def smart_state():
-    nvme_hw = _nvme_hwmon()
-    nvme_temp = mdeg_to_c(read_int(os.path.join(nvme_hw, "temp1_input"))) if nvme_hw else None
-    rc, out, err = run_cmd(["smartctl", "-H", "/dev/nvme0n1"], timeout=15)
+    temps = []
+    hw_base = "/sys/class/hwmon"
+    if os.path.isdir(hw_base):
+        for e in sorted(os.listdir(hw_base)):
+            nm = read_text(os.path.join(hw_base, e, "name"))
+            if nm in ("nvme", "drivetemp"):
+                t = mdeg_to_c(read_int(os.path.join(hw_base, e, "temp1_input")))
+                if t and t != "—":
+                    temps.append((nm, t))
+    nvme_temp = temps[0][1] if temps else None
+    disks = _block_disks()
+    primary = disks[0] if disks else None
+    if not primary:
+        return {"nvme_temp_c": nvme_temp, "health": None, "note": "no physical disk found", "device": "—", "disks": []}
+    rc, out, err = run_cmd(["smartctl", "-H", primary], timeout=15)
     health = None
     note = None
     if rc == 0:
@@ -609,10 +679,10 @@ def smart_state():
     else:
         combined = (out + "\n" + err).lower()
         if "permission" in combined or "requires root" in combined or "operation not permitted" in combined:
-            note = "full SMART requires root (run as admin)"
+            note = "full drive health requires administrator rights"
         else:
-            note = (err or out or "smartctl unavailable").strip()
-    return {"nvme_temp_c": nvme_temp, "health": health, "note": note, "device": "/dev/nvme0n1"}
+            note = (err or out or "drive health tool unavailable").strip()
+    return {"nvme_temp_c": nvme_temp, "health": health, "note": note, "device": primary, "disks": disks, "temps": temps}
 
 
 def biggest_dirs(limit=10):
@@ -646,7 +716,9 @@ def biggest_dirs(limit=10):
 # UI helpers
 # ─────────────────────────────────────────────────────────────────────────────
 def _style(widget, cls):
-    widget.get_style_context().add_class(cls)
+    ctx = widget.get_style_context()
+    for c in str(cls).split():
+        ctx.add_class(c)
     return widget
 
 
@@ -852,7 +924,7 @@ class PrimeControl(Gtk.Window):
         return sc
 
     def _build_overview_cpu(self):
-        card = make_card("CPU")
+        card = make_card("Processor")
         row = metric_box()
         card.pack_start(row, False, False, 0)
         self.ov_cpu_freq = big_metric(row, "Frequency", "— MHz")
@@ -861,13 +933,13 @@ class PrimeControl(Gtk.Window):
         return card
 
     def _build_overview_gpu(self):
-        card = make_card("GPU")
+        card = make_card("Graphics")
         row = metric_box()
         card.pack_start(row, False, False, 0)
         self.ov_gpu_temp = big_metric(row, "Temperature", "— °C")
         self.ov_gpu_power = big_metric(row, "Power", "— W")
         self.ov_gpu_clock = big_metric(row, "Shader clock", "— MHz")
-        self.ov_gpu_vram = big_metric(row, "VRAM", "— / —")
+        self.ov_gpu_vram = big_metric(row, "Video memory", "— / —")
         self.ov_gpu_vram_bar = progress(0, 1)
         card.pack_start(self.ov_gpu_vram_bar, False, False, 0)
         return card
@@ -892,9 +964,9 @@ class PrimeControl(Gtk.Window):
         self.ov_kv = {}
         self.ov_kv["uptime"] = kv_row(grid, 0, "Uptime")
         self.ov_kv["kernel"] = kv_row(grid, 1, "Kernel")
-        self.ov_kv["hypr"] = kv_row(grid, 2, "Hyprland")
-        self.ov_kv["cpu_model"] = kv_row(grid, 3, "CPU")
-        self.ov_kv["gpu_model"] = kv_row(grid, 4, "GPU")
+        self.ov_kv["hypr"] = kv_row(grid, 2, "Desktop")
+        self.ov_kv["cpu_model"] = kv_row(grid, 3, "Processor")
+        self.ov_kv["gpu_model"] = kv_row(grid, 4, "Graphics")
         return card
 
     def _tick_overview(self):
@@ -963,7 +1035,7 @@ class PrimeControl(Gtk.Window):
         box.pack_start(mode_card, False, False, 0)
 
         # CPU governor / EPP
-        cpu_card = make_card("CPU — frequency scaling & energy preference")
+        cpu_card = make_card("Processor — frequency scaling & energy preference")
         self.perf_gov_label = Gtk.Label(label="Governor: —")
         _style(self.perf_gov_label, "kv-value")
         self.perf_gov_label.set_xalign(0.0)
@@ -978,8 +1050,8 @@ class PrimeControl(Gtk.Window):
         cpu_card.pack_start(self.perf_epp_row, False, False, 0)
         box.pack_start(cpu_card, False, False, 0)
 
-        # GPU performance level & LACT
-        gpu_card = make_card("GPU — clocks, power & fan (LACT)")
+        # GPU performance level & control
+        gpu_card = make_card("Graphics — clocks, power & fan")
         self.perf_gpu_label = Gtk.Label(label="Performance level: —")
         _style(self.perf_gpu_label, "kv-value")
         self.perf_gpu_label.set_xalign(0.0)
@@ -992,8 +1064,8 @@ class PrimeControl(Gtk.Window):
         gpu_card.pack_start(self.perf_gpu_row, False, False, 0)
         box.pack_start(gpu_card, False, False, 0)
 
-        # Power profile (raw powerprofilesctl)
-        pp_card = make_card("System power profile (power-profiles-daemon)")
+        # Power profile
+        pp_card = make_card("System power profile")
         self.perf_pp_label = Gtk.Label(label="Current profile: —")
         _style(self.perf_pp_label, "kv-value")
         self.perf_pp_label.set_xalign(0.0)
@@ -1018,7 +1090,7 @@ class PrimeControl(Gtk.Window):
         cur_mode = mode_map.get(cur_pp, "balanced" if cur_pp else None)
         if cur_mode:
             self.perf_mode_label.set_text(
-                "Active mode: %s  (power profile: %s · CPU EPP: %s · GPU: %s)"
+                "Active mode: %s  (power profile: %s · energy: %s · graphics: %s)"
                 % (cur_mode.capitalize(), cur_pp, cpu["epp"], gpu["perf_level"] or "auto")
             )
             for m_id, m_label in (("quiet", "Quiet"), ("balanced", "Balanced"), ("gaming", "Gaming")):
@@ -1027,8 +1099,8 @@ class PrimeControl(Gtk.Window):
                 b.connect("clicked", self._on_mode_clicked, m_id)
                 self.perf_mode_row.pack_start(b, False, False, 0)
         else:
-            self.perf_mode_label.set_text("Active mode: unavailable (powerprofilesctl not running)")
-            note = Gtk.Label(label="Install & enable power-profiles-daemon to switch Quiet / Balanced / Gaming modes")
+            self.perf_mode_label.set_text("Active mode: unavailable (power profile service not running)")
+            note = Gtk.Label(label="Enable the power profile service to switch Quiet, Balanced, and Gaming modes.")
             _style(note, "badge")
             self.perf_mode_row.pack_start(note, False, False, 0)
 
@@ -1043,7 +1115,7 @@ class PrimeControl(Gtk.Window):
                 b.connect("clicked", self._apply_governor, gov)
                 self.perf_gov_row.pack_start(b, False, False, 0)
         else:
-            note = Gtk.Label(label="read-only — cpupower/pkexec not installed")
+            note = Gtk.Label(label="read-only — processor tuning tool not installed")
             _style(note, "badge")
             self.perf_gov_row.pack_start(note, False, False, 0)
 
@@ -1058,11 +1130,11 @@ class PrimeControl(Gtk.Window):
                 b.connect("clicked", self._apply_epp, epp)
                 self.perf_epp_row.pack_start(b, False, False, 0)
         else:
-            note = Gtk.Label(label="read-only — cpupower/pkexec not installed")
+            note = Gtk.Label(label="read-only — processor tuning tool not installed")
             _style(note, "badge")
             self.perf_epp_row.pack_start(note, False, False, 0)
 
-        # gpu perf level & LACT
+        # gpu perf level & control
         for c in self.perf_gpu_row.get_children():
             self.perf_gpu_row.remove(c)
         self.perf_gpu_label.set_text("Performance level: %s" % (gpu["perf_level"] or "—"))
@@ -1073,17 +1145,17 @@ class PrimeControl(Gtk.Window):
                gpu["power_w"] or "—", gpu["power_cap_w"] or "—", fan_txt)
         )
         if gpu["lact_installed"] and gpu["lact_active"]:
-            open_lact = Gtk.Button(label="Open LACT GPU Control…")
+            open_lact = Gtk.Button(label="Open graphics control…")
             _style(open_lact, "accent")
             open_lact.connect("clicked", self._open_lact)
             self.perf_gpu_row.pack_start(open_lact, False, False, 0)
         elif gpu["lact_installed"]:
-            note = Gtk.Label(label="LACT is installed but lactd.service is not running (sudo systemctl enable --now lactd).")
+            note = Gtk.Label(label="Graphics control is installed, but its background helper is not running yet.")
             _style(note, "warn")
             self.perf_gpu_row.pack_start(note, False, False, 0)
         else:
             note = Gtk.Label(
-                label="Controlled by LACT (lactd) — not installed, so GPU clocks/power/fan are read-only here (sudo pacman -S lact)."
+                label="Graphics clocks, power and fan are read-only here (install graphics tuning in Settings → Apps)."
             )
             _style(note, "badge")
             self.perf_gpu_row.pack_start(note, False, False, 0)
@@ -1100,7 +1172,7 @@ class PrimeControl(Gtk.Window):
                 self.perf_pp_row.pack_start(b, False, False, 0)
         else:
             self.perf_pp_label.set_text("Current profile: unavailable")
-            note = Gtk.Label(label="powerprofilesctl not installed")
+            note = Gtk.Label(label="Power profile switcher is not installed")
             _style(note, "badge")
             self.perf_pp_row.pack_start(note, False, False, 0)
         self.pages.get("Performance", self).show_all() if hasattr(self, "pages") else None
@@ -1146,14 +1218,14 @@ class PrimeControl(Gtk.Window):
 
     def _apply_governor(self, _b, gov):
         self._confirm_and_run(
-            "Change CPU governor",
-            "Set the CPU scaling governor to '%s' (via cpupower, needs admin)." % gov,
+            "Change processor governor",
+            "Set the processor scaling governor to '%s' (needs your password)." % gov,
             lambda: run_cmd(["pkexec", "cpupower", "frequency-set", "-g", gov], timeout=30))
 
     def _apply_epp(self, _b, epp):
         self._confirm_and_run(
             "Change energy preference",
-            "Set the energy performance preference to '%s' (via cpupower, needs admin)." % epp,
+            "Set the energy performance preference to '%s' (needs your password)." % epp,
             lambda: run_cmd(["pkexec", "cpupower", "frequency-set", "-e", epp], timeout=30))
 
     def _apply_power_profile(self, _b, profile):
@@ -1178,7 +1250,7 @@ class PrimeControl(Gtk.Window):
         self.disp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         box.pack_start(self.disp_box, False, False, 0)
 
-        open_btn = Gtk.Button(label="Open nwg-displays to change mode, refresh rate or scale…")
+        open_btn = Gtk.Button(label="Arrange displays…")
         _style(open_btn, "accent")
         open_btn.set_halign(Gtk.Align.START)
         open_btn.connect("clicked", self._open_nwg_displays)
@@ -1306,11 +1378,11 @@ class PrimeControl(Gtk.Window):
         if state.get("mangohud"):
             rows.append(("MangoHud", "installed — %s" % (state.get("mangohud_version") or "")))
         else:
-            rows.append(("MangoHud", "not installed (sudo pacman -S mangohud)"))
+            rows.append(("MangoHud", "not installed — enable the Gaming pack in Settings"))
         if state.get("gamemode"):
             rows.append(("GameMode", "installed — %s" % (state.get("gamemode_version") or "")))
         else:
-            rows.append(("GameMode", "not installed (sudo pacman -S gamemode)"))
+            rows.append(("GameMode", "not installed — enable the Gaming pack in Settings"))
         for i, (k, v) in enumerate(rows):
             l = Gtk.Label(label=k)
             _style(l, "kv-label")
@@ -1439,19 +1511,7 @@ class PrimeControl(Gtk.Window):
 # entry point, selftest & offscreen screenshots
 # ─────────────────────────────────────────────────────────────────────────────
 def _init_css():
-    settings = Gtk.Settings.get_default()
-    if settings:
-        settings.set_property("gtk-application-prefer-dark-theme", True)
-        try:
-            settings.set_property("gtk-theme-name", "Adwaita-dark")
-        except Exception:
-            pass
-    screen = Gdk.Screen.get_default()
-    if screen:
-        provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
-        Gtk.StyleContext.add_provider_for_screen(
-            screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    prime_tokens.apply_gtk3_theme(_build_css())
 
 
 def save_screenshots(outdir):

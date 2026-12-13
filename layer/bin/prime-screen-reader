@@ -1,26 +1,93 @@
 #!/usr/bin/env bash
-# prime:summary=Screen reader (Orca) on/off
-# prime-screen-reader — toggle the Orca screen reader (Super+Alt+Escape).
+# prime:summary=Screen reader on/off
+# prime-screen-reader — toggle or set the screen reader (Super+Alt+Escape).
+#
+#   prime-screen-reader           toggle on/off
+#   prime-screen-reader --on      turn on
+#   prime-screen-reader --off     turn off
+#   prime-screen-reader --status  print "on" or "off" (or "missing")
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 
-if ! command -v orca >/dev/null 2>&1; then
-    "$BIN/prime-notify" -u normal -t "Screen reader not installed" \
-        -b "Install with: sudo pacman -S --needed orca espeak-ng speech-dispatcher" \
-        -a "$BIN/prime-system-settings --page accessibility"
+MODE="toggle"
+case "${1:-}" in
+    --on)      MODE="on" ;;
+    --off)     MODE="off" ;;
+    --toggle|"") MODE="toggle" ;;
+    --status)  MODE="status" ;;
+    --install) MODE="install" ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *)         echo "usage: prime-screen-reader [--on|--off|--toggle|--status]" >&2; exit 2 ;;
+esac
+
+is_running() {
+    pgrep -x orca >/dev/null 2>&1
+}
+
+set_gsettings() {
+    [ -z "${PRIME_NO_GSETTINGS:-}" ] && command -v gsettings >/dev/null 2>&1 || return 0
+    gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled "$1" 2>/dev/null || true
+}
+
+notify_sr() {
+    [ -z "${PRIME_NO_LIVE:-}" ] || return 0
+    "$BIN/prime-notify" -T 3000 -t "$1" -b "$2" \
+        -a "$BIN/prime-system-settings --page accessibility" >/dev/null 2>&1 || true
+}
+
+if [ "$MODE" = "status" ]; then
+    if ! command -v orca >/dev/null 2>&1; then
+        echo "missing"
+    elif is_running; then
+        echo "on"
+    else
+        echo "off"
+    fi
     exit 0
 fi
 
-if pgrep -x orca >/dev/null 2>&1; then
-    P="or""ca"
-    pkill -x "$P" 2>/dev/null || true
-    gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled false 2>/dev/null || true
-    "$BIN/prime-notify" -T 3000 -t "Screen reader off" -b "Orca stopped (Super+Alt+Escape turns it back on)." \
-        -a "$BIN/prime-system-settings --page accessibility"
-else
-    gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true 2>/dev/null || true
-    setsid nohup orca --replace >/dev/null 2>&1 &
-    disown 2>/dev/null || true
-    "$BIN/prime-notify" -T 3000 -t "Screen reader on" -b "Orca is reading the screen (Super+Alt+Escape stops it)." \
-        -a "$BIN/prime-system-settings --page accessibility"
+if [ "$MODE" = "install" ]; then
+    export PRIME_ASKPASS_REASON="Prime needs your password to install the screen reader."
+    echo "@step Installing the screen reader"
+    SUDO=(sudo)
+    [ -n "${PRIME_PANEL:-}" ] && SUDO=(sudo -A)
+    if "${SUDO[@]}" pacman -S --needed --noconfirm orca espeak-ng speech-dispatcher; then
+        echo "@ok Screen reader installed"
+        echo "@summary Turn it on now in Settings → Accessibility, or press Super+Alt+Escape."
+        exit 0
+    fi
+    echo "@bad Could not install the screen reader"
+    exit 1
 fi
+
+if ! command -v orca >/dev/null 2>&1; then
+    if [ "$MODE" = "off" ]; then
+        set_gsettings false
+        exit 0
+    fi
+    if [ -z "${PRIME_NO_LIVE:-}" ] && [ -z "${PRIME_PANEL:-}" ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        exec "$BIN/prime-panel" --title "Screen reader" \
+            --subtitle "Installing the screen reader so Prime can read what is on screen." -- "$0" --install
+    fi
+    echo "Screen reader is not installed yet." >&2
+    exit 1
+fi
+
+if [ "$MODE" = "toggle" ]; then
+    if is_running; then MODE="off"; else MODE="on"; fi
+fi
+
+if [ "$MODE" = "off" ]; then
+    P="or""ca"
+    [ -z "${PRIME_NO_LIVE:-}" ] && pkill -x "$P" 2>/dev/null || true
+    set_gsettings false
+    notify_sr "Screen reader off" "Stopped reading what is on screen (Super+Alt+Escape turns it back on)."
+else
+    set_gsettings true
+    if [ -z "${PRIME_NO_LIVE:-}" ] && ! is_running; then
+        setsid nohup orca --replace >/dev/null 2>&1 &
+        disown 2>/dev/null || true
+    fi
+    notify_sr "Screen reader on" "Reading what is on screen (Super+Alt+Escape stops it)."
+fi
+exit 0

@@ -25,9 +25,17 @@ from __future__ import annotations
 
 import math
 import os
+import shlex
 import signal
+import subprocess
 import sys
 import time
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+LAYER = os.path.realpath(os.path.join(BIN, ".."))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_tokens  # noqa: E402
 
 import gi
 
@@ -121,17 +129,49 @@ def _capsule(cr, x0, y0, x1, y1, r):
     cr.close_path()
 
 
+def _hex_rgb01(hx: str) -> tuple[float, float, float]:
+    s = hx.strip().lstrip("#")
+    if len(s) != 6:
+        return (0.04, 0.04, 0.06)
+    return int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
+
+
+def _theme_state() -> tuple[tuple[float, float, float], tuple[float, float, float], list[tuple[int, int, int]], bool]:
+    try:
+        t = prime_tokens.load_tokens()
+    except Exception:
+        t = {}
+    reduce_motion = bool(t.get("reduce_motion")) or os.environ.get("REDUCE_MOTION") == "1"
+    pal = t.get("palette", {})
+    if t.get("mode") == "light":
+        s0, s1 = (0.025, 0.025, 0.04), (0.06, 0.04, 0.09)
+    else:
+        s0 = _hex_rgb01(pal.get("surface_0", "#0a0a0e"))
+        s1 = _hex_rgb01(pal.get("surface_1", "#101018"))
+        # Keep screensaver background dim so it never acts like a bright lamp.
+        s0 = tuple(min(c, 0.08) for c in s0)
+        s1 = tuple(min(c, 0.12) for c in s1)
+    ar, ag, ab = t.get("accent_rgb", [96, 165, 250])
+    vr, vg, vb = (192, 132, 252)
+    ribbons = [
+        (round(ar + (vr - ar) * (i / 5.0)), round(ag + (vg - ag) * (i / 5.0)), round(ab + (vb - ab) * (i / 5.0)))
+        for i in range(6)
+    ]
+    return s0, s1, ribbons, reduce_motion
+
+
 def draw_frame(cr, w: float, h: float, t: float, now: time.struct_time | None = None):
-    # night sky: near-black with a faint violet glow low down
+    s0, s1, ribbons, _ = _theme_state()
+    # night sky: near-black surface with a subtle accent/violet glow low down
     bg = cairo.LinearGradient(0, 0, 0, h)
-    bg.add_color_stop_rgb(0, 0.025, 0.025, 0.04)
-    bg.add_color_stop_rgb(1, 0.06, 0.04, 0.09)
+    bg.add_color_stop_rgb(0, *s0)
+    bg.add_color_stop_rgb(1, *s1)
     cr.set_source(bg)
     cr.paint()
 
     # ribbons of light: a wide soft glow under a thin bright line
     step = max(6.0, w / 240)
-    for i, c in enumerate(BLUE_TO_VIOLET):
+    for i, c in enumerate(ribbons):
         cr.move_to(-10, wave_y(i, -10, w, h, t))
         x = -10.0
         while x <= w + 10:
@@ -180,13 +220,14 @@ class Saver:
         self.origin = None
         self.lock = lock
         self.locking = False
+        _, _, _, self.reduce_motion = _theme_state()
         disp = Gdk.Display.get_default()
         if lock and disp is not None:
             # a screen plugged in now would show the desktop: lock at once instead
             disp.connect("monitor-added", lambda *_: self.wake())
         for i in range(disp.get_n_monitors() if disp else 1):
             self.windows.append(self.window(disp.get_monitor(i) if disp else None))
-        GLib.timeout_add(int(1000 / FPS), self.tick)
+        GLib.timeout_add(1000 if self.reduce_motion else int(1000 / FPS), self.tick)
         if lock:
             GLib.timeout_add(1000, self.locked_elsewhere)
 
@@ -195,8 +236,9 @@ class Saver:
         w.set_title("Prime screen saver")
         w.set_app_paintable(True)
         area = Gtk.DrawingArea()
-        area.connect("draw", lambda a, cr: draw_frame(cr, a.get_allocated_width(), a.get_allocated_height(),
-                                                       time.monotonic() - self.start + 40.0))
+        area.connect("draw", lambda a, cr: draw_frame(
+            cr, a.get_allocated_width(), a.get_allocated_height(),
+            40.0 if self.reduce_motion else (time.monotonic() - self.start + 40.0)))
         w.add(area)
         if HAVE_LAYER and GtkLayerShell.is_supported():
             GtkLayerShell.init_for_window(w)
@@ -250,11 +292,12 @@ class Saver:
         if not self.locking:
             # start the real lock and keep covering the screens until it is up
             self.locking = True
-            import subprocess
             try:
-                subprocess.Popen(["sh", "-c", 'pidof hyprlock >/dev/null || exec ' + LOCKER],
-                                 start_new_session=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if subprocess.run(["pidof", "hyprlock"], capture_output=True).returncode != 0:
+                    cmd = shlex.split(LOCKER)
+                    if cmd:
+                        subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 pass
             GLib.timeout_add(150, self._lock_up, time.monotonic())

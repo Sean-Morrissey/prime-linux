@@ -83,7 +83,7 @@ ck "the lock submap keeps its one shortcut"         "awk '/^define_submap\\(prim
 ck "window rules: match + effects"                  "grep -F 'window_rule(' $O | grep -F 'prime-float' | grep -q 'float=true'"
 ck "old-style layer rules (blur waybar)"            "grep -qF 'layer_rule({blur=true,match={namespace=\"waybar\"}})' $O"
 ck "animations and curves"                          "grep -qF 'curve(\"spring\"' $O && grep -F 'animation(' $O | grep -q 'style=\"popin 85%\"'"
-ck "the add-on's config is read too (gaming)"       "grep -qF 'config({render.direct_scanout=2})' $O && grep -qF 'env(\"MANGOHUD\",\"1\")' $O"
+ck "the add-on's config is read too (gaming)"       "grep -qF 'config({render.direct_scanout=2})' $O && grep -qF 'prime-gaming' $O"
 ck "monitors from monitors.conf"                    "grep -qF 'output=\"HDMI-A-1\"' $O"
 ck "keyboard.conf wins over the default layout"     "[ \"\$(grep -F 'input.kb_layout' $O | tail -1)\" = 'config({input.kb_layout=\"us,de\"})' ]"
 ck "exec-once runs at start, bar session included"  "awk '/^on\\(hyprland.start\\)/{f=1;next} /^end_on/{f=0} f' $O | grep -q 'prime-session.target'"

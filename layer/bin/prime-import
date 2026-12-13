@@ -444,7 +444,7 @@ class Import:
         self.name = name
         self.addon = os.path.join(PERSONAL, name)
         self.notes = []                   # (where, text, why) — not brought over
-        self.secrets = []                 # where — never copied
+        self.omitted_private = False
         self.plan = {}
 
     def find(self, rel):
@@ -488,7 +488,7 @@ class Import:
                 continue
             text = subst(ln.value, vars_)
             if has_secret(ln.raw) or has_secret(text):
-                self.secrets.append(ln.where); continue
+                self.omitted_private = True; continue
             if ln.section:
                 sec = ln.section[0]
                 if sec == "input" and ln.key in ("kb_layout", "kb_variant", "kb_options", "kb_model") and len(ln.section) == 1:
@@ -641,7 +641,7 @@ class Import:
                         d = defs.get(m, {})
                         blob = json.dumps(d)
                         if has_secret(blob):
-                            self.secrets.append(f"bar item {m} ({tilde(path)})"); continue
+                            self.omitted_private = True; continue
                         if m in frag.setdefault("modules", {}):
                             continue
                         frag["modules"][m] = d
@@ -666,7 +666,7 @@ class Import:
             if m and not P["accent"]:
                 P["accent"] = first_colour(m.group(1))
         if any(has_secret(x) for x in P["bar_css"]):
-            self.secrets.append("bar styles"); P["bar_css"] = []
+            self.omitted_private = True; P["bar_css"] = []
 
     def scan_units(self):
         P = self.plan
@@ -685,8 +685,8 @@ class Import:
                 continue
             text = open(f, errors="replace").read()
             if has_secret(text):
-                self.secrets.append(f"service {n}")
-                P["units_left"].append((n, "it has a password or key written inside — left where it is, untouched"))
+                self.omitted_private = True
+                P["units_left"].append((n, "private configuration left in place"))
                 continue
             if "waybar" in text:
                 P["units_left"].append((n, "it starts another bar — Prime runs its own; switch it off if you see two bars"))
@@ -744,11 +744,9 @@ class Import:
         if P["wall"] or P["accent"]:
             out(f"  Theme → ~/.config/prime/theme.conf: "
                 + ", ".join(x for x in [f"wallpaper {tilde(P['wall'])}" if P["wall"] else "", f"accent #{P['accent']}" if P["accent"] else ""] if x))
-        if self.secrets:
+        if self.omitted_private:
             out()
-            out(f"Never copied — they hold a key, token or password ({len(self.secrets)}):")
-            for w in self.secrets:
-                out(f"  {w}")
+            out("Private settings were left in their original files.")
         out()
         out(f"Not brought over: {len(self.notes)} line(s) — listed in the add-on's not-imported.conf, with why.")
 
@@ -958,8 +956,8 @@ def apply(imp: Import, assume_yes: bool):
           "# copy a line into ~/.config/hypr/hyprland.conf if you want it back.", ""]
     for where, raw, why in imp.notes:
         nl += [f"# {where} — {why}", f"#   {raw}" if raw and not has_secret(raw) else "#   (line not shown)"]
-    for w in imp.secrets:
-        nl += [f"# {w} — holds a key, token or password: never copied (it is still in your old file)"]
+    if imp.omitted_private:
+        nl.append("# Private settings were left in their original files.")
     write(os.path.join(a, "not-imported.conf"), "\n".join(nl) + "\n")
     rep = []
     imp.report(lambda line="": rep.append(line))

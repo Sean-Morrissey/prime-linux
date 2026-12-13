@@ -20,6 +20,25 @@ permissions:
   contents: read
 
 jobs:
+  security:
+    name: Release trust and workspace privacy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install test prerequisites
+        run: sudo apt-get update -q && sudo apt-get install -y -q python3-yaml gnupg
+      - name: Workspace capture privacy fixtures
+        run: python3 tests/check-capture-privacy.py
+      - name: Check workflow pins and token permissions
+        run: /usr/bin/python3 tests/check-workflow-security.py
+      - name: Updates on stable must be signed releases
+        run: bash tests/check-release-signing.sh
+
   fast:
     name: Desktop layer tests (no install)
     runs-on: ubuntu-24.04
@@ -30,7 +49,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q shellcheck jq python3-yaml lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
+          sudo apt-get install -y -q shellcheck jq lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
             gir1.2-gtk-4.0 gir1.2-adw-1 \
             papirus-icon-theme
           mkdir -p "$HOME/.local/bin" && ln -sf "$(command -v fdfind)" "$HOME/.local/bin/fd"
@@ -73,10 +92,6 @@ jobs:
         run: bash tests/check-update-private.sh
       - name: Never back to an old version (old clone, restarted history)
         run: bash tests/check-no-rewind.sh
-      - name: Check workflow pins and token permissions
-        run: /usr/bin/python3 tests/check-workflow-security.py
-      - name: Updates on stable must be signed releases
-        run: bash tests/check-release-signing.sh
       - name: hardware.conf picks the GPU that runs the desktop
         run: bash tests/check-gpu-detect.sh
       - name: Get help report (no home path, no secrets)

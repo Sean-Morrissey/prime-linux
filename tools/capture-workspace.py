@@ -67,9 +67,7 @@ SKEL = [
     "~/.hermes/skins/**",
     "~/.hermes/plugins/**",
     "~/.hermes/agent-hooks/**",
-    # secrets are blanked in place by blank_secrets(); the file still needs a manual
-    # pass (see REVIEW below), which is why it is flagged in the report.
-    "~/.hermes/config.yaml",
+    # Never copy the live agent configuration. Supply a curated template separately.
 ]
 
 # Captured, templated, and written to a SEPARATE tree that does not ship.
@@ -116,14 +114,30 @@ RULES: list[tuple[str, str, str]] = [
     ("login-name", rf"\b{_LOGIN}\b", "@USER@"),
 ]
 
-# Secret-ish keys whose VALUES are blanked in config-like files. A blanked value is only
-# a leak when it *is* a literal: `token = ptt.session_token(port)` and
-# `SECRET_PATTERNS = [` are code, and blanking them would break the file.
-SECRET_KEY = re.compile(
-    r"""(?im)^(\s*[\w.-]*(?:api[_-]?key|token|secret|password|passwd|credential)[\w.-]*\s*:\s*)"""
-    r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\$\{[^}]*\}|@[A-Z0-9_]+@|\[\]|\{\}|[^\s#].*?)?(\s*(?:#.*)?)$"""
+# Reject credential assignments before any bytes enter the payload or report.
+# Keep only plain environment references, empty values and template placeholders.
+PRIVATE_FIELD = re.compile(
+    r"""(?im)(?:^|[,{])[ \t]*(?:export[ \t]+)?["']?[\w.-]*(?:api[_-]?key|token|secret|password|passwd|credential|private[_-]?key)[\w.-]*["']?[ \t]*[:=][ \t]*([^\n]*)"""
 )
-PLACEHOLDER_VALUE = re.compile(r"^\s*(?:''|\"\"|\$\{|@[A-Z0-9_]+@|\[\]|\{\})\s*$")
+REFERENCE = re.compile(r"""(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\}|@[A-Z0-9_]+@|\[\]|\{\})""")
+
+
+def requires_review(text: str, source_code: bool) -> bool:
+    if any(re.search(pattern, text) for name, pattern in LEAKS
+           if name in {"private-key", "api-key-value", "secret-value"}):
+        return True
+    for match in PRIVATE_FIELD.finditer(text):
+        value = match.group(1).strip()
+        if not value or value.startswith("#"):
+            continue
+        if source_code and re.fullmatch(r"[\w.]+\([\w., ]*\)", value):
+            continue
+        if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+            value = value[1:-1]
+        if value and not REFERENCE.fullmatch(value):
+            return True
+    return False
+
 
 # ----------------------------------------------------------------- leak scan
 # If any of these survive in the shipped payload, the capture is wrong. Read the file
@@ -167,8 +181,12 @@ def excluded(path: Path) -> bool:
     parts = path.parts
     if "__pycache__" in parts or ".git" in parts:
         return True
-    name = path.name
-    if name.endswith(".pyc"):
+    name = path.name.lower()
+    if path.is_symlink() or path.resolve() != path.absolute():
+        return True
+    if name in {"auth.json", "credentials.json", "author-patterns.json", ".env"} or name.startswith(".env."):
+        return True
+    if name.endswith((".pyc", ".pem", ".key", ".p12", ".pfx", ".gpg")):
         return True
     return any(s in name for s in EXCLUDE_SUBSTR)
 
@@ -185,23 +203,6 @@ def expand(pattern: str) -> list[Path]:
         if p.exists():
             out = [p]
     return [p for p in out if p.is_file() and not excluded(p)]
-
-
-def blank_secrets(text: str) -> tuple[str, int]:
-    """Drop the VALUE of any secret-ish key, keeping the key and its comment. A value that
-    is itself a placeholder (`${ENV_VAR}`, `@TOKEN@`, `''`) is left alone — that is the
-    shape the shipped file is supposed to have."""
-    hits = 0
-
-    def repl(m: re.Match[str]) -> str:
-        nonlocal hits
-        key, val, tail = m.group(1), (m.group(2) or ""), (m.group(3) or "")
-        if val and not (PLACEHOLDER_VALUE.match(val) or "@" in val or "${" in val or "$" in val):
-            hits += 1
-            return f"{key}{tail}"
-        return m.group(0)
-
-    return SECRET_KEY.sub(repl, text), hits
 
 
 def template(text: str, extra: list[tuple[str, str, str]] | None = None) -> tuple[str, list[str]]:
@@ -390,6 +391,7 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
 
     # pre-pass: read every allow-listed file first, so connector names can be tokenized
     # with one consistent map instead of per-file guessing.
+    blocked = False
     sources: list[tuple[str, Path, str, str]] = []
     for group, patterns in groups:
         for pat in patterns:
@@ -399,18 +401,15 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
                 except (OSError, PermissionError) as exc:
                     print(f"  ! unreadable: {src} ({exc})", file=sys.stderr)
                     continue
+                if requires_review(raw, src.suffix.lower() in {".py", ".sh", ".bash"}):
+                    blocked = True
+                    continue
                 sources.append((group, src, raw, how))
 
     m_rules, m_map = monitor_rules([raw for _, _, raw, _ in sources])
 
     for group, src, raw, how in sources:
-        text = raw
-        secret_hits = 0
-        # Only data files get their secret values dropped: a `key: value` line inside a
-        # .py source file is a dict entry, and blanking it produces invalid Python.
-        if src.suffix.lower() not in {".py", ".sh", ".bash"}:
-            text, secret_hits = blank_secrets(text)
-        templated, fired = template(text, m_rules)
+        templated, fired = template(raw, m_rules)
         if src.suffix.lower() in (".yaml", ".yml"):
             templated = quote_yaml_tokens(templated)
 
@@ -426,7 +425,7 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(templated, encoding="utf-8")
         if src.stat().st_mode & 0o111:
-            dst.chmod(0o755)
+            dst.chmod(0o700)
 
         entry = {
             "group": group,
@@ -435,7 +434,6 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
             "bytes": dst.stat().st_size,
             "sha256": sha256(dst),
             "tokens": fired,
-            "secrets_blanked": secret_hits,
             "read_via": how,
         }
         files.append(entry)
@@ -465,7 +463,6 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
         "counts": {
             "files": len(files),
             "templated": sum(1 for f in files if f["tokens"]),
-            "secrets_blanked": sum(f["secrets_blanked"] for f in files),
             "manual_pass": len(manual),
             "syntax_errors": len([e for e in syntax_errors if e["group"] != "review"]),
             "bytes": sum(f["bytes"] for f in files),
@@ -473,7 +470,7 @@ def capture(out: Path, want_report: bool, do_review: bool) -> tuple[dict, int]:
     }
     if want_report:
         (out.parent / "capture-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return report, 0
+    return report, 2 if blocked else 0
 
 
 def scan(root: Path, shipped_only: bool = True) -> list[dict]:
@@ -525,13 +522,14 @@ def main(argv: list[str]) -> int:
         return 2 if hits else 0
 
     out = Path(args.out).expanduser().resolve()
-    report, _ = capture(out, want_report=True, do_review=args.review)
+    report, status = capture(out, want_report=True, do_review=args.review)
 
     print(f"payload  {out}")
     print(f"  files            {report['counts']['files']}")
     print(f"  bytes            {report['counts']['bytes'] / 1024:.1f} KB")
     print(f"  templated        {report['counts']['templated']}")
-    print(f"  secrets blanked  {report['counts']['secrets_blanked']}")
+    if status:
+        print("  Private configuration omitted. Review the inputs before shipping.")
     if report["tokens"]:
         print(f"  tokens           {', '.join(f'{k}×{v}' for k, v in report['tokens'].items())}")
     if report["foreign_tokens"]:
@@ -548,7 +546,7 @@ def main(argv: list[str]) -> int:
     print("leak scan:")
     hits = scan(out)
     if not hits:
-        print("  clean — no personal or machine-specific string survived in the payload")
+        print("  No matching patterns in the written files.")
     else:
         print(f"  {len(hits)} hit(s) — NOT shippable until fixed")
         for h in hits[:40]:
@@ -568,8 +566,9 @@ def main(argv: list[str]) -> int:
         print(f"review tree (does not ship): {review_root} — {len(rhits)} leak(s), expected until curated")
 
     print(f"report   {out.parent / 'capture-report.json'}")
-    return 2 if (hits or shipped_syntax) else 0
+    return 2 if (hits or shipped_syntax) else status
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     sys.exit(main(sys.argv[1:]))

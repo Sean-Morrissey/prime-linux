@@ -29,7 +29,7 @@ Measured on the live machine 2026-09-27.
 | Desktop actions | `~/.config/prime/*.sh` (context, desktop-menu, nemo-ask, new-file) | 4 files |
 | User services | `~/.config/systemd/user/prime-{speak,whiteboard,voice-unmute,pc-notify}.*` | 5 units |
 | Agent tooling | `~/.hermes/scripts/{prime-*,ledger-*,cal.py,doctor-ish}` | 37 files |
-| Agent config surface | `~/.hermes/config.yaml` **with secrets stripped**, `skins/`, `plugins/`, `agent-hooks/` | 1 plugin, 1 hook |
+| Agent config surface | `skins/`, `plugins/`, `agent-hooks/` | 1 plugin, 1 hook |
 | Skills (the agent's procedural memory) | `~/.hermes/skills/**/SKILL.md` | 127 skills |
 | Brand art | `~/.config/hypr/wallpapers/prime_os_red.png`, `prime_business.jpg`, skin art | 1.5 MB |
 | **Prime-named files total** | workspace-wide grep `prime*` | **52 files** |
@@ -59,7 +59,7 @@ passing) and is base-independent by design — it was written for exactly this.
 | Thing | Size | Why |
 |---|---|---|
 | `~/.hermes/` whole tree | **96 GB** | sessions, caches, models, builds |
-| `~/.hermes/config.yaml` | 12 lines carry keys/tokens | secrets |
+| `~/.hermes/config.yaml` | Excluded entirely. Supply a curated template separately | secrets |
 | `~/.hermes/auth.json`, `google_token.json`, `google_client_secret.json` | 2.4 KB + 2 files | credentials |
 | `~/.hermes/{sessions,memories,ledger.md,state.db,notes,kanban*}` | — | his conversations, grades, to-dos |
 | `~/College/**`, Obsidian vault, `~/AI-Transcripts-Archive` | — | schoolwork |

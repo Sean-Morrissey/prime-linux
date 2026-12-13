@@ -23,7 +23,9 @@ settings Prime manages; written into a marked block of ~/.config/hypr/hyprland.c
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
+import fcntl
 import glob
 import json
 import os
@@ -79,8 +81,13 @@ COLORS = {
     "violet": "a78bfa", "pink": "f472b6", "silver": "d4d4d8", "grey": "a1a1aa",
     "gray": "a1a1aa", "white": "e4e4e7",
 }
-LOOKS = {   # preset -> gaps (inner), rounding
-    "standard": (6, 14), "compact": (3, 8), "sharp": (1, 0), "spacious": (10, 20),
+LOOKS = {   # preset -> (gaps_in, rounding, canonical_name)
+    "standard": (4, 14, "standard"),
+    "rounded": (4, 14, "standard"),
+    "compact": (3, 10, "compact"),
+    "sharp": (1, 0, "sharp"),
+    "spacious": (8, 18, "spacious"),
+    "airy": (8, 18, "spacious"),
 }
 MODS = {"super": "SUPER", "win": "SUPER", "windows": "SUPER", "meta": "SUPER", "cmd": "SUPER",
         "logo": "SUPER", "shift": "SHIFT", "ctrl": "CTRL", "control": "CTRL", "alt": "ALT",
@@ -172,23 +179,47 @@ def read_theme():
     return t
 
 
+@contextlib.contextmanager
+def settings_lock():
+    os.makedirs(CFG, exist_ok=True)
+    lock_path = os.path.join(CFG, ".settings.lock")
+    with open(lock_path, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _atomic_write_text(path, content, mode=0o644):
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def load_state():
     try:
-        with open(STATE) as f:
+        with open(STATE, encoding="utf-8") as f:
             s = json.load(f)
     except (OSError, ValueError):
         s = {}
+    if not isinstance(s, dict):
+        s = {}
     s.setdefault("settings", {})
     s.setdefault("shortcuts", [])
+    s.setdefault("window_rules", [])
     return s
 
 
 def save_state(s):
-    os.makedirs(CFG, exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(s, f, indent=2)
-    os.replace(tmp, STATE)
+    _atomic_write_text(STATE, json.dumps(s, indent=2) + "\n")
 
 
 def enabled_addons():
@@ -309,10 +340,7 @@ def write_caps(autonomy):
            "# toolbox has no way to write it, and destructive.* / secrets.* always ask.",
            ""]
     os.makedirs(CFG, exist_ok=True)
-    tmp = CAPS + ".tmp"
-    with open(tmp, "w") as f:
-        f.write("\n".join(hdr + out) + "\n")
-    os.replace(tmp, CAPS)
+    _atomic_write_text(CAPS, "\n".join(hdr + out) + "\n")
 
 
 def level_for(cap):
@@ -410,8 +438,6 @@ def render_block(state):
         "# Prime rewrites only what is between these two lines. Your own lines BELOW",
         "# this block win over it."]
     inp = []
-    if "keyboard_layout" in s:
-        inp.append(f"    kb_layout = {s['keyboard_layout']}")
     tb = []                                           # the touchpad's own section
     if "natural_scroll" in s:
         v = "true" if s["natural_scroll"] == "on" else "false"
@@ -427,6 +453,8 @@ def render_block(state):
         inp.append(f"    repeat_rate = {int(s['key_repeat_rate'])}")
     if "key_repeat_delay" in s:
         inp.append(f"    repeat_delay = {int(s['key_repeat_delay'])}")
+    if "focus_follows_mouse" in s:
+        inp.append(f"    follow_mouse = {1 if s['focus_follows_mouse'] == 'on' else 0}")
     if "tap_to_click" in s:
         tb.append(f"        tap-to-click = {'true' if s['tap_to_click'] == 'on' else 'false'}")
     if "touchpad_while_typing" in s:   # "off" = the touchpad pauses while you type
@@ -435,29 +463,71 @@ def render_block(state):
         inp += ["    touchpad {"] + tb + ["    }"]
     if inp:
         out += ["input {"] + inp + ["}"]
-    if "gaps" in s:
-        g = int(s["gaps"])
-        out += ["general {", f"    gaps_in = {g}", f"    gaps_out = {min(g * 2, 60)}", "}"]
+
+    gen = []
+    if "gaps_in" in s:
+        gen.append(f"    gaps_in = {int(s['gaps_in'])}")
+    elif "gaps" in s:
+        gen.append(f"    gaps_in = {int(s['gaps'])}")
+    if "gaps_out" in s:
+        gen.append(f"    gaps_out = {int(s['gaps_out'])}")
+    elif "gaps" in s:
+        gen.append(f"    gaps_out = {min(int(s['gaps']) * 2, 60)}")
+    if "border_size" in s:
+        gen.append(f"    border_size = {int(s['border_size'])}")
+    if "allow_tearing" in s:
+        gen.append(f"    allow_tearing = {'true' if s['allow_tearing'] == 'on' else 'false'}")
+    if gen:
+        out += ["general {"] + gen + ["}"]
+
+    dec = []
     if "rounding" in s:
-        out += ["decoration {", f"    rounding = {int(s['rounding'])}", "}"]
-    if "animations" in s:
-        on_str = "true" if s["animations"] == "on" else "false"
-        out += [
-            "animations {",
-            f"    enabled = {on_str}",
-            "}",
-            "decoration {",
-            "    blur {",
-            f"        enabled = {on_str}",
-            "    }",
-            "}",
-        ]
-    if s.get("night_light", "off") != "off":
-        out.append(f"exec-once = hyprsunset -t {int(s['night_light'])}")
+        dec.append(f"    rounding = {int(s['rounding'])}")
+    blur_on = None
+    if s.get("reduce_motion") == "on":
+        blur_on = "false"
+    elif "blur" in s:
+        blur_on = "true" if s["blur"] == "on" else "false"
+    elif "animations" in s:
+        blur_on = "true" if s["animations"] == "on" else "false"
+    blur_lines = []
+    if blur_on is not None:
+        blur_lines.append(f"        enabled = {blur_on}")
+    if "blur_size" in s:
+        blur_lines.append(f"        size = {int(s['blur_size'])}")
+    if blur_lines:
+        dec += ["    blur {"] + blur_lines + ["    }"]
+    if dec:
+        out += ["decoration {"] + dec + ["}"]
+
+    anim_on = None
+    if s.get("reduce_motion") == "on":
+        anim_on = "false"
+    elif "animations" in s:
+        anim_on = "true" if s["animations"] == "on" else "false"
+    if anim_on is not None:
+        out += ["animations {", f"    enabled = {anim_on}", "}"]
+
+    if "vrr" in s:
+        out += ["misc {", f"    vrr = {int(s['vrr'])}", "}"]
+
+    nl = s.get("night_light", "off")
+    if nl != "off":
+        temp = int(s.get("night_light_temp", nl if str(nl).isdigit() else 4500))
+        out.append(f"exec-once = hyprsunset -t {temp}")
+
     for sc in state["shortcuts"]:
         if sc.get("replace"):
             out.append(f"unbind = {sc['mods']}, {sc['key']}")
         out.append(f"bindd = {sc['mods']}, {sc['key']}, {sc['description']}, {sc['dispatch']}")
+
+    for wr in state.get("window_rules", []):
+        mc = wr.get("match_class", "").strip()
+        if not mc:
+            continue
+        for rule in wr.get("rules", []):
+            out.append(f"windowrule = {rule}, match:class {mc}")
+
     out.append(END)
     return "\n".join(out)
 
@@ -465,7 +535,10 @@ def render_block(state):
 def with_block(text, block):
     if BEGIN in text and END in text:
         a = text.index(BEGIN)
-        b = text.index(END) + len(END)
+        b_start = text.index(END)
+        if b_start < a:
+            raise Refuse("your settings block markers in ~/.config/hypr/hyprland.conf are out of order — check the file")
+        b = b_start + len(END)
         return text[:a] + block + text[b:]
     return text.rstrip("\n") + "\n\n" + block + "\n"
 
@@ -555,35 +628,148 @@ def write_hypr(state):
         run(["hyprctl", "reload"])
 
 
-def apply_night_light(value):
+def _write_keyboard_conf(layout):
+    conf = os.path.join(HOME, ".config/hypr/keyboard.conf")
+    existing = []
+    if os.path.exists(conf):
+        try:
+            existing = open(conf, encoding="utf-8").read().splitlines()
+        except OSError:
+            existing = []
+    extras = [ln for ln in existing if re.match(r"^\s*(kb_variant|kb_options|kb_model|kb_rules)\s*=", ln)]
+    lines = [
+        "# Keyboard layouts — written by Settings → Keyboard layout.",
+        "# Switch between them with Super+Ctrl+Space. You can edit this file too.",
+        "input {",
+        f"    kb_layout = {layout}",
+    ] + extras + ["}"]
+    _atomic_write_text(conf, "\n".join(lines) + "\n")
+    if live():
+        run([os.path.join(BIN, "prime-hypr"), "keyword", "input:kb_layout", layout])
+        run(["pkill", "-RTMIN+11", "-x", "waybar"])
+
+
+def _write_hypridle_conf(s):
+    if not any(k in s for k in ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend")):
+        return
+    conf = os.path.join(HOME, ".config/hypr/hypridle.conf")
+    dim = int(s.get("idle_dim", 540))
+    lock = int(s.get("idle_lock", 600))
+    off = int(s.get("idle_screen_off", 1200))
+    susp = int(s.get("idle_suspend", 0))
+    prime_bin = os.path.join(LAYER, "bin")
+    lines = [
+        "# Prime Linux — idle timers managed from Settings → Power.",
+        "general {",
+        f"    lock_cmd = pidof hyprlock || {prime_bin}/prime-lock",
+        f"    before_sleep_cmd = {prime_bin}/prime-lock --now",
+        f"    after_sleep_cmd = {prime_bin}/prime-hypr dispatch dpms on",
+        "    ignore_dbus_inhibit = false",
+        "}",
+        "listener {",
+        "    timeout = 300",
+        "    on-timeout = loginctl set-idle-hint true",
+        "    on-resume  = loginctl set-idle-hint false",
+        "}",
+    ]
+    if dim > 0:
+        lines += [
+            "listener {",
+            f"    timeout = {dim}",
+            "    on-timeout = brightnessctl -s set 30%",
+            "    on-resume  = brightnessctl -r",
+            "}",
+        ]
+    if lock > 0:
+        lines += [
+            "listener {",
+            f"    timeout = {lock}",
+            "    on-timeout = loginctl lock-session",
+            "}",
+        ]
+    if off > 0:
+        lines += [
+            "listener {",
+            f"    timeout = {off}",
+            f"    on-timeout = {prime_bin}/prime-screensaver --stop; sleep 1; {prime_bin}/prime-hypr dispatch dpms off",
+            f"    on-resume  = {prime_bin}/prime-hypr dispatch dpms on && brightnessctl -r",
+            "}",
+        ]
+    if susp > 0:
+        lines += [
+            "listener {",
+            f"    timeout = {susp}",
+            "    on-timeout = systemctl suspend",
+            "}",
+        ]
+    _atomic_write_text(conf, "\n".join(lines) + "\n")
+    if live() and shutil.which("hypridle"):
+        run(["pkill", "-x", "hypridle"])
+        subprocess.Popen(["hypridle", "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+
+
+def apply_night_light(value, temp=None):
+    nl_dir = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "prime")
+    nl_file = os.path.join(nl_dir, "nightlight")
+    if value == "off":
+        try:
+            if os.path.exists(nl_file):
+                os.unlink(nl_file)
+        except OSError:
+            pass
+    else:
+        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
+        _atomic_write_text(nl_file, f"{t}\n")
     if not live():
         return
     run(["pkill", "-x", "hyprsunset"])
     if value != "off":
-        subprocess.Popen(["hyprsunset", "-t", str(value)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
+        subprocess.Popen(["hyprsunset", "-t", str(t)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
+    run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
 
 def sync_layout(state):
-    """Free (windows float, like a Mac or Windows) or Tidy (tiled). The rules live in the
-    theme file Hyprland reads first, which prime-theme writes from settings.json — so a
-    change (or its undo) regenerates it, and Hyprland reloads."""
-    want_free = state["settings"].get("window_layout", "free") != "tidy"
+    """Regenerate theme tokens when layout or theme-coupled settings change."""
+    s = state["settings"]
+    want_free = s.get("window_layout", "free") != "tidy"
+    theme_hypr = os.path.join(CFG, "theme/hyprland.conf")
+    th = read_theme()
+    need_apply = False
+    if "appearance_mode" in s and th.get("MODE", "dark") != s["appearance_mode"]:
+        run([os.path.join(BIN, "prime-theme"), "--set-mode", s["appearance_mode"]])
+    if "reduce_motion" in s:
+        want_rm = "1" if s["reduce_motion"] == "on" else "0"
+        if th.get("REDUCE_MOTION", "0") != want_rm:
+            run([os.path.join(BIN, "prime-theme"), "--set-motion", s["reduce_motion"]])
     try:
-        has_free = "windowrule = float on, match:class .*" in open(os.path.join(CFG, "theme/hyprland.conf")).read()
+        content = open(theme_hypr, encoding="utf-8").read()
     except OSError:
         return                                  # no theme yet: prime-theme --apply writes it at install
-    if has_free != want_free:
+    has_free = "windowrule = float on, match:class .*" in content
+    if has_free != want_free or any(k in s for k in (
+            "look", "gaps", "gaps_in", "gaps_out",
+            "rounding", "border_size", "blur", "blur_size", "animations", "cursor_size")):
+        need_apply = True
+    if need_apply:
         run([os.path.join(BIN, "prime-theme"), "--apply"])
         if live():
             run(["hyprctl", "reload"])
 
 
 def apply_state(state):
+    s = state["settings"]
     write_hypr(state)
     save_state(state)
-    apply_night_light(state["settings"].get("night_light", "off"))
+    if "keyboard_layout" in s:
+        _write_keyboard_conf(s["keyboard_layout"])
+    _write_hypridle_conf(s)
+    apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"))
     sync_layout(state)
+    if live():
+        run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
 
 # ── keys and apps ────────────────────────────────────────────────────────────
@@ -765,24 +951,28 @@ def t_set_wallpaper(a):
 
 def _state_change(summary, mutate, message):
     def do():
-        st = load_state()
-        before = json.loads(json.dumps(st))
-        mutate(st)
-        apply_state(st)
-        return message, {"op": "state", "value": before}
+        with settings_lock():
+            st = load_state()
+            before = json.loads(json.dumps(st))
+            mutate(st)
+            apply_state(st)
+            return message, {"op": "state", "value": before}
     return Plan(summary, do)
 
 
 def t_set_look(a):
-    p = a.get("preset")
+    p = str(a.get("preset", "")).strip().lower()
     if p not in LOOKS:
-        raise Refuse("pick one of: " + ", ".join(LOOKS))
-    g, r = LOOKS[p]
+        raise Refuse("pick one of: standard, compact, sharp, spacious")
+    g, r, canonical = LOOKS[p]
 
     def mutate(st):
+        st["settings"]["look"] = canonical
         st["settings"]["gaps"], st["settings"]["rounding"] = g, r
-    return _state_change(f"change the window style to '{p}' (gaps {g}, corners {r})", mutate,
-                         f"Windows now use the '{p}' style.")
+        st["settings"].pop("gaps_in", None)
+        st["settings"].pop("gaps_out", None)
+    return _state_change(f"change the window style to '{canonical}' (gaps {g}, corners {r})", mutate,
+                         f"Windows now use the '{canonical}' style.")
 
 
 def _onoff(v):
@@ -820,10 +1010,33 @@ def t_change_setting(a):
     ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling",
              "mouse_acceleration": "mouse acceleration", "left_handed": "left-handed mouse buttons",
              "tap_to_click": "tap to click on the touchpad",
-             "touchpad_while_typing": "the touchpad while you type"}
+             "touchpad_while_typing": "the touchpad while you type",
+             "blur": "frosted blur",
+             "reduce_motion": "reduced motion",
+             "allow_tearing": "game frame sync tearing",
+             "focus_follows_mouse": "focus follows mouse"}
     if name in ONOFF:
         val = _onoff(raw)
         summary = f"turn {ONOFF[name]} {val}"
+    elif name == "appearance_mode":
+        v = str(raw).strip().lower()
+        if v not in ("dark", "light", "high-contrast"):
+            raise Refuse("appearance_mode is dark, light, or high-contrast")
+        val = v
+        summary = f"switch desktop appearance to {v}"
+    elif name == "screen_reader":
+        val = _onoff(raw)
+        def do_sr():
+            cmd = [os.path.join(BIN, "prime-screen-reader")]
+            if val == "on":
+                cmd.append("--on")
+            else:
+                cmd.append("--off")
+            r = run(cmd)
+            if r.returncode != 0:
+                raise Refuse((r.stderr or r.stdout).strip() or "couldn't toggle the screen reader")
+            return f"Screen reader turned {val}.", None
+        return Plan(f"turn screen reader {val}", do_sr)
     elif name == "mouse_speed":
         try:
             val = round(float(str(raw).strip()), 2)
@@ -865,7 +1078,7 @@ def t_change_setting(a):
         if v in ("off", "false", "no", "0"):
             val = "off"
         elif v in ("on", "true", "yes"):
-            val = 4500
+            val = int(load_state()["settings"].get("night_light_temp", 4500))
         elif v.rstrip("k").isdigit() and 2500 <= int(v.rstrip("k")) <= 6000:
             val = int(v.rstrip("k"))
         else:
@@ -873,19 +1086,48 @@ def t_change_setting(a):
         if val != "off" and not shutil.which("hyprsunset"):
             raise Refuse("night light needs the 'hyprsunset' app, which isn't installed yet")
         summary = "turn night light off" if val == "off" else f"turn night light on (warmth {val}K)"
-    elif name in ("gaps", "rounding"):
-        hi = 40 if name == "gaps" else 30
-        if not str(raw).strip().isdigit() or not 0 <= int(raw) <= hi:
-            raise Refuse(f"{name} is a number from 0 to {hi}")
+    elif name == "night_light_temp":
+        v = str(raw).strip().lower().rstrip("k")
+        if not v.isdigit() or not 2500 <= int(v) <= 6000:
+            raise Refuse("night_light_temp is a warmth number from 2500 to 6000")
+        val = int(v)
+        summary = f"set night light warmth to {val}K"
+    elif name in ("gaps", "gaps_in", "gaps_out", "rounding", "border_size", "blur_size"):
+        bounds = {"gaps": (0, 40), "gaps_in": (0, 24), "gaps_out": (0, 32),
+                  "rounding": (0, 30), "border_size": (0, 4), "blur_size": (2, 16)}
+        lo, hi = bounds[name]
+        if not str(raw).strip().isdigit() or not lo <= int(raw) <= hi:
+            raise Refuse(f"{name} is a number from {lo} to {hi}")
         val = int(raw)
-        summary = f"set the space between windows to {val}" if name == "gaps" else f"set window corner rounding to {val}"
+        summary = f"set {name.replace('_', ' ')} to {val}"
+    elif name == "vrr":
+        if str(raw).strip() not in ("0", "1", "2"):
+            raise Refuse("vrr is 0 (off), 1 (always), or 2 (fullscreen only)")
+        val = int(raw)
+        summary = f"set adaptive sync mode to {val}"
+    elif name == "cursor_size":
+        if str(raw).strip() not in ("24", "32", "40"):
+            raise Refuse("cursor_size is 24, 32 or 40")
+        val = int(raw)
+        summary = f"set pointer size to {val}"
+    elif name in ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"):
+        hi = 14400 if name == "idle_suspend" else 7200
+        if not str(raw).strip().isdigit() or not 0 <= int(raw) <= hi:
+            raise Refuse(f"{name} is seconds from 0 (off) to {hi}")
+        val = int(raw)
+        summary = f"set {name.replace('_', ' ')} timer to {val}s"
     else:
-        raise Refuse("I can change: animations, natural_scroll, keyboard_layout, night_light, gaps, rounding, "
-                     "mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, "
-                     "key_repeat_rate, key_repeat_delay, after_screenshot, window_layout")
+        raise Refuse("unsupported setting name")
 
     def mutate(st):
         st["settings"][name] = val
+        if name == "reduce_motion":
+            st["settings"]["animations"] = "off" if val == "on" else "on"
+            st["settings"]["blur"] = "off" if val == "on" else "on"
+        elif name == "night_light_temp" and st["settings"].get("night_light", "off") != "off":
+            st["settings"]["night_light"] = val
+        elif name == "night_light" and isinstance(val, int):
+            st["settings"]["night_light_temp"] = val
     return _state_change(summary, mutate, f"Done: {summary}.")
 
 
@@ -1067,8 +1309,8 @@ def t_start_update(a):
 
 def t_set_update_policy(a):
     p = a.get("policy")
-    if p not in ("automatic", "ask", "off"):
-        raise Refuse("updates can be: automatic, ask, off")
+    if p not in ("automatic", "ask", "security", "off"):
+        raise Refuse("updates can be: automatic, ask, security, off")
     c = update_policy_cmd()
     if not c:
         raise Refuse("automatic updates aren't installed on this computer yet")
@@ -1078,7 +1320,7 @@ def t_set_update_policy(a):
         r = run([c, "set", p])
         if r.returncode != 0:
             raise Refuse("couldn't change the update setting: " + (r.stderr or r.stdout).strip()[:200])
-        return f"Updates are now: {p}.", ({"op": "update_policy", "value": old} if old in ("automatic", "ask", "off") else None)
+        return f"Updates are now: {p}.", ({"op": "update_policy", "value": old} if old in ("automatic", "ask", "security", "off") else None)
     return Plan(f"set updates to '{p}'", do)
 
 
@@ -1138,10 +1380,12 @@ def do_undo(e):
         if u.get("value") and os.path.exists(u["value"]):
             run([os.path.join(BIN, "prime-theme"), "--set-wall", u["value"]])
     elif op == "state":
-        st = u["value"]
-        st.setdefault("settings", {})
-        st.setdefault("shortcuts", [])
-        apply_state(st)
+        with settings_lock():
+            st = u["value"]
+            st.setdefault("settings", {})
+            st.setdefault("shortcuts", [])
+            st.setdefault("window_rules", [])
+            apply_state(st)
     elif op == "pack":
         if _addon(u["verb"], u["name"]) != 0:
             raise Refuse(f"couldn't {u['verb']} the {u['name']} pack")
@@ -1166,6 +1410,102 @@ def t_show_shortcuts(a):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"shown": True}, None
     return Plan("open the keyboard shortcut sheet", do)
+
+
+def t_list_window_rules(a):
+    def do():
+        return {"window_rules": load_state().get("window_rules", [])}, None
+    return Plan("list custom window rules", do)
+
+
+def t_add_window_rule(a):
+    mc = str(a.get("match_class", "")).strip()
+    if not mc or any(ch in mc for ch in ("\n", "\r", ",")):
+        raise Refuse("enter a valid app class name without commas or line breaks")
+    rules = []
+    mode = str(a.get("mode", "")).strip().lower()
+    if mode in ("float", "floating"):
+        rules.append("float on")
+    elif mode in ("tile", "tiled"):
+        rules.append("tile on")
+    if a.get("center"):
+        rules.append("center on")
+    if a.get("pin"):
+        rules.append("pin on")
+    ws = str(a.get("workspace", "")).strip()
+    if ws:
+        if not ws.isdigit() or not 1 <= int(ws) <= 10:
+            raise Refuse("workspace must be a number from 1 to 10")
+        rules.append(f"workspace {int(ws)}")
+    op = a.get("opacity")
+    if op is not None and str(op).strip() != "":
+        try:
+            op_f = round(float(op), 2)
+        except ValueError:
+            raise Refuse("opacity must be between 0.3 and 1.0")
+        if not 0.3 <= op_f <= 1.0:
+            raise Refuse("opacity must be between 0.3 and 1.0")
+        rules.append(f"opacity {op_f:.2f} {op_f:.2f}")
+    if not rules:
+        raise Refuse("choose at least one behaviour for the window rule")
+
+    def mutate(st):
+        cur = [r for r in st.get("window_rules", []) if r.get("match_class") != mc]
+        cur.append({"match_class": mc, "rules": rules})
+        st["window_rules"] = cur
+    return _state_change(f"add window rule for {mc}", mutate, f"Saved window rule for {mc}.")
+
+
+def t_remove_window_rule(a):
+    mc = str(a.get("match_class", "")).strip()
+    st = load_state()
+    if not any(r.get("match_class") == mc for r in st.get("window_rules", [])):
+        raise Refuse(f"no custom window rule found for '{mc}'")
+
+    def mutate(st):
+        st["window_rules"] = [r for r in st.get("window_rules", []) if r.get("match_class") != mc]
+    return _state_change(f"remove window rule for {mc}", mutate, f"Removed window rule for {mc}.")
+
+
+_SECTION_KEYS = {
+    "appearance": ("appearance_mode", "look", "gaps", "gaps_in", "gaps_out", "rounding", "border_size",
+                   "blur", "blur_size", "animations", "reduce_motion", "window_layout", "focus_follows_mouse"),
+    "display": ("night_light", "night_light_temp", "after_screenshot", "vrr", "allow_tearing"),
+    "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll",
+              "tap_to_click", "touchpad_while_typing"),
+    "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
+    "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
+    "accessibility": ("reduce_motion", "animations", "blur", "cursor_size", "appearance_mode"),
+}
+
+
+def t_reset_settings(a):
+    sec = str(a.get("section", "all")).strip().lower() or "all"
+    if sec != "all" and sec not in _SECTION_KEYS:
+        raise Refuse("section must be all, appearance, display, mouse, keyboard, power or accessibility")
+
+    def do():
+        with settings_lock():
+            st = load_state()
+            before = json.loads(json.dumps(st))
+            if sec == "all":
+                st["settings"] = {}
+                st["shortcuts"] = []
+                st["window_rules"] = []
+                run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
+                run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
+                run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+            else:
+                for k in _SECTION_KEYS[sec]:
+                    st["settings"].pop(k, None)
+                if sec in ("appearance", "accessibility"):
+                    run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
+                    run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+                if sec == "appearance":
+                    run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
+            apply_state(st)
+            return f"Reset {sec} settings to Prime defaults.", {"op": "state", "value": before}
+    return Plan(f"reset {sec} settings to defaults", do)
 
 
 HANDLERS = {n[2:]: f for n, f in globals().items() if n.startswith("t_") and callable(f)}

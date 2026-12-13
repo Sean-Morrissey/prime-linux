@@ -46,7 +46,7 @@
       "summary": "change the window style to '{preset}'",
       "description": "Window spacing and corner style in one go. standard = Prime's default (soft corners, comfortable gaps); compact = small gaps, more room for content; sharp = square corners, almost no gaps; spacious = big gaps and very round corners.",
       "parameters": {"type": "object", "properties": {
-        "preset": {"type": "string", "enum": ["standard", "compact", "sharp", "spacious"]}
+        "preset": {"type": "string", "enum": ["standard", "compact", "sharp", "spacious", "rounded", "airy"]}
       }, "required": ["preset"], "additionalProperties": false}
     },
     {
@@ -54,9 +54,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "set {setting} to {value}",
-      "description": "Change one common setting. animations: on|off. natural_scroll (touchpad and mouse scroll like a phone): on|off. keyboard_layout: an xkb layout code like us, gb, de, fr, es, or two separated by a comma (us,de). night_light (warmer colours to rest your eyes): off|on|a colour temperature 2500-6000. gaps (space between windows): 0-40. rounding (window corners): 0-30. mouse_speed: -1 (slowest) to 1 (fastest), 0 normal. mouse_acceleration: on|off. left_handed (swap mouse buttons): on|off. tap_to_click (touchpad): on|off. touchpad_while_typing: on|off (off pauses the touchpad while typing). key_repeat_rate: 10-80 per second. key_repeat_delay: 150-1000 ms. after_screenshot: buttons (show Edit, Ask Prime… on the notification) | save (just save and copy) | ask (always ask Prime about it). window_layout: free (new windows float and open centred, like a Mac or Windows) | tidy (windows tile side by side).",
+      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
       "parameters": {"type": "object", "properties": {
-        "setting": {"type": "string", "enum": ["animations", "natural_scroll", "keyboard_layout", "night_light", "gaps", "rounding", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout"]},
+        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
         "value": {"type": "string"}
       }, "required": ["setting", "value"], "additionalProperties": false}
     },
@@ -165,7 +165,7 @@
       "summary": "set updates to '{policy}'",
       "description": "How updates happen: automatic (recommended: nightly, snapshot first, never reboots on its own), ask (tell me, I'll choose when), off.",
       "parameters": {"type": "object", "properties": {
-        "policy": {"type": "string", "enum": ["automatic", "ask", "off"]}
+        "policy": {"type": "string", "enum": ["automatic", "ask", "security", "off"]}
       }, "required": ["policy"], "additionalProperties": false}
     },
     {
@@ -211,6 +211,49 @@
       "summary": "open the keyboard shortcut sheet",
       "description": "Open the searchable keyboard-shortcut sheet (Super+/) on screen, for teaching.",
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+    },
+    {
+      "name": "list_window_rules",
+      "kind": "read",
+      "capability": "system.read",
+      "summary": "list custom window rules",
+      "description": "List per-application window rules added by Prime.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+    },
+    {
+      "name": "add_window_rule",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "add a window rule for {match_class}",
+      "description": "Configure how windows for a specific app class open (floating, tiled, centered, pinned, workspace, opacity).",
+      "parameters": {"type": "object", "properties": {
+        "match_class": {"type": "string"},
+        "mode": {"type": "string", "enum": ["", "float", "tile"]},
+        "center": {"type": "boolean"},
+        "pin": {"type": "boolean"},
+        "workspace": {"type": "string"},
+        "opacity": {"type": "string"}
+      }, "required": ["match_class"], "additionalProperties": false}
+    },
+    {
+      "name": "remove_window_rule",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "remove custom window rule for {match_class}",
+      "description": "Remove a per-application window rule added earlier.",
+      "parameters": {"type": "object", "properties": {
+        "match_class": {"type": "string"}
+      }, "required": ["match_class"], "additionalProperties": false}
+    },
+    {
+      "name": "reset_settings",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "reset {section} settings to defaults",
+      "description": "Reset one settings section (appearance, display, mouse, keyboard, power, accessibility) or all Prime settings to safe defaults.",
+      "parameters": {"type": "object", "properties": {
+        "section": {"type": "string", "enum": ["all", "appearance", "display", "mouse", "keyboard", "power", "accessibility"]}
+      }, "additionalProperties": false}
     }
   ]
 }

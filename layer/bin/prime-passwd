@@ -25,7 +25,7 @@ if [ -n "${PRIME_PASSWD_CMD:-}" ]; then
     fi
 else
     # Real passwd(1) requires a PTY for PAM conversation prompts.
-    out="$(printf '%s\n%s\n%s\n' "$old" "$new" "$new" | python3 - <<'PY'
+    py_script='
 import os, pty, select, subprocess, sys, time
 
 answers = [line.rstrip("\r\n") for line in sys.stdin.read().splitlines()[:3]]
@@ -78,8 +78,8 @@ os.close(master)
 rc = proc.wait(timeout=5)
 sys.stdout.write(buf.decode("utf-8", errors="replace"))
 sys.exit(rc)
-PY
-)" && ok=0
+'
+    out="$(printf '%s\n%s\n%s\n' "$old" "$new" "$new" | python3 -c "$py_script" 2>&1)" && ok=0
 fi
 
 if [ "$ok" = 0 ]; then

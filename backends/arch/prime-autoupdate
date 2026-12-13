@@ -170,7 +170,7 @@ facts_json() {
   [ "$ac_found" = true ] || on_ac=true
   # metered connection
   if command -v nmcli >/dev/null 2>&1; then
-    nmcli -t -f GENERAL.METERED dev show 2>/dev/null | grep -q ':yes' && metered=true
+    grep -q ':yes' < <(nmcli -t -f GENERAL.METERED dev show 2>/dev/null) && metered=true
   fi
   # long jobs that must not be interrupted — a print, a build, an encode, a download
   local pats=()

@@ -55,7 +55,7 @@ for m in "$STEAMAPPS"/appmanifest_*.acf; do
   [ -f "$m" ] || continue
   n=$(acf_get "$m" name)
   case "$n" in
-    Proton*|"Steam Linux Runtime"*|"Steamworks"*|"Proton EasyAntiCheat"*) say "valve:     $(acf_get "$m" appid)  $n" ;;
+    "Proton EasyAntiCheat"*|Proton*|"Steam Linux Runtime"*|"Steamworks"*) say "valve:     $(acf_get "$m" appid)  $n" ;;
   esac
 done
 

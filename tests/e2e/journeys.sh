@@ -24,7 +24,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -d "$XDG_RUNTIME_DIR/hypr" ]; then
-    export HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -1)"
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -1)"
+    export HYPRLAND_INSTANCE_SIGNATURE
 fi
 
 # ── paths / tools ─────────────────────────────────────────────────────────────
@@ -429,7 +430,8 @@ journey_minimise_restore() {
         fi
         "$PRIME_WINDOW" restore >/dev/null 2>&1
     fi
-    local t0r=$(now_ms) restore_ms ws2
+    local t0r restore_ms ws2
+    t0r=$(now_ms)
     while :; do
         ws2="$(hyprctl clients -j 2>/dev/null | jq -r --arg a "$KADDR" '.[] | select(.address==$a) | .workspace.name' 2>/dev/null | head -1)"
         restore_ms=$(( $(now_ms) - t0r ))
@@ -556,7 +558,8 @@ journey_doctor_heals() {
     else
         report "$n" FAIL - "neither $PILL_PY nor $TOP_JSON exists"; return 1
     fi
-    local t0=$(now_ms)
+    local t0
+    t0=$(now_ms)
     PRIME_NO_PANEL=1 timeout 60 "$DOCTOR" > "$d/doctor-broken.txt" 2>&1
     local broken_ms=$(( $(now_ms) - t0 ))
     local broken_report
@@ -567,7 +570,8 @@ journey_doctor_heals() {
     elif [ -f "$TOP_JSON.bak" ]; then
         mv -f "$TOP_JSON.bak" "$TOP_JSON" 2>/dev/null
     fi
-    local t0c=$(now_ms)
+    local t0c
+    t0c=$(now_ms)
     PRIME_NO_PANEL=1 timeout 60 "$DOCTOR" > "$d/doctor-clean.txt" 2>&1
     local clean_ms=$(( $(now_ms) - t0c ))
     local clean_report

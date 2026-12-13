@@ -59,7 +59,7 @@ Menu: Steam · Heroic · Lutris · Performance mode · FPS overlay · Proton ver
 | Hardware video encoding | AMD: Mesa's VA-API (already part of the driver). Intel: `intel-media-driver` + `vpl-gpu-rt` (Quick Sync). NVIDIA: NVENC from the driver, plus `libva-nvidia-driver` for decoding. "Check my creator setup" lists exactly which codecs your card encodes and decodes (H.264, HEVC, AV1…). |
 | GPU rendering for Blender | A menu row that shows the download size first, then installs HIP (AMD), CUDA (NVIDIA) or oneAPI (Intel) and says where to switch it on in Blender. |
 | More apps | "Get more creative apps…": Ardour, Inkscape, HandBrake, darktable, G'MIC filters, OBS virtual camera. |
-| OBS | `Super+Alt+R`. Its first-run wizard picks your card's hardware encoder; screen capture uses the PipeWire portal Prime already ships. |
+| OBS | `Super+Alt+Shift+R`. Its first-run wizard picks your card's hardware encoder; screen capture uses the PipeWire portal Prime already ships. |
 
 ### Student — `Super+Alt+S`
 

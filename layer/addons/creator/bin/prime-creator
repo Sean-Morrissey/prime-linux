@@ -90,14 +90,21 @@ gpu_render_howto() {
 }
 
 extras() {
-    local picks=() i l pkg
-    if [ $# -gt 0 ]; then picks=("$@")
+    local picks=() i l pkg parts=()
+    if [ $# -gt 0 ]; then
+        for pkg in "$@"; do read -r -a parts <<<"$pkg"; picks+=("${parts[@]}"); done
     else
         nonint && { cut -f1,3 <<<"$EXTRAS"; return 0; }
         echo; say "Which would you like? (numbers, e.g. 1 3)"
         i=1; while IFS=$'\t' read -r l pkg desc; do say "$(printf '%d) %-15s %s' $i "$l" "$desc")"; i=$((i+1)); done <<<"$EXTRAS"
         sel="$(ask_text "Numbers, e.g. 1 3")" || return 0
-        for i in $sel; do pkg="$(sed -n "${i}p" <<<"$EXTRAS" | cut -f2)"; [ -n "$pkg" ] && picks+=("$pkg"); done
+        for i in $sel; do
+            [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -ge 1 ] || continue
+            pkg="$(sed -n "${i}p" <<<"$EXTRAS" | cut -f2)"
+            [ -n "$pkg" ] || continue
+            read -r -a parts <<<"$pkg"
+            picks+=("${parts[@]}")
+        done
     fi
     [ ${#picks[@]} -gt 0 ] || return 0
     "$LAYER/bin/prime-addon" get "${picks[@]}"

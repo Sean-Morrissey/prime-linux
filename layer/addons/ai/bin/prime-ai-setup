@@ -95,6 +95,7 @@ case "$choice" in
     *) say "Cancelled — nothing changed."; exit 1 ;;
 esac
 [ -n "$url" ] || { say "No address given — nothing changed."; exit 1; }
+[[ "$url" =~ ^https?://[^[:space:]]+$ ]] || { say "That address doesn't look right (it must start with http:// or https://)."; exit 1; }
 
 if [ "$needkey" = 1 ]; then
     key="$(secret "Account key")" || { say "Cancelled — nothing changed."; exit 1; }
@@ -113,6 +114,7 @@ if [ ${#models[@]} -gt 0 ]; then
 else
     model="$(ask "Model name (couldn't list the models there — is it running?)")" || exit 1
 fi
+[[ "$model" =~ ^[^[:space:]=]+$ ]] || { say "That model name doesn't look right — nothing changed."; exit 1; }
 
 printf '# Prime assistant — change it in the Settings → AI Assistant → Change the model\nBASE_URL=%s\nMODEL=%s\n' "$url" "$model" > "$CONF"
 if "$HERE/prime-ask" --test >/dev/null 2>&1; then

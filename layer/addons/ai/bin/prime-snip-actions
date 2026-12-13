@@ -1,7 +1,26 @@
 #!/usr/bin/env bash
 # Snip-sheet rows the AI add-on contributes (see prime-snip).
 HERE="$(dirname "$(readlink -f "$0")")"
+list_providers() {
+    [ -x "$HERE/ask-ai" ] || return 0
+    "$HERE/ask-ai" --list 2>/dev/null | awk '{print $1 "\t" $2}'
+}
 case "${1:-}" in
-    --list) echo "󰚩  Ask Prime about this" ;;
-    *"Ask Prime"*) exec "$HERE/prime-ask" "" --image "$2" ;;
+    --list)
+        echo "󰚩  Ask Prime about this"
+        while IFS=$'\t' read -r _name label; do
+            [ -n "$label" ] && echo "󰚩  Ask $label about this"
+        done < <(list_providers)
+        ;;
+    *"Ask Prime"*)
+        exec "$HERE/prime-ask" "" --image "$2" ;;
+    *"Ask "*" about this"*)
+        chosen="${1#*Ask }"
+        chosen="${chosen% about this}"
+        while IFS=$'\t' read -r name label; do
+            if [ "$label" = "$chosen" ] && [ -n "$name" ]; then
+                exec "$HERE/ask-ai" "$name" --image "$2"
+            fi
+        done < <(list_providers)
+        exec "$HERE/prime-ask" "" --image "$2" ;;
 esac

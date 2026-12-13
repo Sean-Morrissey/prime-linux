@@ -6,17 +6,59 @@
 # the module.
 set -u
 usage="" temp="" name="GPU"
-for dev in /sys/class/drm/card[0-9]/device; do
+best_score=-1
+
+for card in /sys/class/drm/card[0-9]*; do
+    [[ "$card" =~ /card[0-9]+$ ]] || continue
+    dev="$card/device"
     [ -r "$dev/gpu_busy_percent" ] || continue
-    usage=$(<"$dev/gpu_busy_percent")
-    t=$(cat "$dev"/hwmon/hwmon*/temp1_input 2>/dev/null | head -1)
-    [ -n "$t" ] && temp=$((t / 1000))
-    name=$(lspci -s "$(basename "$(readlink -f "$dev")")" 2>/dev/null | sed -E 's/^[^:]*: //; s/.*\[(.*)\].*/\1/' | cut -c1-40)
-    break
+    u=$(tr -d ' \n\r' < "$dev/gpu_busy_percent" 2>/dev/null || true)
+    case "$u" in ''|*[!0-9]*) continue ;; esac
+
+    score=0
+    if [ -r "$dev/boot_vga" ] && [ "$(tr -d ' \n\r' < "$dev/boot_vga" 2>/dev/null)" = "0" ]; then
+        score=$((score + 5))
+    fi
+    if [ -r "$dev/mem_info_vram_total" ]; then
+        vram=$(tr -d ' \n\r' < "$dev/mem_info_vram_total" 2>/dev/null || echo 0)
+        case "$vram" in
+            ''|*[!0-9]*) vram=0 ;;
+        esac
+        if (( vram >= 1073741824 )); then
+            score=$((score + 10))
+        elif (( vram >= 268435456 )); then
+            score=$((score + 2))
+        fi
+    fi
+    slot=$(basename "$(readlink -f "$dev" 2>/dev/null || true)")
+    case "$slot" in
+        0000:00:*|'') ;;
+        *) score=$((score + 4)) ;;
+    esac
+
+    if (( score > best_score )); then
+        best_score=$score
+        usage=$u
+        temp=""
+        t=$(cat "$dev"/hwmon/hwmon*/temp1_input 2>/dev/null | head -1)
+        case "$t" in ''|*[!0-9]*) t="" ;; esac
+        [ -n "$t" ] && temp=$((t / 1000))
+        name=$(lspci -s "$slot" 2>/dev/null | sed -E 's/^[^:]*: //; s/.*\[(.*)\].*/\1/' | cut -c1-40)
+    fi
 done
-if [ -z "$usage" ] && command -v nvidia-smi >/dev/null; then
-    IFS=', ' read -r usage temp < <(nvidia-smi --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | head -1)
-    name=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)
+
+# Prefer discrete NVIDIA via nvidia-smi if no discrete sysfs GPU was found
+if (( best_score < 10 )) && command -v nvidia-smi >/dev/null 2>&1; then
+    IFS=', ' read -r nv_u nv_t < <(nvidia-smi --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | head -1)
+    case "${nv_u:-}" in
+        ''|*[!0-9]*) ;;
+        *)
+            usage=$nv_u
+            case "${nv_t:-}" in ''|*[!0-9]*) temp="" ;; *) temp=$nv_t ;; esac
+            nv_name=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)
+            [ -n "$nv_name" ] && name="$nv_name"
+            ;;
+    esac
 fi
 [ -n "$usage" ] || exit 0
 
@@ -24,5 +66,13 @@ if   (( usage >= 90 )); then cls="critical"
 elif (( usage >= 75 )); then cls="warning"
 else                        cls="normal"
 fi
-printf '{"text":"%s%%","class":"%s","tooltip":"%s · %s%%%s"}\n' \
-    "$usage" "$cls" "${name:-GPU}" "$usage" "${temp:+ · ${temp}°C}"
+
+tip="${name:-GPU} · ${usage}%${temp:+ · ${temp}°C}"
+text="${usage}%"
+if command -v jq >/dev/null 2>&1; then
+    jq -nc --arg text "$text" --arg class "$cls" --arg tooltip "$tip" \
+        '{text:$text,class:$class,tooltip:$tooltip}'
+else
+    python3 -c 'import json,sys; print(json.dumps({"text":sys.argv[1],"class":sys.argv[2],"tooltip":sys.argv[3]}))' \
+        "$text" "$cls" "$tip"
+fi

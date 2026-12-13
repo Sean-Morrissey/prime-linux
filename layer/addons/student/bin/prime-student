@@ -11,13 +11,25 @@ set -u
 . "$(dirname "$(readlink -f "$0")")/../../_lib/pack.sh"
 SELF="$(readlink -f "$0")"
 STUDY="$HOME/Study"
-RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
-FOCUS="$RUNTIME/prime-focus"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
+FOCUS="$STATE_DIR/focus"
 OBSIDIAN_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/obsidian/obsidian.json"
 AI_ASK="$LAYER/addons/ai/bin/prime-ask"
 
 # ── Focus mode ───────────────────────────────────────────────────────────────
-focus_load() { END=0; PID=0; PREV=false; MIN=0; [ -f "$FOCUS" ] && . "$FOCUS"; }
+focus_load() {
+    END=0; PID=0; PREV=false; MIN=0
+    [ -f "$FOCUS" ] && [ ! -L "$FOCUS" ] && [ -O "$FOCUS" ] || return 0
+    local k v
+    while IFS='=' read -r k v; do
+        case "$k" in
+            END)  [[ "$v" =~ ^[0-9]+$ ]] && END="$v" ;;
+            PID)  [[ "$v" =~ ^[0-9]+$ ]] && PID="$v" ;;
+            MIN)  [[ "$v" =~ ^[0-9]+$ ]] && MIN="$v" ;;
+            PREV) case "$v" in true|false) PREV="$v" ;; esac ;;
+        esac
+    done < "$FOCUS"
+}
 focus_on() { focus_load; [ "$END" -gt "$(date +%s)" ]; }
 dnd() { have swaync-client && swaync-client "$1" >/dev/null 2>&1; }
 focus() {
@@ -38,7 +50,8 @@ focus() {
             sleep 0.3; dnd -dn
             setsid bash -c "sleep $((min * 60)); exec '$SELF' focus done" >/dev/null 2>&1 < /dev/null &
             pid=$!
-            printf 'END=%s\nPID=%s\nPREV=%s\nMIN=%s\n' "$(( $(date +%s) + min * 60 ))" "$pid" "$prev" "$min" > "$FOCUS"
+            mkdir -p -m 700 "$STATE_DIR"
+            (umask 077; printf 'END=%s\nPID=%s\nPREV=%s\nMIN=%s\n' "$(( $(date +%s) + min * 60 ))" "$pid" "$prev" "$min" > "$FOCUS.tmp" && mv -f "$FOCUS.tmp" "$FOCUS")
             bar_signal 12 ;;
         stop|done)
             focus_load
@@ -77,7 +90,8 @@ obsidian_vault() {   # point Obsidian at ~/Study/Notes the first time it opens
     say "Obsidian opens your notes in ~/Study/Notes."
 }
 lang_packs() {   # spell-check and LibreOffice in your language, when it isn't English
-    local l="${LANG%%.*}" two want=() p
+    local l="${LANG:-}" two want=() p
+    l="${l%%.*}"
     two="${l%%_*}"; [ -n "$two" ] && [ "$two" != C ] && [ "$two" != POSIX ] || return 0
     [ "$two" = en ] || want+=("libreoffice-fresh-$two" "hunspell-$two" "hyphen-$two")
     [ "$l" != en_US ] && want+=("hunspell-${l,,}")
@@ -106,7 +120,8 @@ check() {
     if [ -f "$OBSIDIAN_CONF" ]; then ck_ok "Obsidian knows your notes folder"; else ck_warn "Obsidian hasn't been set up — open it once, or: prime-addon enable student"; fi
     have swaync-client && ck_ok "Focus mode can pause notifications" || ck_bad "Notification centre (swaync) missing — Focus mode can't pause notifications"
     ck_ok "Focus mode: $(focus status)"
-    local l="${LANG%%.*}"
+    local l="${LANG:-}"
+    l="${l%%.*}"
     if ls /usr/share/hunspell/"${l:-en_US}".dic >/dev/null 2>&1; then ck_ok "Spell-check dictionary for ${l:-en_US}"
     else ck_warn "No spell-check dictionary for ${l} — try: prime-addon get hunspell-${l%%_*}"; fi
     if grep -qx ai "$HOME/.config/prime/addons" 2>/dev/null && [ -x "$AI_ASK" ]; then ck_ok "AI tutor available (Super+Alt+T)"

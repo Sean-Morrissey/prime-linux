@@ -151,7 +151,7 @@
         },
         {
           "label": "󰂲  Turn Bluetooth on or off",
-          "cmd": "bluetoothctl power off 2>/dev/null || bluetoothctl power on"
+          "cmd": "if timeout 3 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bluetoothctl power off; else bluetoothctl power on; fi"
         }
       ]
     },
@@ -202,7 +202,7 @@
     },
     "bar.updates": {
       "label": "Updates",
-      "state": "jq -r '(.tooltip // .text) | split(\"\\n\")[0]' \"${XDG_RUNTIME_DIR:-/run/user/1000}/waybar-updates.json\" 2>/dev/null || echo 'not counted yet'",
+      "state": "jq -r '(.tooltip // .text) | split(\"\\n\")[0]' \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json\" 2>/dev/null || echo 'not counted yet'",
       "ask": "My update counter says: {state}. What should I do about it, and is a CachyOS update risky right now?",
       "items": [
         {

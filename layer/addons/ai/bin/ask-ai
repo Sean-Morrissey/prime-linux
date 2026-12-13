@@ -35,7 +35,7 @@ ADDON = os.path.realpath(os.path.join(HERE, ".."))
 # shipped with Prime. Theirs is never overwritten by an update.
 USER_CONF = os.path.join(HOME, ".config/prime/ask-providers.json")
 CONF = USER_CONF if os.path.exists(USER_CONF) else os.path.join(ADDON, "ask-providers.json")
-LAYER = os.path.join(HOME, ".local/share/prime-linux/layer")
+LAYER = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../.."))
 ROFI_BIN = os.path.join(LAYER, "bin/prime-rofi")
 CACHE = os.path.join(HOME, ".cache/prime")
 TIMEOUT = 300
@@ -46,8 +46,8 @@ SELF = os.path.realpath(__file__)
 # Optional: a whiteboard to render answers on. Prime does not ship one, so this
 # is off unless the person has one (or points WB_DIR at theirs). --board says so
 # plainly when it isn't there.
-WB_DIR = os.environ.get("PRIME_WHITEBOARD_DIR") or os.path.join(HOME, "College/whiteboard")
-WB_PY = os.path.join(WB_DIR, "wb.py")
+WB_DIR = os.environ.get("PRIME_WHITEBOARD_DIR", "")
+WB_PY = os.path.join(WB_DIR, "wb.py") if WB_DIR else ""
 WB_PORT = int(os.environ.get("WB_PORT", "8777"))
 WB_URL = f"http://localhost:{WB_PORT}"
 BOARD_PROMPT = (
@@ -249,8 +249,11 @@ def complete(c, prov, messages):
     return d["choices"][0]["message"]["content"].strip()
 
 
-def friendly(e, label):
+def friendly(e, label, c=None, prov=None):
     """Errors in words, with the thing to do next — Prime's rule, applied here."""
+    url = base_for(c or {}, prov or {})
+    key_file = (prov or {}).get("key_file") or (c or {}).get("key_file") or ""
+    model = (prov or {}).get("model") or ""
     if isinstance(e, urllib.error.HTTPError):
         detail = ""
         try:
@@ -258,19 +261,24 @@ def friendly(e, label):
         except Exception:
             pass
         if e.code in (401, 403):
-            return ("%s wouldn't accept the key." % label,
-                    "Check ~/.config/prime/ask-openrouter.key — openrouter.ai/keys issues a new one.")
+            where = f"Check {key_file}" if key_file else "Check the saved key"
+            if "openrouter" in url:
+                where += " — openrouter.ai/keys issues a new one."
+            return ("%s wouldn't accept the key." % label, where)
         if e.code == 402:
-            return ("%s needs credit on the OpenRouter account." % label,
-                    "Top up at openrouter.ai/credits, or choose a free model in ask-providers.json.")
+            hint = ("Top up at openrouter.ai/credits, or choose another model in %s." % CONF) if "openrouter" in url \
+                else ("Check account credits at %s or choose another model in %s." % (url or CONF, CONF))
+            return ("%s needs credit on the account." % label, hint)
         if e.code == 404:
-            return ("%s doesn't recognise that model." % label,
-                    "The 'model' in ask-providers.json may have been renamed — see openrouter.ai/models.")
+            return ("%s doesn't recognise that model%s." % (label, f" ({model})" if model else ""),
+                    "Check the 'model' in %s%s." % (CONF, f" against {url}" if url else ""))
         if e.code == 429:
             return ("%s is rate-limiting this key." % label, "Wait a minute and ask again.")
         return ("%s returned an error (%s)." % (label, e.code), detail or "Try again in a moment.")
     if isinstance(e, urllib.error.URLError):
-        return ("Couldn't reach %s." % label, "This needs the internet; Prime's own assistant works offline.")
+        return ("Couldn't reach %s." % label,
+                f"Check the address ({url}) and connection; Prime's own assistant works offline." if url
+                else "This needs the internet; Prime's own assistant works offline.")
     if isinstance(e, subprocess.TimeoutExpired):
         return ("%s took too long and was stopped." % label, "Ask again, or ask something smaller.")
     if isinstance(e, OSError):
@@ -316,7 +324,7 @@ def chat(c, name, prov, first="", image=None):
             try:
                 answer = complete(c, prov, messages)
             except Exception as e:
-                a, b = friendly(e, label)
+                a, b = friendly(e, label, c, prov)
                 print("\n%s%s%s\n%s\n" % (RED, a, OFF, b))
                 messages.pop()
                 continue
@@ -434,8 +442,8 @@ def ensure_board():
 
 def to_board(label, title, md):
     """Add a panel with the answer. wb.py reads markdown on stdin with --md -."""
-    if not os.path.exists(WB_PY):
-        return False, f"no whiteboard at {WB_DIR.replace(HOME, '~')} (set PRIME_WHITEBOARD_DIR)"
+    if not WB_DIR or not os.path.exists(WB_PY):
+        return False, "no whiteboard configured (set PRIME_WHITEBOARD_DIR)"
     if not ensure_board():
         return False, "the whiteboard server wouldn't start"
     head = (title or "Question")[:60]
@@ -449,14 +457,15 @@ def to_board(label, title, md):
 def on_board(c, name, prov, question, image=None):
     """Ask once, render the answer on the whiteboard, open it."""
     label = prov["label"]
-    if not prov.get("session") and wants_key(prov) and not key_for(c, prov):
+    using_cli = bool(prov.get("session")) and bool(tool(prov["session"][0]))
+    if not using_cli and wants_key(prov) and not key_for(c, prov):
         notify("Can't ask %s" % label, "There's no key for it yet — " + key_hint(name, prov))
         return 1
     notify("Asking %s" % label, "Working on the whiteboard…")
     try:
         md = answer_once(c, prov, question, image, prepend=BOARD_PROMPT)
     except Exception as e:
-        a, b = friendly(e, label)
+        a, b = friendly(e, label, c, prov)
         notify(a, b)
         print("%s %s" % (a, b), file=sys.stderr)
         return 1
@@ -569,20 +578,20 @@ def main(argv):
 
     if test:
         try:
-            if prov.get("session"):
-                exe = tool(prov["session"][0])
-                if not exe:
-                    raise RuntimeError("%s isn't installed" % prov["session"][0])
+            exe = tool(prov["session"][0]) if prov.get("session") else None
+            if exe:
                 r = subprocess.run([exe, "-p", "Reply with exactly: ok"], capture_output=True,
                                    text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, cwd=HOME)
                 if not (r.stdout or "").strip():
                     raise RuntimeError((r.stderr or "no answer").strip().split("\n")[-1])
-            else:
+            elif prov.get("model"):
                 complete(c, prov, [{"role": "user", "content": "Reply with exactly: ok"}])
+            else:
+                raise RuntimeError("%s isn't installed, and no model is set for it" % prov["session"][0])
             print("  %s answers (%s)." % (label, route(prov)))
             return 0
         except Exception as e:
-            a, b = friendly(e, label)
+            a, b = friendly(e, label, c, prov)
             print("  ! %s\n  %s" % (a, b))
             return 1
 

@@ -1,0 +1,20 @@
+{
+  "elements": {
+    "bar.focus": {
+      "label": "Focus mode",
+      "state": "~/.local/share/prime-linux/layer/addons/student/bin/prime-student focus status",
+      "ask": "Focus mode on my desktop is: {state}. How does Focus mode work?",
+      "items": [
+        {
+          "label": "󰀠  Start or stop Focus mode",
+          "cmd": "~/.local/share/prime-linux/layer/addons/student/bin/prime-student focus toggle"
+        },
+        {
+          "label": "󰑴  Open Study folder",
+          "cmd": "xdg-open ~/Study"
+        }
+      ],
+      "no_copy": true
+    }
+  }
+}

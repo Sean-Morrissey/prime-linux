@@ -1515,8 +1515,43 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g.add(recovery)
         update_preview()
 
+    scheme_file = os.path.join(CFG, "settings-appearance")
+    theme_provider = None
+
+    def use_light_settings():
+        try:
+            with open(scheme_file, encoding="utf-8") as stream:
+                return stream.read(16).strip() == "light"
+        except (OSError, UnicodeError):
+            return False
+
+    def set_settings_scheme(light, save=False):
+        nonlocal theme_provider
+        if save and not (selftest or os.environ.get("PRIME_SETTINGS_DRY")):
+            try:
+                os.makedirs(CFG, exist_ok=True)
+                GLib.file_set_contents(scheme_file, b"light\n" if light else b"dark\n")
+            except (OSError, GLib.Error):
+                return False, "Could not save the Settings appearance."
+        display = Gdk.Display.get_default()
+        if theme_provider is not None:
+            Gtk.StyleContext.remove_provider_for_display(display, theme_provider)
+            theme_provider = None
+        mode = Adw.ColorScheme.FORCE_LIGHT if light else Adw.ColorScheme.FORCE_DARK
+        Adw.StyleManager.get_default().set_color_scheme(mode)
+        adw = os.path.join(CFG, "theme/adw.css")
+        if not light and os.path.isfile(adw):
+            theme_provider = Gtk.CssProvider()
+            theme_provider.load_from_path(adw)
+            Gtk.StyleContext.add_provider_for_display(display, theme_provider,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        return True, ""
+
     def p_appearance(win):
         page = Adw.PreferencesPage()
+        controls = group(page, "Settings window")
+        switch(win, controls, "Light appearance", "Use a light background in Settings only.",
+               use_light_settings(), lambda enabled: set_settings_scheme(enabled, save=True))
         appearance_studio(win, page)
         st = managed()
         g = group(page, "Window behaviour")
@@ -2229,6 +2264,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if win.list.get_selected_row().pid != "appearance":
             fails.append("home navigation")
         appearance = win.built["appearance"]
+        toggle = find_widget(appearance, lambda w: isinstance(w, Adw.SwitchRow) and w.get_title() == "Light appearance")
+        if toggle is None:
+            fails.append("Settings appearance switch missing")
+        else:
+            original = toggle.get_active()
+            for light in (not original, original):
+                toggle.set_active(light)
+                if Adw.StyleManager.get_default().get_dark() == light:
+                    fails.append("Settings appearance switch")
         preset_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Preset")
         apply_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Apply")
         cancel_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Cancel")
@@ -2316,17 +2360,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         app.connect("command-line", command_line)
 
     def activate(app_):
-        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         prov = Gtk.CssProvider()
         prov.load_from_string(CSS) if hasattr(prov, "load_from_string") else prov.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        # the exact accent and Prime's own surfaces, written by prime-theme (absent: libadwaita's)
-        adw = os.path.join(CFG, "theme/adw.css")
-        if os.path.exists(adw):
-            theme = Gtk.CssProvider()
-            theme.load_from_path(adw)
-            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), theme,
-                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        set_settings_scheme(use_light_settings())
         win = app_.get_active_window() or Settings(app_)
         if requested_page in win.rows:
             win.show(requested_page)

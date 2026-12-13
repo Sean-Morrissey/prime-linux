@@ -138,8 +138,10 @@ else warn "Disk: not btrfs — system updates can't be rolled back from the boot
 # packages: what's missing decides whether we need internet and room
 missing=()
 if [ $PKGS = 1 ]; then mapfile -t missing < <(bash "$SRC/layer/bin/prime-missing-packages" "$SRC/os/arch/packages.txt"); fi
-free_root=$(( $(df -Pk / | awk 'NR==2 {print $4}') / 1024 ))
-free_home=$(( $(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1024 ))
+avail_root="$(df -k --output=avail / 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+avail_home="$(df -k --output=avail "$HOME" 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+free_root=$(( ${avail_root:-0} / 1024 ))
+free_home=$(( ${avail_home:-0} / 1024 ))
 need_root=$(( ${#missing[@]} > 0 ? 4096 : 200 ))
 [ "$free_root" -ge "$need_root" ] || die "Not enough free disk space: ${free_root} MB free on /, Prime needs about $((need_root/1024+1)) GB. Free some space and run this again."
 [ "$free_home" -ge 300 ] || die "Not enough free space in your home folder (${free_home} MB). Prime needs about 300 MB."

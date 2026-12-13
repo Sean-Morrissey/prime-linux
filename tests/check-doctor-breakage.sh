@@ -85,6 +85,7 @@ echo "== one look, not two"
 # the fake gsettings returns the same value for every key, so the ini either
 # agrees with it on all three or clashes on the one under test
 mkdir -p "$HOME/.config/gtk-3.0" "$HOME/.config/gtk-4.0"
+rm -f "$HOME/.config/gtk-4.0/settings.ini"
 printf "'Papirus-Dark'\n" > "$FIX/gtkbuttons"
 printf '[Settings]\ngtk-icon-theme-name=Papirus-Dark\ngtk-theme-name=Papirus-Dark\ngtk-cursor-theme-name=Papirus-Dark\n' > "$HOME/.config/gtk-3.0/settings.ini"
 ck "everything agreeing: says so"              "doc | grep -q 'One look everywhere'"

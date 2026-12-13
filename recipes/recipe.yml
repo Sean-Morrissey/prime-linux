@@ -69,6 +69,7 @@ modules:
         - btop
         - tmux
         - python3-pip
+        - python3-pyyaml
         - nodejs
         - npm
 

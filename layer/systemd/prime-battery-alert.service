@@ -1,8 +1,9 @@
 [Unit]
 Description=Low-battery warning
 PartOf=prime-session.target
-# desktops have no battery: nothing to start
-ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+After=graphical-session.target
+# desktops have no battery: the script exits 0 immediately when none is present
+ConditionPathExists=/sys/class/power_supply
 
 [Service]
 ExecStart=%h/.local/share/prime-linux/layer/bin/prime-battery-alert

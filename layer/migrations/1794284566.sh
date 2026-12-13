@@ -18,7 +18,7 @@ for c in prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
 done
 ENVF="$HOME/.config/environment.d/60-prime-path.conf"
 [ -e "$ENVF" ] || printf '# Prime Linux: its commands (prime-notify, prime-update, …) live here\nPATH=$HOME/.local/bin:${PATH}\n' > "$ENVF"
-systemctl --user daemon-reload 2>/dev/null
+systemctl --user daemon-reload 2>/dev/null || true
 for u in prime-text-sync.path prime-hyprpm-watch.timer; do
     systemctl --user enable --now "$u" >/dev/null 2>&1 || systemctl --user enable "$u" >/dev/null 2>&1 || true
 done

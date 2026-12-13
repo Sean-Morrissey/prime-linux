@@ -11,6 +11,7 @@
 #   [ ${#need[@]} -eq 0 ] || sudo pacman -S --needed "${need[@]}"
 set -u
 LIST="${1:-$(readlink -f "$(dirname "$(readlink -f "$0")")/../..")/os/arch/packages.txt}"
+[ -r "$LIST" ] || { echo "prime-missing-packages: package list not found: $LIST" >&2; exit 1; }
 mapfile -t pkgs < <(grep -vE '^\s*(#|$)' "$LIST" | sed 's/\s*#.*//; s/\s\+$//')
 [ ${#pkgs[@]} -gt 0 ] || exit 0
 pacman -T "${pkgs[@]}" 2>/dev/null || true

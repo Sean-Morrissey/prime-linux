@@ -12,6 +12,7 @@ export PRIME_GIT_NAME="Alex Example" PRIME_GIT_EMAIL="alex@example.com"
 PACKS="gaming coding creator student"
 LOGS="${TMPDIR:-/tmp}/prime-pack-logs"; mkdir -p "$LOGS"
 ck() { if eval "$2" >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+hypr_entry() { local d="${1:-$HOME/.config/hypr}"; if [ -f "$d/hyprland.lua" ]; then echo "$d/hyprland.lua"; else echo "$d/hyprland.conf"; fi; }
 sections() { "$L/bin/prime-menu" --list | cut -f1; }
 
 echo "== pack files ($PRIME_ADDON_PACKAGES mode, GPU=$PRIME_GPU)"

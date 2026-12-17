@@ -9,8 +9,10 @@
 # Progress goes to the serial console; the last line is PRIME-VM-INSTALL: OK
 # or PRIME-VM-INSTALL: FAILED. The VM powers off when this returns.
 set -euo pipefail
-exec > >(tee -a /dev/ttyS0 /root/prime-vm-install.log) 2>&1
-trap 'echo "PRIME-VM-INSTALL: FAILED (line $LINENO)"' ERR
+# The unit already sends progress to the journal and console. Open the
+# serial port only for the result. The login prompt can reset earlier
+# descriptors and poweroff can stop a background logger before it drains.
+trap 'echo "PRIME-VM-INSTALL: FAILED (line $LINENO)" >/dev/ttyS0' ERR
 cfg() { cat "/root/prime/$1" 2>/dev/null || true; }
 say() { echo "[prime-vm] $*"; }
 
@@ -89,4 +91,4 @@ printf 'title CachyOS (Prime VM test)\nlinux /vmlinuz-linux-cachyos\ninitrd /ini
 CHROOT
 sync
 umount -R /mnt
-say "PRIME-VM-INSTALL: OK"
+say "PRIME-VM-INSTALL: OK" >/dev/ttyS0

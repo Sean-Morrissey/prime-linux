@@ -3,8 +3,16 @@
 Prime Linux is a customizable Hyprland desktop for CachyOS from New Age Organization LLC.
 You keep your CachyOS kernel, packages, hardware support and original desktop.
 
-**Development preview.** The public stable version predates graphical setup.
-Please wait for a verified installer and release announcement before installing on a daily-use machine.
+**Public beta — v2026.12.1, signed public release (MIT).** Prime is verified on stock CachyOS in a VM and on physical hardware (login, Wi-Fi, audio, GPU, sleep/wake, lock/unlock, reboot, title bars), including an existing-machine upgrade and snapshot recovery. It is still a beta: back up first, and keep your original desktop available on the login screen.
+
+## Install
+
+1. Install stock CachyOS (https://cachyos.org/).
+2. git clone https://github.com/Sean-Morrissey/prime-linux.git, cd prime-linux, bash install.sh --yes
+3. Reboot and choose Prime on login screen.
+
+Release notes: https://github.com/Sean-Morrissey/prime-linux/releases
+Changes: CHANGELOG.md.
 
 ## Everyday use
 

@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_STATE_HOME="$T/state" PRIME_UPDATES_STATE="$T/updates"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share"
 export PATH="$T/bin:$PATH" WAYLAND_DISPLAY=test HYPRLAND_INSTANCE_SIGNATURE=test
 unset PRIME_PANEL PRIME_NO_PANEL DISPLAY DBUS_SESSION_BUS_ADDRESS
 L="$HOME/.local/share/prime-linux/layer"

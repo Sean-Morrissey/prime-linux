@@ -3,14 +3,15 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
-## Unreleased
+## v2026.12.0 — 2026-12-16
 
-- Test graphical setup on an existing CachyOS desktop. Preserve the original login session.
-- Check desktop changes before import and block personal payloads from distribution.
-- Suggest apps and settings offline. Connect the optional assistant only to a local model.
-- Save daily study notes as Markdown and keep customizations through desktop upgrades.
+First signed public release under the MIT License (`Copyright (c) 2026 Sean Morrissey`), verified end-to-end on stock CachyOS hardware.
 
-The December managed builds are a separate test channel. The newest managed tag is v2026.12.7-managed. These changes have no public release date.
+### New & Fixed
+
+- **Graphical setup and safer updates.** Install from a graphical launcher, verify signed releases before switching versions, back up desktop preferences before package updates, and review Snapper recovery snapshots before restoring.
+- **Clean distribution.** Excluded personal helper payloads from distribution, added offline search/settings suggestions with optional local-only AI connection, and preserved user customizations across desktop upgrades.
+- **Hardware & lock screen polish.** Verified cold boot, SDDM → Prime login, Wi-Fi, PipeWire audio, Intel iHD/Vulkan GPU acceleration, S3 sleep/wake, title bars (`hyprbars`), and PAM lock/unlock; removed the deprecated `general:grace` option for `hyprlock` 0.9.8 compatibility.
 
 ## v2026.10.0 — 2026-10-03
 

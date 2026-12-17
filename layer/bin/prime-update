@@ -322,7 +322,12 @@ if [ "$ONLY_PRIME" = 0 ]; then
     printf '%s\n' "$aur" | sed 's/^/      · /'
     note "These come from the community collection: made by volunteers and not checked by CachyOS."
     if confirm "Update them too?" y; then
-      if ! paru -Sua --skipreview; then
+      # The Prime window (the bar's click) runs this with no keyboard attached:
+      # paru's own "Proceed with installation?" would read nothing and stop, so
+      # the answer given just above is passed on, and sudo asks in a Prime box.
+      aur_flags=(--skipreview)
+      [ -n "${PRIME_PANEL:-}" ] && aur_flags+=(--noconfirm --sudoflags=-A)
+      if ! paru -Sua "${aur_flags[@]}"; then
         community_note="Some community apps couldn't update."
         warn "$community_note"
       fi

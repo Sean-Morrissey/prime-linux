@@ -3,6 +3,15 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.1 — 2026-12-17
+
+Fixes graphical updates launched from the top bar so the update window survives desktop reloads, community apps install cleanly without a terminal, and the bar counter refreshes immediately after an update.
+
+### Fixed
+
+- **Top-bar update window & counter refresh.** Launching *Update everything* from the top bar now runs in its own user scope so restarting the desktop session no longer closes the update window before it finishes and shows restart advice; the bar's cached update count is invalidated immediately when an update run completes, and its tooltip breaks down System, Community, and Flatpak counts.
+- **Community (AUR) updates from the Prime window.** Approving community app updates in the graphical updater now passes confirmation and Prime's graphical password prompt (`sudo -A`) to `paru`, preventing silent EOF aborts when no terminal is attached (while preserving interactive prompts in a terminal), and dismissing the picker declines optional community updates cleanly.
+
 ## v2026.12.0 — 2026-12-16
 
 First signed public release under the MIT License (`Copyright (c) 2026 Sean Morrissey`), verified end-to-end on stock CachyOS hardware.

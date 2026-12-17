@@ -543,7 +543,7 @@ if [ $DRY = 0 ] && [ "${addons_was_present:-0}" = 0 ]; then
         grep -qxF "$n" "$HOME/.config/prime/addons" 2>/dev/null && continue
         info "Your own add-on '$n' is here but switched off — switching it back on"
         PRIME_NONINTERACTIVE=1 "$LAYER/bin/prime-addon" enable "$n" 2>&1 | sed 's/^/    /' \
-            || warn "Couldn't switch '$n' on. Do it with:  prime-addon enable "$n""
+            || warn "Couldn't switch '$n' on. Try prime-addon enable $(printf '%q' "$n")"
     done
 fi
 

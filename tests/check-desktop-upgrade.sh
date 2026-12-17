@@ -71,14 +71,14 @@ test "$(dock_size)" = 40
 git -C "$origin" -c user.name=Trial -c user.email=trial@prime.invalid revert --no-edit HEAD >/dev/null
 release v-trial-recovery
 test "$(dock_size)" = "$original"
-test "$(git -C "$P" rev-parse HEAD^{tree})" = "$(git -C "$P" rev-parse "$draft^{tree}")"
+test "$(git -C "$P" rev-parse 'HEAD^{tree}')" = "$(git -C "$P" rev-parse "$draft^{tree}")"
 sha256sum -c "$T/custom"
 echo "PASS  signed recovery restores the tested code and preserves preferences"
 git -C "$origin" -c user.name=Trial -c user.email=trial@prime.invalid commit -qm unsigned --allow-empty
 sha256sum .config/prime/{settings.json,migrations} > "$T/state"
 if update; then echo "Unsigned update reported success"; exit 1; fi
 grep -q "couldn't verify" "$T/log"
-test "$(git -C "$P" rev-parse HEAD)" = "$(git -C "$P" rev-parse v-trial-recovery^{commit})"
+test "$(git -C "$P" rev-parse HEAD)" = "$(git -C "$P" rev-parse 'v-trial-recovery^{commit}')"
 sha256sum -c "$T/state"
 echo "PASS  unsigned follow-up stops before setup"
 

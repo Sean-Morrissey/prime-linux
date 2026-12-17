@@ -512,9 +512,10 @@ contract_portability() {
 # ─────────────────────────────────────────────────────────────────────────────
 contract_version_gate() {
   local rc=0 saved="" running
-  for sp in "${XDG_STATE_HOME:-$HOME_DIR/.local/state}/prime/hyprland-commit"; do
-    [ -s "$sp" ] && { saved="$(tr -d '[:space:]' < "$sp")"; break; }
-  done
+  local sp="${XDG_STATE_HOME:-$HOME_DIR/.local/state}/prime/hyprland-commit"
+  if [ -s "$sp" ]; then
+    saved="$(tr -d '[:space:]' < "$sp")"
+  fi
   running="$(hyprctl version 2>/dev/null | grep -oE 'commit [0-9a-f]+' | awk '{print $2}' | head -1)"
   if [ -n "$running" ]; then
     if [ -n "$saved" ] && [ "$saved" = "$running" ]; then

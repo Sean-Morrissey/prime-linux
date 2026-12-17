@@ -25,6 +25,10 @@ install CachyOS first, the normal way.
      a second option on the login screen, in case you ever want it.)
    - **Bootloader**: leave the default (Limine). **File system**: leave the
      default (btrfs) — it's what lets you undo a bad update from the boot menu.
+   - On the disk setup screen, tick **Encrypt system** to protect your files
+     if the computer is lost or stolen. This is especially useful on a laptop.
+     Keep the passphrase somewhere safe, separate from the computer. You'll
+     need it to unlock the disk at startup.
    - Create your user and password. Remember the password: Prime asks for it once.
 5. Restart, take the USB stick out, and log in.
 

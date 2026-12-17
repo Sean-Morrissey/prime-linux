@@ -23,6 +23,7 @@ Changes: CHANGELOG.md.
 
 ## Testing
 
-Use the [test guide](docs/USER-GUIDE.md) with an authenticated preview supplied for your test. The graphical installer checks the release signature before requesting privileges. Do not downgrade the desktop to the older stable code on Hyprland 0.57. Recovery requires a newer trusted release with the fix.
+Use the [test guide](docs/USER-GUIDE.md) with an authenticated preview supplied for your test. The graphical installer checks the release signature before requesting privileges.
+Do not downgrade the desktop to the older stable code on Hyprland 0.57. Recovery requires a newer trusted release with the fix.
 
 For contributors, see the [desktop review workflow](docs/DESKTOP-SYNC.md), [changelog](CHANGELOG.md) and [release requirements](docs/RELEASE.md).

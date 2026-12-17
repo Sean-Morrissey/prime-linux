@@ -49,7 +49,8 @@ if [ "${1:-}" = "--list" ]; then
 fi
 
 CACHE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
-CACHE_TTL=900          # seconds; bar polls every 15 min
+CACHE_TTL=900          # seconds; Waybar polls once a minute
+LAST_RUN="${PRIME_UPDATES_STATE:-/var/lib/prime-linux/updates}/last-run.json"
 CHECK_TIMEOUT=45       # hard cap on checkupdates / paru
 LOCK=/var/lib/pacman/db.lck
 
@@ -63,7 +64,8 @@ cache_age() {                     # seconds since the cache was written, or -1
 
 # ── fast path: fresh cache ────────────────────────────────────────────────────
 age=$(cache_age)
-if [ "$force" -eq 0 ] && [ "$age" -ge 0 ] && [ "$age" -lt "$CACHE_TTL" ]; then
+if [ "$force" -eq 0 ] && [ "$age" -ge 0 ] && [ "$age" -lt "$CACHE_TTL" ] &&
+   [ ! "$LAST_RUN" -nt "$CACHE" ] && [ ! -f "$LOCK" ]; then
     cat "$CACHE"
     exit 0
 fi
@@ -122,7 +124,9 @@ elif [ "$total" -eq 0 ]; then
     tip="Updates: everything is up to date"$'\n'"checked $when · right-click for more"
 else
     shown="$total"
-    tip="Updates: $total waiting"$'\n'"click to update everything · right-click to see the list"$'\n'"checked $when"
+    tip="Updates: $total waiting"$'\n'"System: $official · Community: $aur · Flatpak: $flatpak_n"
+    if [ "$aur" -gt 0 ]; then tip+=$'\n'"Community updates need your approval."; fi
+    tip+=$'\n'"click to update everything · right-click to see the list"$'\n'"checked $when"
 fi
 
 if command -v jq >/dev/null 2>&1; then

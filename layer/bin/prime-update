@@ -65,8 +65,15 @@ if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND
     case "${1:-}" in
         --undo)  exec "$BIN/prime-panel" --title "Undo an update" -- "$0" "$@" ;;
         --check) exec "$BIN/prime-panel" --title "What's waiting to update" -- "$0" "$@" ;;
-        *)       exec "$BIN/prime-panel" --title "Update everything" \
-                     --subtitle "Update Prime, the system and your apps. Review the safety checks below." -- "$0" "$@" ;;
+        *)
+            # Restarting prime-session.target stops Waybar's entire control group.
+            # Keep the update window alive to finish and show the restart notice.
+            panel=("$BIN/prime-panel")
+            if grep -qE '/prime-bar@[^/]+\.service(/|$)' /proc/self/cgroup 2>/dev/null; then
+                panel=(systemd-run --user --scope --quiet -- "${panel[@]}")
+            fi
+            exec "${panel[@]}" --title "Update everything" \
+                --subtitle "Update Prime, the system and your apps. Review the safety checks below." -- "$0" "$@" ;;
     esac
 fi
 if [ -n "${PRIME_PANEL:-}" ]; then
@@ -125,7 +132,7 @@ confirm() {   # confirm <question> <default y|n> — a Prime picker in the windo
     local a
     if [ -n "${PRIME_PANEL:-}" ]; then
         a="$(printf 'Yes\nNo\n' | "$BIN/prime-rofi" -dmenu -i -no-custom -p "$1" -theme spotlight 2>/dev/null)" || a=""
-        [ -n "$a" ] || { [ "$2" = y ] && a=Yes || a=No; }
+        # Closing the picker or failing to open it never grants permission.
         [ "$a" = Yes ]; return
     fi
     read -rp "    $1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " a
@@ -248,6 +255,7 @@ else
   fi
 fi
 
+community_note=""
 if [ "$ONLY_PRIME" = 0 ]; then
   # ── 2. ready? ──────────────────────────────────────────────────────────────
   step "Getting ready"
@@ -314,8 +322,19 @@ if [ "$ONLY_PRIME" = 0 ]; then
     printf '%s\n' "$aur" | sed 's/^/      · /'
     note "These come from the community collection: made by volunteers and not checked by CachyOS."
     if confirm "Update them too?" y; then
-      paru -Sua --skipreview || warn "some community apps didn't update — they keep working as they are"
-    else note "skipped — they keep working as they are"; fi
+      # The Prime window (the bar's click) runs this with no keyboard attached:
+      # paru's own "Proceed with installation?" would read nothing and stop, so
+      # the answer given just above is passed on, and sudo asks in a Prime box.
+      aur_flags=(--skipreview)
+      [ -n "${PRIME_PANEL:-}" ] && aur_flags+=(--noconfirm --sudoflags=-A)
+      if ! paru -Sua "${aur_flags[@]}"; then
+        community_note="Some community apps couldn't update."
+        warn "$community_note"
+      fi
+    else
+      community_note="Community updates are still waiting."
+      note "$community_note"
+    fi
   else ok "nothing to update"; fi
 
   # ── 5. App Store (system-wide apps were done in step 3) ────────────────────
@@ -354,6 +373,8 @@ systemctl --user daemon-reload 2>/dev/null
 "$BIN/prime-migrate" || stop "Desktop setup is incomplete." "Run Update everything again before signing out."
 "$BIN/prime-addon" --relink >/dev/null 2>&1
 "$BIN/prime-theme" --apply >/dev/null 2>&1
+# Invalidate the old count before the new bar reads it.
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     "$BIN/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "window title bars rebuilt for this version" \
         || warn "window title bars couldn't be rebuilt now (the next login retries)"
@@ -364,17 +385,16 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     systemctl --user daemon-reload 2>/dev/null
     systemctl --user restart prime-session.target 2>/dev/null
 fi
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 jq -r '.seq // empty' "$STATE/last-run.json" 2>/dev/null > "${XDG_STATE_HOME:-$HOME/.local/state}/prime/updates-seen"
 
 case "$(jq -r '.restart // "no"' "$STATE/last-run.json" 2>/dev/null)" in
   yes)  after="Restart the computer when convenient — a new system core is installed." ;;
   soon) after="Restarting when convenient makes every part use the new versions." ;;
-  *)    after="Nothing else to do." ;;
+  *)    after="No restart needed." ;;
 esac
 if [ -n "${PRIME_PANEL:-}" ]; then
-    echo "@summary All done. $after"
+    echo "@summary ${community_note:-All done.} $after"
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
     printf '\n%sDone.%s %s\n' "$B" "$R" "$after"

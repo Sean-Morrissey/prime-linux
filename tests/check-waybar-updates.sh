@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Run the bar counter and the graphical update path against disposable fixtures.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+export HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_STATE_HOME="$T/state" PRIME_UPDATES_STATE="$T/updates"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share"
+export PATH="$T/bin:$PATH" WAYLAND_DISPLAY=test HYPRLAND_INSTANCE_SIGNATURE=test
+unset PRIME_PANEL PRIME_NO_PANEL DISPLAY DBUS_SESSION_BUS_ADDRESS
+L="$HOME/.local/share/prime-linux/layer"
+mkdir -p "$T/bin" "$XDG_RUNTIME_DIR" "$PRIME_UPDATES_STATE" "$L"/{system,bin,systemd}
+cache="$XDG_RUNTIME_DIR/waybar-updates.json"
+stub() { printf '#!/bin/bash\n%s\n' "$2" >"$1"; chmod +x "$1"; }
+stub "$T/bin/checkupdates" 'exit 2'
+stub "$T/bin/flatpak" 'exit 0'
+stub "$T/bin/paru" 'case $1 in -Q*) echo "test 1 -> 2";; -Sua) touch "$HOME/attempt"; exit 1;; esac'
+cp layer/bin/prime-updates-count "$L/bin"
+echo '{"text":"134"}' >"$cache"
+touch -d '2 minutes ago' "$cache"
+"$L/bin/prime-updates-count" | jq -e '.text=="134"' >/dev/null
+echo '  PASS  fresh cache before update'
+echo '{"seq":52,"restart":"yes"}' >"$PRIME_UPDATES_STATE/last-run.json"
+"$L/bin/prime-updates-count" | jq -e '.text=="1" and (.tooltip | contains("Community: 1"))' >/dev/null
+echo '  PASS  successful update supersedes cached package count'
+
+# Model a click from the bar and stub the window so it cannot start a real update.
+sed -e 's|/proc/self/cgroup|"$HOME/cgroup"|' -e 's|^STATE=/var/lib/prime-linux/updates$|STATE="$PRIME_UPDATES_STATE"|' \
+    layer/bin/prime-update >"$L/bin/prime-update"
+chmod +x "$L/bin/prime-update"
+stub "$T/bin/systemd-run" 'printf "%s\\n" "$@"'
+stub "$L/bin/prime-panel" 'echo direct'
+echo '0::/app.slice/prime-bar@top.service' >"$HOME/cgroup"
+"$L/bin/prime-update" >"$T/launch"
+grep -Fxq -- --scope "$T/launch"
+grep -Fxq "$L/bin/prime-panel" "$T/launch"
+echo '  PASS  update window outlives Waybar through a separate scope'
+echo '0::/app.slice/other.service' >"$HOME/cgroup"
+[ "$("$L/bin/prime-update")" = direct ]
+echo '  PASS  other launchers use the existing window path'
+
+# Simulate the post-fetch UI without network, privileges, real services or packages.
+for tool in getent hyprctl; do stub "$T/bin/$tool" 'exit 0'; done
+stub "$T/bin/df" 'echo 10G'
+stub "$T/bin/sudo" 'echo "RESULT ok"'
+stub "$T/bin/systemctl" 'if [[ "$*" == "--user restart prime-session.target" && ! -e "$XDG_RUNTIME_DIR/waybar-updates.json" ]]; then touch "$HOME/refreshed"; fi'
+stub "$L/system/install-system.sh" 'exit 0'
+for tool in prime-missing-packages prime-addon prime-migrate prime-theme prime-titlebars; do
+    stub "$L/bin/$tool" 'exit 0'
+done
+stub "$L/bin/prime-rofi" 'cat >/dev/null; exit 1'
+export PRIME_PANEL=1 PRIME_UPDATE_PHASE2=1
+"$L/bin/prime-update" >"$T/result"
+test -f "$HOME/refreshed"
+echo '  PASS  counter invalidated before session restart'
+test ! -e "$HOME/attempt"
+grep -q '^@summary Community updates are still waiting.*Restart' "$T/result"
+echo '  PASS  cancelled approval leaves community apps alone and preserves restart advice'
+stub "$L/bin/prime-rofi" 'cat >/dev/null; echo Yes'
+"$L/bin/prime-update" >"$T/result"
+test -e "$HOME/attempt"
+grep -q "^@summary Some community apps couldn't update.*Restart" "$T/result"
+echo '  PASS  community failure remains visible in summary'

@@ -13,7 +13,6 @@ SELF="$(readlink -f "$0")"
 STUDY="$HOME/Study"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 FOCUS="$STATE_DIR/focus"
-OBSIDIAN_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/obsidian/obsidian.json"
 AI_ASK="$LAYER/addons/ai/bin/prime-ask"
 
 # ── Focus mode ───────────────────────────────────────────────────────────────
@@ -82,13 +81,16 @@ tutor() {
 }
 
 # ── setup ────────────────────────────────────────────────────────────────────
-obsidian_vault() {   # point Obsidian at ~/Study/Notes the first time it opens
-    [ -f "$OBSIDIAN_CONF" ] && return 0
-    mkdir -p "$(dirname "$OBSIDIAN_CONF")"
-    printf '{"vaults":{"%s":{"path":"%s","ts":%s000,"open":true}}}\n' \
-        "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" "$STUDY/Notes" "$(date +%s)" > "$OBSIDIAN_CONF"
-    say "Obsidian opens your notes in ~/Study/Notes."
+notes() {
+    local folder="$STUDY/Notes" file
+    mkdir -p "$folder" || return 1
+    file="$folder/$(date +%F).md"
+    if [ ! -e "$file" ]; then
+        ( set -C; printf '# %s\n\n' "$(date +%F)" > "$file" ) || return 1
+    fi
+    exec gnome-text-editor "$file"
 }
+
 lang_packs() {   # spell-check and LibreOffice in your language, when it isn't English
     local l="${LANG:-}" two want=() p
     l="${l%%.*}"
@@ -105,7 +107,6 @@ setup() {
     mkdir -p "$STUDY/Notes" "$STUDY/Classes" "$STUDY/Reading" "$STUDY/Assignments"
     bookmark_add "$STUDY" Study
     say "Your Study folder: Notes, Classes, Reading (PDFs) and Assignments — in the file manager's sidebar."
-    obsidian_vault
     lang_packs
     say "Focus mode (Super+Alt+F): $(echo "${PRIME_FOCUS_MINUTES:-25}") minutes, notifications paused, a timer in the bar."
     if grep -qx ai "$HOME/.config/prime/addons" 2>/dev/null; then say "AI tutor ready: Super+Alt+T"
@@ -117,7 +118,6 @@ check() {
     local d miss=()
     for d in Notes Classes Reading Assignments; do [ -d "$STUDY/$d" ] || miss+=("$d"); done
     [ ${#miss[@]} -eq 0 ] && ck_ok "Study folder in place (~/Study)" || ck_warn "Missing in ~/Study: ${miss[*]} — fix: prime-addon enable student"
-    if [ -f "$OBSIDIAN_CONF" ]; then ck_ok "Obsidian knows your notes folder"; else ck_warn "Obsidian hasn't been set up — open it once, or: prime-addon enable student"; fi
     have swaync-client && ck_ok "Focus mode can pause notifications" || ck_bad "Notification centre (swaync) missing — Focus mode can't pause notifications"
     ck_ok "Focus mode: $(focus status)"
     local l="${LANG:-}"
@@ -129,6 +129,7 @@ check() {
 }
 
 case "${1:-}" in
+    notes)    notes ;;
     focus)    focus "${2:-toggle}" "${3:-}" ;;
     tutor)    shift; tutor "$@" ;;
     setup)    setup ;;

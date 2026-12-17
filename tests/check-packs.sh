@@ -51,8 +51,30 @@ fi
 echo "== all packs on together"
 ck "Hyprland accepts the config with every pack"  "Hyprland --verify-config -c \$(hypr_entry)"
 ck "menu: every row resolves"                     "$L/bin/prime-menu --check | tail -1 | grep -q 'every row resolves'"
-ck "top bar builds with pack modules"             "$L/bin/prime-bar --print top | jq -e '(.\"modules-right\" | index(\"custom/perf\")) and (.\"modules-center\" | index(\"custom/focus\"))'"
-ck "no shortcut is bound twice"                   "! grep -hE '^bind' $L/default/hypr/*.conf $L/addons/*/hypr.conf | sed -E 's/^[a-z]+ *= *([^,]*),([^,]*),.*/\1,\2/;s/ +/ /g' | tr a-z A-Z | sort | uniq -d | grep ."
+# Modules can be inserted into a visible group, such as group/status.
+pack_bar() {
+    "$L/bin/prime-bar" --print top | jq -e '
+        . as $cfg
+        | def visible: map(if startswith("group/") then $cfg[.].modules[] else . end);
+        (."modules-right" | visible | index("custom/perf")) and $cfg["custom/perf"].exec and
+        (."modules-center" | visible | index("custom/focus")) and $cfg["custom/focus"].exec'
+}
+# A press can start a drag and release can finish it. The lock screen
+# has its own shortcuts, separate from the desktop.
+unique_binds() {
+    awk -F '[=,]' '
+        /^submap *=/ { submap = $2; gsub(/ /, "", submap); if (submap == "reset") submap = ""; next }
+        /^bind[a-z]* *=/ {
+            phase = ($1 ~ /r/ ? "release" : "press")
+            key = toupper($2 "," $3)
+            gsub(/[[:space:]]+/, "", key)
+            if (seen[submap,phase,key]++) exit 1
+        }
+    ' "$@"
+}
+ck "top bar builds with pack modules"             "pack_bar"
+ck "no shortcut is bound twice"                   'unique_binds "$L"/default/hypr/*.conf "$L"/addons/*/hypr.conf'
+ck "a duplicate in the same submap fails"         "! printf 'bindd = SUPER, L, Lock, exec, a\nbind = super,l,exec,b\n' | unique_binds"
 ck "pack .desktop entries installed, paths filled" "[ -f ~/.local/share/applications/prime-performance-mode.desktop ] && [ -f ~/.local/share/applications/prime-focus-mode.desktop ] && ! grep -q @LAYER@ ~/.local/share/applications/prime-*.desktop"
 
 echo "== what each pack set up"
@@ -67,7 +89,7 @@ ck "coding: shell hook added exactly once"  "[ \$(grep -c '# prime:coding\$' ~/.
 ck "coding: container sub-IDs"              "grep -q \"^\$(id -un):\" /etc/subuid"
 ck "coding: new project made with git"      "$L/addons/coding/bin/prime-coding new 'My First App' && [ -d ~/Projects/my-first-app/.git ]"
 ck "student: Study folders"                 "[ -d ~/Study/Notes ] && [ -d ~/Study/Reading ] && [ -d ~/Study/Assignments ] && [ -d ~/Study/Classes ]"
-ck "student: Obsidian opens ~/Study/Notes"  "jq -e '.vaults[] | select(.path == \"'\$HOME'/Study/Notes\")' ~/.config/obsidian/obsidian.json"
+ck "student: opens local notes" "grep -q 'prime-student notes' $L/addons/student/hypr.conf && test -d ~/Study/Notes"
 ck "student: focus bar hidden when off"     "[ \"\$($L/addons/student/bin/prime-student focus bar | jq -r .text)\" = '' ]"
 ck "student: tutor explains it needs the AI add-on" "! $L/addons/student/bin/prime-student tutor hello"
 ck "creator: hardware report runs"          "$L/addons/creator/bin/prime-creator hw; true"

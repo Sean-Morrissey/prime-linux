@@ -11,6 +11,7 @@ set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 notify() { notify-send -a Prime -t 5000 "Wi-Fi" "$1" >/dev/null 2>&1 || true; }
 command -v nmcli >/dev/null || { notify "Wi-Fi settings aren't available on this computer"; exit 1; }
+[ -x "$BIN/prime-rofi" ] || { notify "Prime UI component is missing"; exit 1; }
 
 ROW_ON="󰖩  Turn Wi-Fi on"
 ROW_OFF="󰖪  Turn Wi-Fi off"
@@ -55,6 +56,15 @@ for s, is_used, ssid, sec in items:
 }
 
 if [ "${1:-}" = "--list" ]; then rows | tr '\t' ' '; exit 0; fi
+
+if [ "${1:-}" = "toggle" ]; then
+    if [ "$(nmcli -t -f WIFI radio 2>/dev/null)" = enabled ]; then
+        nmcli radio wifi off && notify "Wi-Fi is off"
+    else
+        nmcli radio wifi on && notify "Wi-Fi is on"
+    fi
+    exit 0
+fi
 
 ROWS="$(rows)"
 pick="$(printf '%s\n' "$ROWS" | tr '\t' '\034' | sed 's/\x1c/  —  /' |

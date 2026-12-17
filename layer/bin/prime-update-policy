@@ -43,7 +43,7 @@ case "${1:-get}" in
     elif [ -t 0 ] && command -v sudo >/dev/null; then sudo "$ENGINE" set "POLICY=$v" >/dev/null || exit 1
     elif command -v pkexec >/dev/null; then pkexec "$ENGINE" set "POLICY=$v" >/dev/null || exit 1
     else echo "need administrator rights to change this" >&2; exit 1; fi
-    [ "$(current)" = "$([ $v = auto ] && echo automatic || echo $v)" ] || exit 1
+    [ "$(current)" = "$([ "$v" = auto ] && echo automatic || echo "$v")" ] || exit 1
     echo "Updates: $(current)" ;;
   -h|--help|help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "usage: prime-update-policy get | set <automatic|ask|security|off>" >&2; exit 2 ;;

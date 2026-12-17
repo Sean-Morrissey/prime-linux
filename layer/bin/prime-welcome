@@ -4,7 +4,7 @@
 
 A short, friendly window (GTK 4 / libadwaita): the three keys worth knowing, pick
 a look, what the computer is for (→ packs), how updates happen, optionally
-connect an AI assistant, how much Prime may do on its own, done. Every step can
+how much Prime may do on its own, done. Every step can
 be skipped; nothing needs an AI or the internet. Run it again any time from the
 Settings → Users & Accounts → "Set up my computer again".
 
@@ -25,48 +25,34 @@ import locale
 import os
 import pwd
 import re
-import shlex
-import shutil
 import subprocess
+import shlex
 import sys
 import threading
-import urllib.parse
 import urllib.request
 
 HOME = os.path.expanduser("~")
 BIN = os.path.dirname(os.path.realpath(__file__))
 LAYER = os.path.realpath(os.path.join(BIN, ".."))
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(LAYER, "lib"))
-import prime_tokens  # noqa: E402
 CFG = os.path.join(HOME, ".config/prime")
 IDENTITY = os.path.join(CFG, "identity.yaml")
 MARKER = os.path.join(CFG, "welcome-done")
 SETTINGS = os.path.join(BIN, "prime-settings")
-AI_SETUP = os.path.join(LAYER, "addons/ai/bin/prime-ai-setup")
 WALLDIRS = [os.path.join(LAYER, "wallpapers"), os.path.join(HOME, "Pictures/Wallpapers")]
 
 ACCENTS = [("Rose", "f87171"), ("Ember", "fb923c"), ("Amber", "fbbf24"), ("Emerald", "34d399"),
            ("Teal", "2dd4bf"), ("Sapphire", "60a5fa"), ("Amethyst", "c084fc"), ("Silver", "d4d4d8")]
 USES = [  # id, pack, title, what it brings, icon
-    ("gaming", "gaming", "Gaming", "Steam, a game performance mode and an FPS overlay", "input-gaming-symbolic"),
+    ("gaming", "gaming", "Gaming", "Game launchers, a performance mode and an FPS overlay", "input-gaming-symbolic"),
     ("coding", "coding", "Coding", "A code editor, git and tools for programming", "utilities-terminal-symbolic"),
     ("creating", "creator", "Creating — video, 3D and art", "Video editing, 3D, drawing and screen recording apps", "applications-graphics-symbolic"),
     ("studying", "student", "Studying", "Notes, PDFs, citations and Prime Tutor, who teaches step by step", "accessories-dictionary-symbolic"),
     ("everyday", "", "Just everyday stuff", "Web, email, photos, music — that's all ready already", "user-home-symbolic"),
 ]
 UPDATES = [("automatic", "Automatic (recommended)",
-            "Every night: a safety snapshot, then updates. Never restarts on its own; a bad update rolls back."),
+            "Prime checks nightly and takes a safety snapshot before installing system updates. You choose when to restart."),
            ("ask", "Ask me first", "Prime tells you when updates are ready; you choose when."),
            ("off", "Off", "Nothing happens unless you start it (Settings → Updates). Not recommended.")]
-PROVIDERS = [  # id, title, subtitle, default url, needs key
-    ("none", "Not now", "Prime still keeps your computer healthy. Connect one later in Settings → AI Assistant.", "", False),
-    ("local", "A model on this computer", "llama-server or Ollama — private and free", "http://localhost:8080/v1", False),
-    ("network", "A model on another computer at home", "e.g. a desktop running llama-server or Ollama", "", False),
-    ("openrouter", "OpenRouter", "Many models with one account — needs an API key", "https://openrouter.ai/api/v1", True),
-    ("openai", "OpenAI", "Needs an API key", "https://api.openai.com/v1", True),
-    ("other", "Something else", "Any service that speaks the OpenAI API", "", True),
-]
 AUTONOMY = [("suggest", "Ask me first", "Prime tells you what it would change and waits for your yes. Every time."),
             ("auto-user", "Handle the small stuff", "Prime changes looks and settings by itself and tells you. Installs and updates still ask."),
             ("auto-all", "Just do it", "Prime does what you ask without checking first and tells you after.")]
@@ -82,6 +68,8 @@ def disk_encrypted() -> bool:
     try:
         src = subprocess.run(["findmnt", "-no", "SOURCE", "/"], capture_output=True, text=True, timeout=5).stdout.strip()
         src = re.sub(r"\[.*", "", src)
+        if not src:
+            return True
         types = subprocess.run(["lsblk", "-sno", "TYPE", src], capture_output=True, text=True, timeout=5).stdout.split()
         return "crypt" in types
     except (OSError, subprocess.TimeoutExpired):
@@ -208,7 +196,7 @@ def write_identity(a):
     if "uses" in a:
         text = yaml_set(text, ["projects", "uses"], "[" + ", ".join(q(u) for u in a["uses"]) + "]")
     text = yaml_set(text, ["preferences", "session"], "prime")
-    text = yaml_set(text, ["preferences", "theme"], q(a.get("appearance_mode") or "dark"))
+    text = yaml_set(text, ["preferences", "theme"], "dark")
     if a.get("autonomy"):
         text = yaml_set(text, ["preferences", "autonomy"], a["autonomy"])
     if a.get("text_scale"):
@@ -237,61 +225,12 @@ def pack_available(pack):
 
 def pack_needs_password(pack):
     try:
-        m = re.search(r'^PACKAGES="?([^"\n]*)', open(os.path.join(LAYER, "addons", pack, "addon.conf")).read(), re.M)
+        with open(os.path.join(LAYER, "addons", pack, "addon.conf")) as f:
+            content = f.read()
+        m = re.search(r'^PACKAGES="?([^"\n]*)', content, re.M)
         return bool(m and m.group(1).strip())
     except OSError:
         return False
-
-
-def connect_ai(url, model, key):
-    """Write ai.conf/ai.key through prime-ai-setup (the key goes over stdin only)."""
-    args = [AI_SETUP, "--url", url, "--model", model]
-    if key:
-        args.append("--key-stdin")
-    r = subprocess.run(args, input=(key + "\n") if key else "", stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True, timeout=60)
-    out = r.stdout.strip().splitlines()
-    return r.returncode == 0, (out[-1] if out else "")
-
-
-def list_models(url, key):
-    parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError("Enter a valid http:// or https:// web address.")
-    req = urllib.request.Request(url.strip().rstrip("/") + "/models")
-    if key:
-        req.add_header("Authorization", "Bearer " + key)
-    with urllib.request.urlopen(req, timeout=8) as r:
-        return [m["id"] for m in json.load(r).get("data", [])][:60]
-
-
-def check_online() -> tuple[bool, str]:
-    """Quick non-blocking check whether the computer has an active network link."""
-    if shutil.which("nmcli"):
-        try:
-            r = subprocess.run(["nmcli", "-t", "-f", "CONNECTIVITY", "general"],
-                               capture_output=True, text=True, timeout=3)
-            st = r.stdout.strip().lower()
-            if st in ("full", "limited"):
-                return True, "Connected to the internet"
-            if st == "portal":
-                return False, "Sign-in required on your Wi-Fi network"
-            if st == "none":
-                return False, "No internet connection right now"
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    try:
-        for iface in os.listdir("/sys/class/net"):
-            if iface == "lo":
-                continue
-            try:
-                if open(f"/sys/class/net/{iface}/operstate").read().strip() == "up":
-                    return True, "Network link is active"
-            except OSError:
-                pass
-    except OSError:
-        pass
-    return False, "No internet connection detected"
 
 
 def apply_answers(a, log=print, interactive=True):
@@ -299,23 +238,6 @@ def apply_answers(a, log=print, interactive=True):
     rows = []
     subprocess.run([os.path.join(BIN, "prime-desktop-backup"), "save", "before-welcome"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if a.get("appearance_mode"):
-        ok, _ = settings("run", "change_setting", json.dumps({"setting": "appearance_mode", "value": a["appearance_mode"]}))
-        rows.append(("Appearance", a["appearance_mode"].replace("-", " ").title(), ok))
-    if a.get("window_layout"):
-        ok, _ = settings("run", "change_setting", json.dumps({"setting": "window_layout", "value": a["window_layout"]}))
-        rows.append(("Window style", "Free (floating)" if a["window_layout"] == "free" else "Tidy (tiled)", ok))
-    if a.get("text_scale") in ("small", "default", "large", "larger"):
-        r = subprocess.run([os.path.join(BIN, "prime-theme"), "--set-text", a["text_scale"]],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        rows.append(("Text size", a["text_scale"].title(), r.returncode == 0))
-    if a.get("reduce_motion") in ("on", "off"):
-        ok, _ = settings("run", "change_setting", json.dumps({"setting": "reduce_motion", "value": a["reduce_motion"]}))
-        if a["reduce_motion"] == "on":
-            rows.append(("Reduce motion", "On", ok))
-    if a.get("screen_reader") == "on":
-        ok, _ = settings("run", "change_setting", json.dumps({"setting": "screen_reader", "value": "on"}))
-        rows.append(("Screen reader", "On" if ok else "Not installed yet", ok))
     if a.get("accent"):
         ok, msg = settings("run", "set_accent", json.dumps({"color": a["accent"]}))
         rows.append(("Accent colour", a.get("accent_name") or "#" + a["accent"], ok))
@@ -330,11 +252,7 @@ def apply_answers(a, log=print, interactive=True):
     if a.get("updates"):
         ok, msg = settings("run", "set_update_policy", json.dumps({"policy": a["updates"]}))
         title = dict((k, t) for k, t, _ in UPDATES)[a["updates"]]
-        rows.append(("Updates", title if ok else f"{title} — will be set when automatic updates are installed", ok))
-    if a.get("ai_connected"):
-        r = subprocess.run([os.path.join(BIN, "prime-addon"), "enable", "ai"], stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, env=dict(os.environ, PRIME_AI_SETUP="keep"))
-        rows.append(("Assistant", (a.get("ai_model") or "connected") + " — Super+Shift+Space to ask", r.returncode == 0))
+        rows.append(("Updates", title if ok else "Couldn’t confirm the change. Check Settings → Updates.", ok))
     packs = [p for u, p, *_ in USES if u in a.get("uses", []) and p]
     quiet, loud, later = [], [], []
     for p in packs:
@@ -415,13 +333,6 @@ def gui(screenshots=None):
               box-shadow: inset 0 -2px alpha(currentColor, 0.15); }
     .swatch { min-width: 44px; min-height: 44px; border-radius: 999px; padding: 0; }
     .swatch:checked { outline: 3px solid alpha(white, 0.9); outline-offset: 3px; }
-    .swatch:focus-visible, .wall:focus-visible, button:focus-visible {
-      outline: 2px solid var(--accent-bg-color, @accent_bg_color);
-      outline-offset: 2px;
-    }
-    .mode-pill { border-radius: 999px; padding: 6px 14px; font-weight: 600; }
-    .mode-pill:checked { background-color: var(--accent-bg-color, @accent_bg_color);
-                        color: var(--accent-fg-color, @accent_fg_color); }
     .wall { padding: 3px; border-radius: 12px; }
     .wall:checked { outline: 3px solid var(--accent-bg-color, @accent_bg_color); outline-offset: 2px; }
     .wall picture { border-radius: 9px; }
@@ -448,15 +359,17 @@ def gui(screenshots=None):
             th = current_theme()
             self.a = {"name": default_name(), "accent": th["ACCENT"], "accent_name": "",
                       "wallpaper": th["WALL"], "uses": [], "updates": "automatic", "autonomy": "suggest",
-                      "text_scale": "default", "appearance_mode": th.get("MODE", "dark").lower(),
-                      "window_layout": "free", "reduce_motion": "off", "screen_reader": "off",
-                      "ai_connected": False}
+                      "text_scale": "normal"}
+            adw = os.path.join(os.path.expanduser("~"), ".config/prime/theme/adw.css")
+            if os.path.exists(adw):            # Prime's surfaces (prime-theme); the accent below follows the picker
+                theme = Gtk.CssProvider()
+                theme.load_from_path(adw)
+                Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), theme,
+                                                          Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             self.accent_css = Gtk.CssProvider()
-            display = Gdk.Display.get_default()
-            if display is not None:
-                Gtk.StyleContext.add_provider_for_display(display, self.accent_css,
-                                                          Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
-            self.theme_job = None
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.accent_css,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            self.apply_look = self.apply_updates = False
             self.finished = False
 
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT, vexpand=True,
@@ -466,7 +379,7 @@ def gui(screenshots=None):
             steps = [self.p_welcome, self.p_look, self.p_uses, self.p_updates]
             if self.advice:                    # only when the disk isn't encrypted
                 steps.append(self.p_privacy)
-            for build in steps + [self.p_ai, self.p_autonomy, self.p_done]:
+            for build in steps + [self.p_autonomy, self.p_done]:
                 name, widget = build()
                 self.stack.add_named(widget, name)
                 self.pages.append(name)
@@ -495,7 +408,7 @@ def gui(screenshots=None):
             tv.add_bottom_bar(bar)
             self.toast = Adw.ToastOverlay(child=tv)
             self.set_content(self.toast)
-            self.set_accent(self.a["accent"], apply=False)
+            self.set_accent(self.a["accent"])
             self.connect("close-request", self.on_close)
             self.update_nav()
 
@@ -531,7 +444,8 @@ def gui(screenshots=None):
         def p_welcome(self):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
             grp = Adw.PreferencesGroup()
-            self.name_row = Adw.EntryRow(title="What should I call you?", text=self.a["name"])
+            self.name_row = Adw.EntryRow(title="What should I call you?", text=self.a["name"],
+                                          activates_default=True)
             grp.add(self.name_row)
             body.append(grp)
             keys = Adw.PreferencesGroup(title="Three keys are all you need",
@@ -543,19 +457,10 @@ def gui(screenshots=None):
                 row.add_suffix(self.keycaps(*caps))
                 keys.add(row)
             body.append(keys)
-            acc = Adw.PreferencesGroup(title="Accessibility quick-setup",
-                                       description="Comfort options you can change any time in Settings.")
-            self.large = Adw.SwitchRow(title="Larger text", subtitle="Easier to read, here and across the desktop")
+            acc = Adw.PreferencesGroup()
+            self.large = Adw.SwitchRow(title="Larger text", subtitle="Easier to read, here and on the desktop")
             self.large.connect("notify::active", self.on_large)
-            self.high_contrast = Adw.SwitchRow(title="High contrast", subtitle="Stronger borders and maximum legibility")
-            self.high_contrast.set_active(self.a["appearance_mode"] == "high-contrast")
-            self.high_contrast.connect("notify::active", self.on_high_contrast)
-            self.reduce_motion = Adw.SwitchRow(title="Reduce motion", subtitle="Turns off window animations and blur")
-            self.reduce_motion.connect("notify::active", self.on_reduce_motion)
-            self.screen_reader = Adw.SwitchRow(title="Screen reader", subtitle="Read items on screen aloud")
-            self.screen_reader.connect("notify::active", self.on_screen_reader)
-            for row in (self.large, self.high_contrast, self.reduce_motion, self.screen_reader):
-                acc.add(row)
+            acc.add(self.large)
             body.append(acc)
             return "welcome", self.page("Welcome to Prime Linux",
                                         "Hi — I'm Prime. Let's make this computer yours. It takes about two minutes, "
@@ -564,36 +469,10 @@ def gui(screenshots=None):
         def on_large(self, row, *_):
             on = row.get_active()
             (self.add_css_class if on else self.remove_css_class)("large")
-            self.a["text_scale"] = "large" if on else "default"
-            if live():
-                threading.Thread(
-                    target=lambda: subprocess.run(
-                        [os.path.join(BIN, "prime-theme"), "--set-text", self.a["text_scale"]],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    ),
-                    daemon=True,
-                ).start()
-
-        def on_high_contrast(self, row, *_):
-            on = row.get_active()
-            mode = "high-contrast" if on else "dark"
-            self.a["appearance_mode"] = mode
-            if hasattr(self, "mode_buttons") and mode in self.mode_buttons:
-                self.mode_buttons[mode].set_active(True)
-            if live():
-                self.theme_async("change_setting", {"setting": "appearance_mode", "value": mode})
-
-        def on_reduce_motion(self, row, *_):
-            val = "on" if row.get_active() else "off"
-            self.a["reduce_motion"] = val
-            if live():
-                self.theme_async("change_setting", {"setting": "reduce_motion", "value": val})
-
-        def on_screen_reader(self, row, *_):
-            val = "on" if row.get_active() else "off"
-            self.a["screen_reader"] = val
-            if live():
-                self.theme_async("change_setting", {"setting": "screen_reader", "value": val})
+            self.a["text_scale"] = "large" if on else "normal"
+            if live() and not os.environ.get("PRIME_NO_GSETTINGS"):
+                subprocess.Popen(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor",
+                                  "1.25" if on else "1.0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         # ── 2 look
         def p_look(self):
@@ -615,40 +494,6 @@ def gui(screenshots=None):
             ov.add_overlay(mock)
             body.append(ov)
             self.prev_pic.update_property([Gtk.AccessibleProperty.LABEL], ["Preview of your desktop"])
-
-            body.append(Gtk.Label(label="Appearance mode", xalign=0, css_classes=["heading"]))
-            mode_box = Gtk.Box(spacing=8)
-            self.mode_buttons = {}
-            m_group = None
-            for m_label, m_id in (("Dark", "dark"), ("Light", "light"), ("High contrast", "high-contrast")):
-                mb_btn = Gtk.ToggleButton(label=m_label, css_classes=["mode-pill"])
-                self.labelled(mb_btn, f"Appearance mode: {m_label}")
-                if m_group is not None:
-                    mb_btn.set_group(m_group)
-                else:
-                    m_group = mb_btn
-                mb_btn.set_active(self.a["appearance_mode"] == m_id)
-                mb_btn.connect("toggled", self._on_mode_btn, m_id)
-                mode_box.append(mb_btn)
-                self.mode_buttons[m_id] = mb_btn
-            body.append(mode_box)
-
-            body.append(Gtk.Label(label="Window style", xalign=0, css_classes=["heading"]))
-            lay_box = Gtk.Box(spacing=8)
-            self.layout_buttons = {}
-            l_group = None
-            for l_label, l_id in (("Free (floating, like Mac or Windows)", "free"), ("Tidy (side by side)", "tidy")):
-                lb_btn = Gtk.ToggleButton(label=l_label, css_classes=["mode-pill"])
-                self.labelled(lb_btn, f"Window style: {l_label}")
-                if l_group is not None:
-                    lb_btn.set_group(l_group)
-                else:
-                    l_group = lb_btn
-                lb_btn.set_active(self.a["window_layout"] == l_id)
-                lb_btn.connect("toggled", self._on_layout_btn, l_id)
-                lay_box.append(lb_btn)
-                self.layout_buttons[l_id] = lb_btn
-            body.append(lay_box)
 
             body.append(Gtk.Label(label="Accent colour", xalign=0, css_classes=["heading"]))
             sw = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=8, min_children_per_line=4,
@@ -692,44 +537,14 @@ def gui(screenshots=None):
             body.append(Gtk.Label(label="Your own pictures can go in Pictures → Wallpapers. Change all of this any time "
                                         "with Super+Shift+W.", xalign=0, wrap=True, css_classes=["dim-label"]))
             self.show_wall(self.a["wallpaper"])
-            return "look", self.page("Pick a look", "Your desktop changes as you click.", body)
+            return "look", self.page("Pick a look", "Preview your choices here. Finish applies them to your desktop.", body)
 
-        def _on_mode_btn(self, btn, mode_id):
-            if not btn.get_active():
-                return
-            self.a["appearance_mode"] = mode_id
-            if hasattr(self, "high_contrast"):
-                want_hc = (mode_id == "high-contrast")
-                if self.high_contrast.get_active() != want_hc:
-                    self.high_contrast.set_active(want_hc)
-            if live():
-                self.theme_async("change_setting", {"setting": "appearance_mode", "value": mode_id})
-
-        def _on_layout_btn(self, btn, layout_id):
-            if not btn.get_active():
-                return
-            self.a["window_layout"] = layout_id
-            if live():
-                self.theme_async("change_setting", {"setting": "window_layout", "value": layout_id})
-
-        def set_accent(self, hx, apply=True):
+        def set_accent(self, hx):
             self.a["accent"] = hx
-            try:
-                tok = prime_tokens.load_tokens()
-                _, on_acc = prime_tokens.adapt_accent(
-                    hx,
-                    tok["palette"]["surface_1"],
-                    min_ratio=float(tok["palette"].get("accent_min_contrast", 4.5)),
-                    prefer_dark_fg=(tok["mode"] == "dark"),
-                )
-            except Exception:
-                on_acc = "#0a0a0e"
             self.accent_css.load_from_string(
-                f":root {{ --accent-bg-color: #{hx}; --accent-color: #{hx}; --accent-fg-color: {on_acc}; }}"
+                f":root {{ --accent-bg-color: #{hx}; --accent-color: #{hx}; --accent-fg-color: #0a0a0e; }}"
                 f" @define-color accent_bg_color #{hx}; @define-color accent_color #{hx};"
-                f" @define-color accent_fg_color {on_acc};")
-            if apply:
-                self.theme_async("set_accent", {"color": hx})
+                f" @define-color accent_fg_color #0a0a0e;")
 
         def pick_accent(self, name, hx):
             self.a["accent_name"] = name
@@ -745,36 +560,9 @@ def gui(screenshots=None):
         def pick_wall(self, path):
             self.a["wallpaper"] = path
             self.show_wall(path)
-            self.theme_async("set_wallpaper", {"name": os.path.basename(path)})
-
-        def theme_async(self, tool, args):
-            """Apply to the real desktop in the background; the newest click wins."""
-            self.theme_job = (tool, args)
-
-            def work(job):
-                if self.theme_job is job:
-                    settings("run", job[0], json.dumps(job[1]))
-            job = self.theme_job
-            threading.Thread(target=work, args=(job,), daemon=True).start()
 
         # ── 3 uses
         def p_uses(self):
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            net_grp = Adw.PreferencesGroup()
-            self.net_row = Adw.ActionRow(title="Checking internet connection…",
-                                         subtitle="App packs download when you finish setup.")
-            self.net_icon = Gtk.Image(icon_name="network-wireless-symbolic")
-            self.net_row.add_prefix(self.net_icon)
-            self.wifi_btn = Gtk.Button(label="Connect to Wi-Fi…", valign=Gtk.Align.CENTER, visible=False)
-            self.wifi_btn.connect("clicked", lambda *_: subprocess.Popen(
-                [os.path.join(BIN, "prime-wifi")], start_new_session=True))
-            self.recheck_btn = Gtk.Button(label="Check again", valign=Gtk.Align.CENTER, css_classes=["flat"])
-            self.recheck_btn.connect("clicked", lambda *_: self.refresh_network_status())
-            self.net_row.add_suffix(self.wifi_btn)
-            self.net_row.add_suffix(self.recheck_btn)
-            net_grp.add(self.net_row)
-            body.append(net_grp)
-
             grp = Adw.PreferencesGroup(description="Pick as many as you like. Prime adds the right apps and shortcuts — "
                                                    "you can change this later in the Settings → Apps → Packs and add-ons.")
             self.use_checks = {}
@@ -789,30 +577,11 @@ def gui(screenshots=None):
                 row.set_activatable_widget(chk)
                 self.use_checks[uid] = chk
                 grp.add(row)
-            body.append(grp)
-            self.refresh_network_status()
-            return "uses", self.page("What will you use this computer for?", None, body)
-
-        def refresh_network_status(self):
-            def work():
-                ok, msg = check_online()
-                GLib.idle_add(self._apply_network_status, ok, msg)
-            threading.Thread(target=work, daemon=True).start()
-
-        def _apply_network_status(self, ok, msg):
-            self.net_row.set_title(msg)
-            self.net_row.set_subtitle(
-                "Ready to download any app packs you pick."
-                if ok else "Connect to Wi-Fi before downloading packs, or skip this step for now."
-            )
-            self.net_icon.set_from_icon_name("network-wireless-signal-excellent-symbolic" if ok else "network-offline-symbolic")
-            self.wifi_btn.set_visible(not ok)
-            return False
+            return "uses", self.page("What will you use this computer for?", None, grp)
 
         # ── 4 updates
         def p_updates(self):
-            grp = Adw.PreferencesGroup(description="Updates fix security problems and bugs. Before every update Prime "
-                                                   "saves a snapshot, so a bad one can be undone from the boot menu.")
+            grp = Adw.PreferencesGroup(description="Updates fix security problems and bugs. Skip this step to keep your current update setting.")
             self.upd = {}
             first = None
             for key, title, sub in UPDATES:
@@ -842,123 +611,6 @@ def gui(screenshots=None):
                                         "Settings → Privacy & Security says this again any time.",
                                         grp, icon="security-high-symbolic")
 
-        # ── 5 assistant
-        def p_ai(self):
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-            grp = Adw.PreferencesGroup()
-            self.prov = "none"
-            first = None
-            for pid, title, sub, url, key in PROVIDERS:
-                row = Adw.ActionRow(title=title, subtitle=sub)
-                rb = Gtk.CheckButton(valign=Gtk.Align.CENTER, group=first)
-                self.labelled(rb, title)
-                first = first or rb
-                rb.set_active(pid == "none")
-                rb.connect("toggled", lambda b, p=pid: b.get_active() and self.pick_provider(p))
-                row.add_prefix(rb)
-                row.set_activatable_widget(rb)
-                grp.add(row)
-            body.append(grp)
-            self.ai_form = Adw.PreferencesGroup(title="Connection", visible=False)
-            self.url_row = Adw.EntryRow(title="Address (ends in /v1)")
-            self.key_row = Adw.PasswordEntryRow(title="API key — stays on this computer, readable only by you")
-            self.model_list = Gtk.StringList()
-            self.model_row = Adw.ComboRow(title="Model", model=self.model_list, visible=False)
-            self.model_entry = Adw.EntryRow(title="Model name")
-            find = Gtk.Button(label="Find models", valign=Gtk.Align.CENTER, css_classes=["flat"])
-            find.connect("clicked", lambda *_: self.find_models())
-            self.url_row.add_suffix(find)
-            self.ai_status = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
-            for w in (self.url_row, self.key_row, self.model_row, self.model_entry):
-                self.ai_form.add(w)
-            body.append(self.ai_form)
-            body.append(self.ai_status)
-            body.append(Gtk.Label(label="Nothing is sent anywhere until you connect. With a model on this computer or "
-                                        "your network, nothing leaves your home at all.", xalign=0, wrap=True,
-                                  css_classes=["dim-label"]))
-            return "ai", self.page("Want an AI assistant?",
-                                   "Prime can explain things, teach, and change settings for you when you ask — "
-                                   "\"make the windows less round\", \"add a shortcut for Firefox\". Optional.", body)
-
-        def pick_provider(self, pid):
-            self.prov = pid
-            _, _, _, url, key = next(p for p in PROVIDERS if p[0] == pid)
-            self.ai_form.set_visible(pid != "none")
-            self.key_row.set_visible(key)
-            self.url_row.set_visible(pid in ("local", "network", "other"))
-            self.url_row.set_text(url)
-            self.ai_status.set_text("")
-            self.a["ai_connected"] = False
-            if pid == "local":
-                threading.Thread(target=self.detect_local, daemon=True).start()
-
-        def detect_local(self):
-            for u in ("http://localhost:8080/v1", "http://localhost:11434/v1"):
-                try:
-                    ms = list_models(u, "")
-                    GLib.idle_add(self.got_models, u, ms)
-                    return
-                except Exception:
-                    pass
-            GLib.idle_add(self.ai_status.set_text, "No model is running on this computer right now. Start "
-                          "llama-server or Ollama, then press Find models.")
-
-        def ai_url(self):
-            if self.prov in ("openrouter", "openai"):
-                return next(p[3] for p in PROVIDERS if p[0] == self.prov)
-            return self.url_row.get_text().strip()
-
-        def find_models(self):
-            url, key = self.ai_url(), self.key_row.get_text().strip()
-            self.ai_status.set_text("Looking…")
-
-            def work():
-                try:
-                    GLib.idle_add(self.got_models, url, list_models(url, key))
-                except Exception as e:
-                    GLib.idle_add(self.ai_status.set_text, f"Couldn't reach it: {e}")
-            threading.Thread(target=work, daemon=True).start()
-
-        def got_models(self, url, models):
-            if self.url_row.get_visible():
-                self.url_row.set_text(url)
-            self.model_list.splice(0, self.model_list.get_n_items(), models)
-            self.model_row.set_visible(bool(models))
-            self.model_entry.set_visible(not models)
-            self.ai_status.set_text(f"Found {len(models)} model(s). Pick one, then Continue." if models
-                                    else "It answered but listed no models — type the model name.")
-
-        def ai_model(self):
-            if self.model_row.get_visible() and self.model_list.get_n_items():
-                return self.model_list.get_string(self.model_row.get_selected())
-            return self.model_entry.get_text().strip()
-
-        def connect_then_next(self):
-            url, model, key = self.ai_url(), self.ai_model(), self.key_row.get_text().strip()
-            if not url or not model:
-                self.ai_status.set_text("Fill in the address and model — or press Skip.")
-                return
-            self.ai_status.set_text("Connecting…")
-            self.next.set_sensitive(False)
-
-            def work():
-                try:
-                    ok, msg = connect_ai(url, model, key)
-                except Exception as e:
-                    ok, msg = False, str(e)
-                GLib.idle_add(done, ok, msg)
-
-            def done(ok, msg):
-                self.next.set_sensitive(True)
-                if ok:
-                    self.a["ai_connected"], self.a["ai_model"] = True, model
-                    self.ai_status.set_text("✓ Connected.")
-                    self.go(+1, skip=True)
-                else:
-                    self.ai_status.set_text(f"That didn't work: {msg or 'no answer'}. Check it, or press Skip.")
-            threading.Thread(target=work, daemon=True).start()
-
-        # ── 6 autonomy
         def p_autonomy(self):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 2, 1)
@@ -1015,32 +667,11 @@ def gui(screenshots=None):
                         (("Super", "Alt", "Space"), "Settings, style, updates — and \"Set up my computer again\""),
                         (("Super", "/"), "Every shortcut"),
                         (("Right-click",), "Anything on the bar for its options")]
-            if self.a.get("ai_connected"):
-                tip_rows.insert(1, (("Super", "Shift", "Space"), "Ask Prime — try \"make the accent green\""))
             for caps, text in tip_rows:
                 r = Adw.ActionRow(title=text)
                 r.add_suffix(self.keycaps(*caps))
                 tips.add(r)
             self.done_box.append(tips)
-
-            more = Adw.PreferencesGroup(title="Helpful next steps")
-            sw_row = Adw.ActionRow(title="Coming from Windows or macOS?",
-                                   subtitle="Import bookmarks and files, compare shortcuts, or swap Ctrl and Super.")
-            sw_btn = Gtk.Button(label="Open guide…", valign=Gtk.Align.CENTER)
-            sw_btn.connect("clicked", lambda *_: subprocess.Popen(
-                [os.path.join(BIN, "prime-switch")], start_new_session=True))
-            sw_row.add_suffix(sw_btn)
-            more.add(sw_row)
-
-            keys_row = Adw.ActionRow(title="Explore shortcuts",
-                                     subtitle="Browse and search every keyboard and mouse shortcut.")
-            keys_btn = Gtk.Button(label="Open shortcuts…", valign=Gtk.Align.CENTER)
-            keys_btn.connect("clicked", lambda *_: subprocess.Popen(
-                [os.path.join(BIN, "prime-keys")], start_new_session=True))
-            keys_row.add_suffix(keys_btn)
-            more.add(keys_row)
-            self.done_box.append(more)
-
             self.finished = True
             self.update_nav()
             self.next.grab_focus()
@@ -1054,8 +685,11 @@ def gui(screenshots=None):
                     self.a["name"] = self.name_row.get_text().strip()
                 elif cur == "uses":
                     self.a["uses"] = [u for u, c in self.use_checks.items() if c.get_active()]
-                elif cur == "ai" and self.prov != "none" and not self.a["ai_connected"]:
-                    return self.connect_then_next()
+            # Keep previews for Back, but only submit pages accepted with Continue.
+            if step > 0 and cur == "look":
+                self.apply_look = not skip
+            if step > 0 and cur == "updates":
+                self.apply_updates = not skip
             if step > 0 and skip and cur == "uses":
                 self.a["uses"] = []
             if step > 0 and skip and cur == "autonomy":
@@ -1072,6 +706,11 @@ def gui(screenshots=None):
 
         def run_apply(self):
             a = dict(self.a)
+            if not self.apply_look:
+                for key in ("accent", "accent_name", "wallpaper"):
+                    a.pop(key, None)
+            if not self.apply_updates:
+                a.pop("updates", None)
 
             def work():
                 try:
@@ -1094,9 +733,12 @@ def gui(screenshots=None):
 
         def on_close(self, *_):
             if not os.path.exists(MARKER):
-                os.makedirs(CFG, exist_ok=True)
-                with open(MARKER, "w") as f:
-                    f.write("closed early " + _dt.datetime.now().isoformat(timespec="seconds") + "\n")
+                try:
+                    os.makedirs(CFG, exist_ok=True)
+                    with open(MARKER, "w") as f:
+                        f.write("closed early " + _dt.datetime.now().isoformat(timespec="seconds") + "\n")
+                except OSError:
+                    pass
                 if live():
                     subprocess.Popen(["notify-send", "-a", "Prime", "Set up later",
                                       "Any time: Settings (Super+I) → Users & Accounts → Set up my computer again"])
@@ -1144,11 +786,12 @@ def gui(screenshots=None):
                           flags=Gio.ApplicationFlags.NON_UNIQUE if screenshots else Gio.ApplicationFlags.DEFAULT_FLAGS)
 
     def activate(app):
-        prime_tokens.apply_gtk4_theme(CSS, watch=True)
-        display = Gdk.Display.get_default()
-        if display is not None:
-            theme = Gtk.IconTheme.get_for_display(display)
-            theme.add_search_path(os.path.join(CFG, "theme"))
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        prov = Gtk.CssProvider()
+        prov.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        theme.add_search_path(os.path.join(CFG, "theme"))
         win = app.get_active_window() or Welcome(app)
         win.present()
         if screenshots:
@@ -1162,11 +805,15 @@ def main(argv):
         print(__doc__)
         return 0
     if argv and argv[0] == "--apply":
-        a = json.load(open(argv[1]))
-        if a.get("ai_url"):
-            ok, msg = connect_ai(a["ai_url"], a.get("ai_model", ""), os.environ.get("PRIME_WELCOME_KEY", ""))
-            a["ai_connected"] = ok
-            print(("connected: " if ok else "assistant not connected: ") + msg)
+        if len(argv) < 2:
+            print("Choose a setup file after --apply.", file=sys.stderr)
+            return 1
+        try:
+            with open(argv[1]) as f:
+                a = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError) as e:
+            print(f"Error: could not read {argv[1]}: {e}", file=sys.stderr)
+            return 1
         for title, value, ok in apply_answers(a, interactive=False):
             print(f"{'✓' if ok else '!'} {title}: {value}")
         return 0

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import colorsys
+import configparser
 import copy
 import fcntl
 import json
@@ -161,6 +162,25 @@ def _iscale_val(base_pt: float, tenths: int) -> int:
     return int(base_pt * tenths / 10.0 + 0.5)
 
 
+def _cursor_theme(home: Path) -> str:
+    """Keep an existing desktop's cursor when GTK settings agree."""
+    fallback = "Breeze_Light"
+    themes = set()
+    for version in ("gtk-3.0", "gtk-4.0"):
+        cfg = configparser.RawConfigParser(strict=False)
+        try:
+            cfg.read(home / ".config" / version / "settings.ini", encoding="utf-8")
+        except (UnicodeError, configparser.Error):
+            return fallback
+        name = cfg.get("Settings", "gtk-cursor-theme-name", fallback="").strip()
+        if name:
+            # The value also becomes an argument in Hyprland's startup command.
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}", name):
+                return fallback
+            themes.add(name)
+    return themes.pop() if len(themes) == 1 else fallback
+
+
 def load_tokens(home: str | Path | None = None, layer: str | Path | None = None) -> dict[str, Any]:
     """Return the full resolved design token dictionary for the active desktop state."""
     home_p = Path(home or os.path.expanduser("~"))
@@ -261,6 +281,7 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
         "rounding": rounding,
         "border_size": border_size,
         "cursor_size": cursor_size,
+        "cursor_theme": _cursor_theme(home_p),
         "window_layout": window_layout,
         "typography": raw["typography"],
         "spacing": raw["spacing"],
@@ -538,6 +559,7 @@ def _render_hyprland_conf(t: dict[str, Any]) -> str:
         f"$blur_passes = {t['blur_passes']}",
         f"$anim_enabled = {'yes' if t['anim_enabled'] else 'no'}",
         f"$prime_titlebar_text = {t['fonts']['titlebar_px']}",
+        f"$prime_cursor_theme = {t['cursor_theme']}",
         f"$prime_cursor_size = {t['cursor_size']}",
     ]
     if t["window_layout"] != "tidy":

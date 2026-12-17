@@ -35,13 +35,13 @@ computer again** (or `prime-welcome`).
 
 ### Asking Prime
 
-**Super+Shift+Space** (or the **Ask** button on the bar, Spotlight, or right-click
+**Super+Shift+Space** (or the **Ask** button on the bar, Prime Search, or right-click
 → *Ask Prime about this*). Ask questions — "what does the bar's CPU number
 mean?" — or ask for changes:
 
 - "make the accent green" · "use the dune wallpaper" · "make the windows less round"
 - "turn off animations" · "scroll like on my phone" · "switch my keyboard to German"
-- "turn on night light" · "add a shortcut: Super+Shift+F opens Firefox"
+- "turn on night light" · "add a shortcut: Super+Shift+O opens Firefox"
 - "make Firefox my default browser" · "turn on the gaming pack"
 - "check my computer" · "update everything" · "update automatically every night"
 - "save my desktop settings" · "undo that"

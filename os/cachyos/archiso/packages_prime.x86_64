@@ -11,17 +11,17 @@ hyprland
 hyprpaper
 hypridle
 hyprlock
-pcmanfm-qt
-udiskie
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
+polkit-kde-agent
 qt5-wayland
 qt6-wayland
 
-# --- bars + launcher ----------------------------------------------------------------
+# --- the two bars + the launcher ----------------------------------------------------
 waybar
 nwg-dock-hyprland
 rofi
+wofi
 
 # --- notifications, clipboard, screenshots, media keys ------------------------------
 swaync
@@ -36,6 +36,8 @@ firefox
 
 # --- terminals + file manager -------------------------------------------------------
 kitty
+alacritty
+thunar
 nemo
 gvfs
 xdg-user-dirs
@@ -49,10 +51,10 @@ pavucontrol
 
 # --- network, bluetooth, power -------------------------------------------------------
 networkmanager
+network-manager-applet
 bluez
 bluez-utils
 power-profiles-daemon
-cpupower
 
 # --- fonts + iconography (a bar with boxes instead of glyphs is a defect) ------------
 noto-fonts
@@ -95,8 +97,6 @@ docker
 # first-boot step (neither exists yet). Listed so the gap is visible, not forgotten.
 # =====================================================================================
 # bibata-cursor-theme-bin        (AUR)  — cursor theme
-# whitesur-gtk-theme             (AUR)  — GTK theme
-# whitesur-icon-theme            (AUR)  — icon theme
 # libastal-git / libastal-4-git  (AUR)  — the bar pills' GTK4 layer-shell bindings
 # python-pywal / wallust               — wallpaper-driven theming
 # google-chrome / discord / lmstudio-bin / orca-slicer-bin — the author's own apps, not ours
@@ -146,6 +146,7 @@ cups
 cups-filters
 file-roller
 gnome-calculator
+gnome-calendar
 gnome-keyring
 gpu-screen-recorder
 gtk4
@@ -167,18 +168,17 @@ upower
 wf-recorder
 wtype
 
-# Settings → Wi-Fi & Network: add a school's OpenVPN file; share the internet (hotspot)
-networkmanager-openvpn
+# Additional desktop dependencies
+cpupower
 dnsmasq
-
-# Settings → Camera & Microphone: test the camera
-snapshot
-
-# Accessibility, snapshots boot menu, GPU fan/power control, Python YAML/imaging
 espeak-ng
 grub-btrfs
 lact
+networkmanager-openvpn
 orca
+pcmanfm-qt
 python-pillow
 python-yaml
+snapshot
 speech-dispatcher
+udiskie

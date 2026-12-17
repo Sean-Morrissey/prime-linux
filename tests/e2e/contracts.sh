@@ -14,7 +14,7 @@
 #              var(prime-font-body).
 # Contract 4  keyboard-reachability       : every surface has a keyboard path.
 # Contract 5  layer-tree-clean            : the shipped layer git tree is clean.
-# Contract 6  no-portability-leaks        : no /home/sean/ or machine-specific
+# Contract 6  no-portability-leaks        : no /home/example-user/ or machine-specific
 #              strings in the shipped menu/element JSON.
 # Contract 7  plugin-version-gate         : the saved Hyprland commit matches the
 #              running one and the hyprpm watch timer is enabled + active.
@@ -465,18 +465,18 @@ contract_layer_clean() {
 contract_portability() {
   # Scans the TREES THAT GET INSTALLED ELSEWHERE, not this user's own state.
   # ~/.config/prime/menu.json is this machine's data by definition — a path like
-  # /home/sean/.config/... in it is correct, not a leak, and prime-menu --check
+  # /home/example-user/.config/... in it is correct, not a leak, and prime-menu --check
   # resolves those paths literally, so rewriting them to $HOME breaks the menu.
   # What must never leak is anything shipped: the layer tree and the repo copy.
   local hits
-  hits="$(grep -rnH -E '/home/sean/|RX 9060 XT|"card1"' \
+  hits="$(grep -rnH -E '/home/[[:alnum:]_-]+/|RX 9060 XT|"card1"' \
         "$LAYER" \
         "$HOME_DIR/Projects/prime-linux/layer" \
         --include='*.json' --include='*.jsonc' --include='*.conf' \
         --include='*.sh' --include='*.py' 2>/dev/null \
         | grep -v '/tests/' | head -20)"
   if [ -z "$hits" ]; then
-    ok "shipped layer has no /home/sean/, GPU model or card1 hardcoded (user state exempt by design)"
+    ok "shipped layer has no /home/example-user/, GPU model or card1 hardcoded (user state exempt by design)"
   else
     bad "portability leaks in shipped files (these would ship to another machine):"
     echo "$hits" | while IFS= read -r l; do echo "    ✗   $l"; done
@@ -512,7 +512,7 @@ contract_portability() {
 # ─────────────────────────────────────────────────────────────────────────────
 contract_version_gate() {
   local rc=0 saved="" running
-  for sp in "${XDG_STATE_HOME:-$HOME_DIR/.local/state}/prime/hyprland-commit" "$HOME_DIR/.hermes/state/hyprland-commit"; do
+  for sp in "${XDG_STATE_HOME:-$HOME_DIR/.local/state}/prime/hyprland-commit"; do
     [ -s "$sp" ] && { saved="$(tr -d '[:space:]' < "$sp")"; break; }
   done
   running="$(hyprctl version 2>/dev/null | grep -oE 'commit [0-9a-f]+' | awk '{print $2}' | head -1)"

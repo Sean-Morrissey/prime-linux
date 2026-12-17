@@ -3,7 +3,7 @@
 """Prime Spotlight — the one box that finds anything (Super+Space).
 
 Type and results appear as you go, grouped: the Top Hit, Applications, Files,
-Calculator, and a last row that searches the web — or, with the AI add-on
+Calculator, and a last row that searches a configured provider only on request — or, with the AI add-on
 enabled, asks the assistant. Enter opens the highlighted row; the mouse works
 too (hover to highlight, click to open). Esc closes.
 
@@ -60,7 +60,7 @@ LIB = os.path.join(LAYER, "lib")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 import prime_tokens  # noqa: E402
-WEB_SEARCH = os.environ.get("PRIME_WEB_SEARCH", "https://duckduckgo.com/?q={}")
+WEB_SEARCH = os.environ.get("PRIME_WEB_SEARCH", "")
 PERSONAL_ADDONS = os.environ.get("PRIME_PERSONAL_ADDONS") or os.path.join(HOME, ".config/prime/addons.d")
 
 
@@ -482,6 +482,41 @@ def _norm(t: str) -> str:
     return re.sub(r"[^a-z0-9]", "", t.lower())
 
 
+def local_suggestions(query, apps, settings):
+    """Small TF-IDF retrieval model for unmatched queries. No files or network."""
+    import math
+    from collections import Counter
+
+    def features(text):
+        tokens = re.findall(r"[^\W_]+", text.casefold()[:256].replace("wi-fi", "wifi"))
+        words = [w for w in tokens if len(w) >= 3 and w not in
+                 {"how", "can", "the", "get", "and", "for", "want", "change", "open", "with", "from"}]
+        return Counter([w for w in words for _ in range(2)] +
+                       [":" + w[i:i+3] for w in words for i in range(len(w)-2)])
+
+    q = features(query)
+    if len(q) < 3:
+        return []
+    corpus = [(("setting", name, sid, "Suggested"), features(name + " " + PAGE_KEYWORDS[sid]))
+              for name, sid in settings if sid in PAGE_KEYWORDS]
+    corpus += [(("app", name, ident, "Suggested"), features(name + " " + comment))
+               for name, _, ident, comment in apps[:1200]]
+    frequency = Counter(t for _, doc in corpus for t in doc)
+    weights = {t: (1 + math.log((1 + len(corpus)) / (1 + n)))**2 for t, n in frequency.items()}
+    def norm(doc):
+        return math.sqrt(sum(n*n*weights.get(t, 1) for t,n in doc.items())) or 1
+    ranked = []
+    size = norm(q)
+    for row, doc in corpus:
+        overlap = doc.keys() & q.keys()
+        if len(overlap) < 2:
+            continue
+        score = sum(doc[t]*q[t]*weights[t] for t in overlap) / (size*norm(doc))
+        if score >= 0.18:
+            ranked.append((score, row))
+    return [row for _, row in sorted(ranked, reverse=True)[:3]]
+
+
 def rank_settings(query: str, settings: list, limit: int = 3) -> list:
     """Menu rows whose name starts with, or contains, what was typed (punctuation
     ignored: "wifi" finds "Wi-Fi & network"); the hint counts too."""
@@ -756,9 +791,9 @@ def route(kind: str, main: str, sub: str, query: str) -> tuple:
         return ("copy", main.lstrip("= ").strip())
     if kind == "do":
         return ("do", sub)                             # prime-do --id <id>
-    if query.startswith("/") or not ASKER:
+    if query.startswith("/") and WEB_SEARCH.startswith("https://") and "{}" in WEB_SEARCH:
         return ("web", query.lstrip("/").strip())
-    return ("ask", query)
+    return ("ask", query) if ASKER and not query.startswith("/") else ("none", "")
 
 
 def result_actions(kind: str, path: str) -> list:
@@ -786,7 +821,7 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
                 for p in recents[:6]]
         return rows or [("hint", "Start typing to search",
                          "apps · files · 2+2 · or anything else to " +
-                         ("ask Prime" if ASKER else "search the web"), "")]
+                         ("ask Prime" if ASKER else "find on this computer"), "")]
 
     asked_only_apps = q.startswith(">")
     asked_only_web = q.startswith("/")
@@ -816,6 +851,8 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
         except (OSError, UnicodeError, subprocess.TimeoutExpired):
             hits = []
         rows += rank_paths(body, hits, set(recents), 5)
+    if not rows and not (asked_only_apps or asked_only_web or is_sum):
+        rows = local_suggestions(body, apps, settings)
     rows = rows[:MAX_ROWS]
     if asked_only_apps or q.startswith("="):
         if rows:
@@ -824,8 +861,11 @@ def results_for(query: str, apps: list, recents: list, timeout: int = 4, setting
         return [("hint", message, "", "")]
     if ASKER and not asked_only_web:
         rows.append(("ask", f"Ask Prime “{body}”", "the assistant answers in a window", "enter"))
-    else:
+    elif asked_only_web and route("ask", "", "", q)[0] == "web":
         rows.append(("ask", f"Search the web for “{body}”", "opens in your browser", "enter"))
+    if not rows:
+        message = "No web search provider configured" if asked_only_web else "No local matches"
+        return [("hint", message, "Try an app, file or setting", "")]
     return rows
 
 
@@ -1024,7 +1064,7 @@ class Spotlight(Gtk.Window):
         self.action_footer.set_no_show_all(True)
         foot.pack_start(self.search_footer, False, False, 0)
         foot.pack_start(self.action_footer, False, False, 0)
-        foot.pack_end(keycaps([(">", "apps only"), ("/", "web"), ("=", "maths")]), False, False, 0)
+        foot.pack_end(keycaps([(">", "apps only"), ("/", "optional web"), ("=", "maths")]), False, False, 0)
         card.pack_start(foot, False, False, 0)
 
         if not offscreen:
@@ -1108,6 +1148,7 @@ class Spotlight(Gtk.Window):
         if seq != self.seq:
             return False
         query = self.entry.get_text()
+        # Optional: limit concurrent threads or use a single worker thread for better resource management
         threading.Thread(target=self._search_worker, args=(seq, query), daemon=True).start()
         return False
 
@@ -1371,7 +1412,7 @@ class Spotlight(Gtk.Window):
         elif action == "ask":
             detached([ASKER, payload])
         elif action == "web":
-            detached(["xdg-open", WEB_SEARCH.format(urllib.parse.quote_plus(payload))])
+            detached(["xdg-open", WEB_SEARCH.replace("{}", urllib.parse.quote_plus(payload))])
 
 
 def keycaps(pairs: list) -> Gtk.Box:
@@ -1465,7 +1506,14 @@ def screenshot(path: str, query: str) -> int:
             Gtk.main_iteration_do(False)
         time.sleep(0.01)
     pb = off.get_pixbuf()
-    pb.savev(path, "png", [], [])
+    if pb is None:
+        print("failed to get pixbuf", file=sys.stderr)
+        return 1
+    try:
+        pb.savev(path, "png", [], [])
+    except (GLib.Error, OSError) as e:
+        print(f"failed to save screenshot: {e}", file=sys.stderr)
+        return 1
     print(path)
     return 0
 
@@ -1557,12 +1605,14 @@ def selftest() -> int:
     check("settings: two letters find nothing (no noise)", rank_settings("wi", st) == [])
     check("router opens a setting through the menu", route("setting", "", "set.network", "") == ("run_setting", "set.network"))
     check("router copies a sum", route("math", "= 28", "", "=16*7/4") == ("copy", "28"))
-    check("no match falls through", rows[-1][0] == "ask"
-          and route("ask", "", "", "weather")[0] == ("ask" if ASKER else "web"), rows[-1][1][:60])
-    check("web prefix searches the web", route("ask", "", "", "/pla filament") == ("web", "pla filament"))
+    check("unmatched queries stay local", route("ask", "", "", "weather")[0] == ("ask" if ASKER else "none"))
+    check("explicit web search requires opt-in", route("ask", "", "", "/pla filament")[0] ==
+          ("web" if WEB_SEARCH.startswith("https://") and "{}" in WEB_SEARCH else "none"))
+    suggested = local_suggestions("how can I get a web browser", local_apps, [])
+    check("offline suggestions find apps by task", suggested and suggested[0][2] == "firefox")
     g = grouped(results_for(first[:4], apps, []), first[:4])
     check("results are grouped with a Top Hit first",
-          g and g[0][0] == "Top Hit" and g[-1][0] in ("Web", "Ask Prime"),
+          g and g[0][0] == "Top Hit" and (not ASKER or g[-1][0] == "Ask Prime"),
           " / ".join(dict.fromkeys(s for s, _ in g)))
 
     recents = load_recent()

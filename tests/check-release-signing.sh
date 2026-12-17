@@ -25,9 +25,37 @@ target() { git -C "$T/inst" rev-parse '@{upstream}'; }
 # the person's own keyring trusts the evil key too: it must not matter
 export GNUPGHOME="$T/gpg"
 
+cat > "$T/up/install.sh" <<'EOF'
+set -eu
+case "$1" in --graphical) ;; *) exit 2 ;; esac
+test -x "$SUDO_ASKPASS"
+p="$XDG_STATE_HOME/install.progress"
+if [ ! -e "$p" ]; then
+    echo "graphical $(git rev-parse HEAD)" > "$p"
+    exit 1
+fi
+for i in {1..8}; do echo "[$i/8] setup"; done
+echo complete >> "$p"
+EOF
+cp "$REPO/Install Prime Linux" "$T/up/"
+mkdir -p "$T/up/layer/bin"
+cp "$V" "$T/up/layer/bin/"
+chmod +x "$T/up/install.sh"
 commit v2; stag good v2; fetch
+beta="$REPO/tools/check-beta.sh"
+base="$(git -C "$T/inst" rev-parse HEAD)"
+git -C "$T/inst" update-ref refs/remotes/origin/stable "$base"
+ck "a signed graphical candidate advances the trusted release" "bash $beta $T/inst $base v2"
+git -C "$T/inst" tag -a v2-unsigned v2^{} -m unsigned
+ck "another signed tag on the commit cannot vouch for this one" "! bash $beta $T/inst $base v2-unsigned"
+ck "a signed tag must name the requested commit" "! bash $V $T/inst $base v2"
+ck "the current release cannot be promoted as its own upgrade" "! bash $beta $T/inst $base v1"
+git -C "$T/inst" update-ref refs/remotes/origin/stable "$(git -C "$T/up" rev-parse HEAD)"
+ck "a stale base blocks promotion" "! bash $beta $T/inst $base v2"
+ck "graphical setup verifies, resumes and protects existing files" "python3 $REPO/tests/check-graphical-install.py $T trusted"
 ck "a release signed by the trusted key is accepted"     "bash $V $T/inst \$(target)"
 commit v3; fetch
+ck "graphical setup rejects an unsigned download" "python3 $REPO/tests/check-graphical-install.py $T refused"
 ck "an untagged commit pushed to stable is refused"      "! bash $V $T/inst \$(target)"
 stag evil v3; fetch
 ck "a tag signed by another key is refused (even one in your own keyring)" "! bash $V $T/inst \$(target)"
@@ -35,18 +63,34 @@ commit v4; git -C "$T/up" tag v4 -m unsigned; fetch
 ck "an unsigned (annotated) tag is refused"              "! bash $V $T/inst \$(target)"
 # the attacker ships their own key in the update itself: the INSTALLED file decides
 pub evil > "$T/up/$KEYS"; commit v5; stag evil v5; fetch
+ck "graphical setup rejects a self-signed replacement" "python3 $REPO/tests/check-graphical-install.py $T refused"
 ck "an update that brings its own key is still refused"  "! bash $V $T/inst \$(target)"
 git -C "$T/inst" merge -q --ff-only "v2^{commit}"
 ck "after a good update the computer still trusts only the old key" \
    "diff <(pub good) $T/inst/$KEYS"
+git -C "$T/inst" update-ref refs/remotes/origin/stable "$base"
+ck "a candidate cannot approve its own replacement key" "! bash $beta $T/inst $base v5"
+stag good v5-old; fetch
+ck "a new installation must also trust the signed release" "! bash $beta $T/inst $base v5-old"
+pub good > "$T/up/$KEYS"
+printf '#!/bin/sh\nexit 0\n' > "$T/up/install.sh"
+commit v6; stag good v6; fetch
+ck "a signed command-line installer cannot pass graphical delivery" "! bash $beta $T/inst $base v6"
+commit v7; stag evil v7; fetch
 git -C "$T/inst" switch -q -c main
 ck "other channels (main, edge) follow the branch unsigned" "bash $V $T/inst \$(git -C $T/inst rev-parse origin/stable) | grep -q 'not checked'"
 ck "…unless PRIME_REQUIRE_SIGNED=1"                      "! PRIME_REQUIRE_SIGNED=1 bash $V $T/inst \$(git -C $T/inst rev-parse origin/stable)"
+git -C "$T/inst" switch -q -c stable-managed
+ck "managed stable also rejects an untrusted release" "! bash $V $T/inst \$(git -C $T/inst rev-parse origin/stable)"
+ck "managed stable accepts its signed release" "bash $V $T/inst HEAD | grep -q verified"
+: > "$T/inst/$KEYS"
+ck "managed stable refuses an empty trust file" "! bash $V $T/inst HEAD"
 git -C "$T/inst" switch -q stable; : > "$T/inst/$KEYS"
-ck "no key published yet: allowed, and it says so"       "bash $V $T/inst \$(target) | grep -q 'no release key'"
+ck "empty trust file refuses stable updates"           "! bash $V $T/inst \$(target)"
+ck "missing trust file refuses required signatures"    "! PRIME_RELEASE_KEYS=$T/missing bash $V $T/inst \$(target)"
 printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\nnope\n' > "$T/inst/$KEYS"
 ck "a damaged key file refuses, never allows"            "! bash $V $T/inst \$(target)"
-ck "the shipped key file is empty or real keys"          "[ ! -s $REPO/$KEYS ] || grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
+ck "the shipped key file contains a public key"         "grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
 ck "nothing extra to install (no SSH server, no new package)" "! grep -qxE 'openssh|gnupg' $REPO/os/arch/packages.txt"
 ck "prime-update checks before it moves"                 "grep -q 'prime-release-verify' $REPO/layer/bin/prime-update && ! grep -q 'pull --ff-only' $REPO/layer/bin/prime-update"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

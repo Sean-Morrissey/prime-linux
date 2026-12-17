@@ -126,8 +126,7 @@ backend_health_boot() { backend_health; }
 
 backend_health() {
   # reuse the same probe the interview uses; no model call, no network needed
-  local probe="$SELF_DIR/hw-probe.sh"
-  [ -r "$probe" ] || probe="$SELF_DIR/../../files/system/usr/libexec/prime/hw-probe.sh"
+  local probe="$SELF_DIR/../../files/system/usr/libexec/prime/hw-probe.sh"
   if [ -r "$probe" ]; then
     bash "$probe" 2>/dev/null | python3 -c '
 import json,sys

@@ -27,12 +27,12 @@ The ones still missing are listed at the bottom with an owner.
 
 | Capability | Omarchy | Prime | Status |
 |---|---|---|---|
-| App launcher | walker / quickshell | Spotlight (Super+Space): apps, files, maths, web | have |
+| App launcher | walker / quickshell | Prime Search (Super+Space): apps, files, maths, web | have |
 | One menu for everything | `omarchy-menu` (Super+Alt+Space) | Prime menu (Super+Alt+Space), declarative `menu.json`, add-ons extend it | have |
 | Keybinding cheat sheet | `omarchy-menu-keybindings` | Super+/ reads live `hyprctl binds`; every bind has a description (tested) | have |
 | Right-click menus on the bar | — | every bar element has one (`elements.json`) | better |
-| File search | walker files | Spotlight (fd + plocate) | have |
-| Calculator | walker calc / omacalc | Spotlight maths + GNOME Calculator (menu, XF86Calculator key) | built |
+| File search | walker files | Prime Search (fd + plocate) | have |
+| Calculator | walker calc / omacalc | Prime Search maths + GNOME Calculator (menu, XF86Calculator key) | built |
 | Emoji picker | `omarchy-menu-emoji` (Super+Ctrl+E) | `prime-emoji` (rofimoji: types + copies), Super+Ctrl+E | built |
 | Clipboard history | walker clipboard | Super+V (cliphist, text + images, survives app close) | have |
 | Web apps | `omarchy-webapp-install/remove` (Chromium `--app`) | `prime-webapp`: pick WhatsApp/YouTube/Gmail… or any URL; default browser's app mode, Firefox-only falls back to a window; icon fetched | built |
@@ -104,12 +104,7 @@ The ones still missing are listed at the bottom with an owner.
 | Fingerprint / FIDO2 | `setup-security-*` | — | missing → Security owner |
 | Firewall | ufw | — | missing → Security owner (roadmap item 4) |
 | Passwords for apps (keyring) | gnome-keyring | gnome-keyring + libsecret | built |
-| Phones / USB drives / network shares | gvfs-mtp/smb, udiskie | gvfs, gvfs-mtp, gvfs-smb, udisks2 + udiskie (automount and a notification on insert) | built |
-| Icons on the desktop, right-click the desktop | none — Hyprland draws a wallpaper, not a desktop | pcmanfm-qt --desktop (a layer-shell surface under the windows); it owns the wallpaper | better |
-| Trash a file and get it back | none | gvfs trash, reachable from the menu | better |
-| Printers | none | Settings → Printers; driverless printers on the network are found for you, `prime-printer` does the two steps needing a password | better |
-| Snap a window to half the screen | none | drag to a screen edge (`prime-snap`) | better |
-| Classes and reminders | none | `prime-timetable`, with reminders added in plain words from Spotlight | better |
+| Phones / USB drives / network shares | gvfs-mtp/smb, udiskie | gvfs, gvfs-mtp, gvfs-smb, udisks2 in Nemo | built |
 | PDF / images / video / archives | evince, imv, mpv | Papers, Loupe, Celluloid, File Roller (GUI-first) | built |
 
 ## Keeping it working

@@ -203,7 +203,9 @@ def css_bytes() -> bytes:
 
 def _menu_pins() -> list:
     try:
-        for s in json.load(open(MENU_JSON)).get("sections", []):
+        with open(MENU_JSON) as f:
+            data = json.load(f)
+        for s in data.get("sections", []):
             if s.get("id") == "apps":
                 return [p for p in s.get("pins", []) if isinstance(p, str)]
     except (OSError, ValueError):
@@ -263,12 +265,20 @@ def read_pins(installed: set) -> list:
 
 
 def write_pins(pins: list):
+    import tempfile
     os.makedirs(os.path.dirname(PINNED), exist_ok=True)
-    tmp = PINNED + ".tmp"
-    with open(tmp, "w") as fh:
-        fh.write("# Pinned apps in the start menu, one app id per line (right-click an app to change)\n")
-        fh.writelines(p + "\n" for p in pins)
-    os.replace(tmp, PINNED)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(PINNED), prefix=".pinned-")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write("# Pinned apps in the start menu, one app id per line (right-click an app to change)\n")
+            fh.writelines(p + "\n" for p in pins)
+        os.replace(tmp, PINNED)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def toggle_pin(did: str, installed: set) -> list:
@@ -281,10 +291,11 @@ def toggle_pin(did: str, installed: set) -> list:
 def user_name() -> str:
     """The name from ~/.config/prime/identity.yaml (`name: …`), else $USER."""
     try:
-        for line in open(IDENTITY, encoding="utf-8"):
-            m = re.match(r"""^name:\s*["']?(.*?)["']?\s*$""", line)
-            if m and m.group(1).strip():
-                return m.group(1).strip()
+        with open(IDENTITY, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"""^name:\s*["']?(.*?)["']?\s*$""", line)
+                if m and m.group(1).strip():
+                    return m.group(1).strip()
     except OSError:
         pass
     return os.environ.get("USER") or os.path.basename(HOME) or "You"

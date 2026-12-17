@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # prime:summary=turn a website into an app: its own window, icon and entry in the app list
 # prime-webapp — turn a website into an app: its own window, icon and entry in
-# the app list (WhatsApp, YouTube, Gmail, ChatGPT…).
+# the app list using an address you choose.
 #
 #   prime-webapp                      pick a popular site or type your own
 #   prime-webapp install <name> <url> make one without asking
@@ -53,10 +53,6 @@ install_app() {   # install_app <name> <url>
     id="$PREFIX$(slug "$name")"; host="$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')"
     mkdir -p "$APPS" "$ICONS"
     icon="web-browser"
-    # the site's own icon (DuckDuckGo's icon service: no account, no cookies)
-    if curl -fsSL --max-time 8 -o "$ICONS/$id.ico" "https://icons.duckduckgo.com/ip3/$host.ico" 2>/dev/null \
-       && magick "$ICONS/$id.ico[-1]" -resize 128x128 "$ICONS/$id.png" 2>/dev/null; then icon="$ICONS/$id.png"; fi
-    rm -f "$ICONS/$id.ico"
     cat > "$APPS/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -95,34 +91,13 @@ remove_app() {
     echo "removed: $name"; note "Removed $name"
 }
 
-POPULAR="WhatsApp|https://web.whatsapp.com
-YouTube|https://www.youtube.com
-Gmail|https://mail.google.com
-Google Docs|https://docs.google.com
-Google Calendar|https://calendar.google.com
-Outlook|https://outlook.live.com
-Microsoft Teams|https://teams.microsoft.com
-ChatGPT|https://chatgpt.com
-Claude|https://claude.ai
-Discord|https://discord.com/app
-Spotify|https://open.spotify.com
-Netflix|https://www.netflix.com
-Notion|https://www.notion.so
-Canva|https://www.canva.com"
-
 pick_and_install() {
-    local choice name url
-    choice="$( { echo "󰏫  Any other website…"; printf '%s\n' "$POPULAR" | cut -d'|' -f1; } \
-        | ROFI_HINT="Pick a site, or choose “Any other website”  ·  Esc cancel" "$BIN/prime-rofi" -dmenu -i -no-custom -theme bar -p "󰖟 Install a web app")" || return 0
-    if [ "$choice" = "󰏫  Any other website…" ]; then
-        url="$(ask "Web address (e.g. web.whatsapp.com)")" || return 0
-        [ -n "$url" ] || return 0
-        clean_url "$url" >/dev/null || { note "That isn't a web address" "$url"; return 1; }
-        name="$(ask "Name it")" || return 0
-        [ -n "$name" ] || name="$(printf '%s' "$url" | sed -E 's#^(https?://)?(www\.)?([^./]+).*#\3#')"
-    else
-        name="$choice"; url="$(printf '%s\n' "$POPULAR" | grep -F "${choice}|" | head -1 | cut -d'|' -f2)"
-    fi
+    local name url
+    url="$(ask "Web address")" || return 0
+    [ -n "$url" ] || return 0
+    clean_url "$url" >/dev/null || { note "That isn't a web address" "$url"; return 1; }
+    name="$(ask "Name it")" || return 0
+    [ -n "$name" ] || name="$(printf '%s' "$url" | sed -E 's#^(https?://)?(www\.)?([^./]+).*#\3#')"
     install_app "$name" "$url"
 }
 

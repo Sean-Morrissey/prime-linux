@@ -2,7 +2,7 @@
 Description=Whiteboard helper (synthetic fixture)
 
 [Service]
-ExecStart=%h/.hermes/scripts/whiteboard.sh
+ExecStart=%h/.demo-helper/scripts/whiteboard.sh
 Restart=on-failure
 
 [Install]

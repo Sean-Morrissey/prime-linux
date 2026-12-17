@@ -54,9 +54,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "set {setting} to {value}",
-      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
+      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
       "parameters": {"type": "object", "properties": {
-        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
+        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "dock_mode", "dock_position", "dock_size", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
         "value": {"type": "string"}
       }, "required": ["setting", "value"], "additionalProperties": false}
     },
@@ -250,9 +250,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "reset {section} settings to defaults",
-      "description": "Reset one settings section (appearance, display, mouse, keyboard, power, accessibility) or all Prime settings to safe defaults.",
+      "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility) or all Prime settings to safe defaults.",
       "parameters": {"type": "object", "properties": {
-        "section": {"type": "string", "enum": ["all", "appearance", "display", "mouse", "keyboard", "power", "accessibility"]}
+        "section": {"type": "string", "enum": ["all", "appearance", "dock", "display", "mouse", "keyboard", "power", "accessibility"]}
       }, "additionalProperties": false}
     }
   ]

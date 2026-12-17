@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """expand-payload — fill a captured payload's @TOKENS@ on the machine that is installing.
 
-Pairs with tools/capture-workspace.py. The capture writes `@HOME@`, `@MONITOR_1@`,
-`@AUDIO_SINK@` … instead of one machine's values; this decides what they mean *here* and
-writes the real files. Run at first boot, after the interview has a username, or by hand:
-
-  tools/expand-payload.py --home /home/alex --root / --dry-run
-  tools/expand-payload.py --home /home/alex --root / --user alex --study-dir /home/alex/College
+The account seed has a fixed inventory. Reject unknown files before writing.
 
 Design rules:
   * Nothing is invented silently: every token that cannot be resolved here is listed and the
@@ -181,6 +176,20 @@ def main(argv: list[str]) -> int:
     if not (payload / "skel").exists() and not (payload / "system").exists():
         print(f"no payload at {payload} (expected skel/ and/or system/)", file=sys.stderr)
         return 1
+
+    allowed = {"TOKENS.json", "system/usr/local/bin/prime-first-login",
+               "system/usr/share/wayland-sessions/prime.desktop",
+               "skel/.config/hypr/hyprland.conf"}
+    files = set()
+    for item in payload.rglob("*"):
+        if item.is_symlink() or not (item.is_file() or item.is_dir()):
+            print("Unsafe entry in account seed.", file=sys.stderr)
+            return 2
+        if item.is_file():
+            files.add(item.relative_to(payload).as_posix())
+    if files != allowed:
+        print("Unexpected account seed inventory. Nothing written.", file=sys.stderr)
+        return 2
 
     args.home = str(Path(args.home).expanduser().resolve())
     args.user = args.user or Path(args.home).name

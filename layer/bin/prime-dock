@@ -15,11 +15,54 @@ BIN="$(dirname "$(readlink -f "$0")")"
 CONF="$HOME/.config/nwg-dock-hyprland"
 PINNED="$HOME/.cache/nwg-dock-pinned"
 
-args=(-d -p bottom -i 44 -mb 8 -hd 300 -s prime.css -c "$BIN/prime-start")
+# Preserve saved dock preferences for size, hidden-until-the-edge or always shown, which edge
+setting() { jq -r --arg k "$1" '.settings[$k] // empty' "$HOME/.config/prime/settings.json" 2>/dev/null; }
+case "$(setting dock_size)" in small) size=34 ;; large) size=56 ;; *) size=44 ;; esac
+pos="$(setting dock_position)"; case "$pos" in left|right) ;; *) pos=bottom ;; esac
+margin="-m${pos:0:1}"                                   # -mb, -ml or -mr: a little air from the edge
+dock_mode="$(setting dock_mode)"
+if [ "$dock_mode" = always ]; then
+    mode=(-x)                                           # always shown, windows make room for it
+else
+    mode=(-d -hd 0)                                     # appears when the pointer touches the edge
+fi
+args=("${mode[@]}" -p "$pos" -i "$size" "$margin" 8 -s prime.css -c "$BIN/prime-start")
 if [ "${1:-}" = --args ]; then printf '%s\n' nwg-dock-hyprland "${args[@]}"; exit 0; fi
 
+# how far the pointer is from the left edge of the screen it is on (logical pixels);
+# the screen layout ($MONS) changes rarely, so it's read now and then, not every check
+MONS=""
+edge_x() {
+    local pos
+    pos="$(hyprctl cursorpos -j 2>/dev/null)" || return 1
+    [ -n "$MONS" ] || return 1
+    jq -rn --argjson p "$pos" --argjson m "$MONS" \
+        '($m | map(if ((.transform // 0) % 2) == 1 then . + {width: .height, height: .width} else . end)
+             | map(select($p.x >= .x and $p.y >= .y and $p.x < .x + (.width / .scale) and $p.y < .y + (.height / .scale))) | first // empty) as $on
+         | if $on then ($p.x - $on.x | floor) else empty end'
+}
+
+side_bar() {
+    PRIME_SIDE_AUTOHIDE=1 "$BIN/prime-bar" side & local bar=$! shown=0 x n=0
+    trap 'kill "$bar" 2>/dev/null || true' TERM INT
+    while kill -0 "$bar" 2>/dev/null; do
+        sleep 0.3
+        # Do not signal the launcher while it is still writing the config.
+        [ "$(cat "/proc/$bar/comm" 2>/dev/null)" = waybar ] || continue
+        if [ $((n++ % 30)) = 0 ]; then MONS="$(hyprctl monitors -j 2>/dev/null)"; fi
+        x="$(edge_x)" || continue
+        [ -n "$x" ] || continue
+        if [ "$shown" = 0 ] && [ "$x" -le 1 ]; then kill -USR1 "$bar"; shown=1
+        elif [ "$shown" = 1 ] && [ "$x" -gt 70 ]; then kill -USR1 "$bar"; shown=0; fi
+    done
+    wait "$bar"
+}
+
 if ! command -v nwg-dock-hyprland >/dev/null 2>&1; then
-    exec "$BIN/prime-bar" side
+    if [ "$dock_mode" = always ] || [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || ! command -v jq >/dev/null; then
+        exec "$BIN/prime-bar" side
+    fi
+    side_bar; exit $?
 fi
 
 # its style comes from the theme (accent, glass); the file must live in its own folder

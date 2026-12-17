@@ -32,6 +32,8 @@ set_terminal() {
     } > "$tmp" && mv -f "$tmp" "$list"
 }
 
+[[ "${1:-}" == "--files" ]] && { exec "${PRIME_FILE_MANAGER:-thunar}"; }
+
 what="$(printf 'Web browser\nFile manager\nText editor\nTerminal\n' | "$BIN/prime-rofi" -dmenu -i -no-custom -p "Default apps" -theme spotlight)" || exit 0
 case "$what" in
     "Web browser")  pick_for "browser" "WebBrowser" set_browser ;;

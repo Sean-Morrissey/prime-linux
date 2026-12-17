@@ -22,7 +22,7 @@ ck "lists the Settings pages with search words" \
    "[ \$(python3 '$APP' --list-pages | awk -F'\t' 'NF==3 && \$3!=\"\"' | wc -l) -ge 22 ]"
 ck "an unknown page is refused, not opened blank" "! python3 '$APP' --page nope"
 ck "mouse, keyboard, processor, graphics, storage, gaming and AI pages exist" \
-   "for p in mouse keyboard processor graphics storage gaming assistant display sound network; do python3 '$APP' --list-pages | grep -q \"^\$p	\" || exit 1; done"
+   "for p in mouse keyboard processor graphics storage gaming assistant display sound network dock; do python3 '$APP' --list-pages | grep -q \"^\$p	\" || exit 1; done"
 
 # ── the settings toolbox behind the Mouse & Keyboard pages ─────────────────
 H="$T/home"; mkdir -p "$H/.config/hypr" "$T/run"; chmod 700 "$T/run"; : > "$H/.config/hypr/hyprland.conf"
@@ -32,6 +32,19 @@ xdg_run() {
         PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 "$@"
 }
 run() { xdg_run "$REPO/layer/bin/prime-settings" run change_setting "{\"setting\":\"$1\",\"value\":$2}"; }
+dock_args() { xdg_run "$REPO/layer/bin/prime-dock" --args | xargs; }
+dock_change() {
+    run dock_position '"right"' && run dock_mode '"always"' && run dock_size '"large"' &&
+        dock_args | grep -q -- '-x -p right -i 56 -mr 8 '
+}
+ck "the dock uses the size, visibility and edge chosen in Settings" dock_change
+ck "invalid dock positions are refused" 'run dock_position "\"somewhere\"" | jq -e ".ok == false"'
+ck "undo restores only the previous size" 'xdg_run "$REPO/layer/bin/prime-settings" undo && dock_args | grep -q -- "-x -p right -i 44 "'
+dock_reset() {
+    xdg_run "$REPO/layer/bin/prime-settings" run reset_settings '{"section":"dock"}' &&
+        dock_args | grep -q -- '-d -hd 0 -p bottom -i 44 -mb 8 '
+}
+ck "reset restores the default dock" dock_reset
 run mouse_speed '"-0.3"' >/dev/null
 run left_handed '"on"' >/dev/null
 run tap_to_click '"off"' >/dev/null

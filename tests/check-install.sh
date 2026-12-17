@@ -9,6 +9,7 @@ ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FA
 hypr_entry() { local d="${1:-$HOME/.config/hypr}"; if [ -f "$d/hyprland.lua" ]; then echo "$d/hyprland.lua"; else echo "$d/hyprland.conf"; fi; }
 
 echo "-- the install itself"
+ck "title-bar cache writable by this account without elevation" '[ -w "/var/cache/hyprpm/$(id -un)" ] && [ -O "/var/cache/hyprpm/$(id -un)" ]'
 ck "installed copy exists"                 "[ -x $L/bin/prime-menu ]"
 ck "hyprland.conf seeded and sources Prime" "grep -q prime-linux ~/.config/hypr/hyprland.conf"
 ck "hardware/monitors/addons/keyboard files exist" "[ -f ~/.config/hypr/hardware.conf ] && [ -f ~/.config/hypr/monitors.conf ] && [ -f ~/.config/hypr/addons.conf ] && [ -f ~/.config/hypr/keyboard.conf ]"

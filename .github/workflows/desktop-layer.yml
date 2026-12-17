@@ -39,6 +39,13 @@ jobs:
             printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\nIcon=utilities-terminal\n' "$a" \
               > "$HOME/.local/share/applications/test-$a.desktop"
           done
+      - name: Distribution exclusions and desktop review
+        run: |
+          python3 tools/check-distribution.py . HEAD
+          python3 tests/check-desktop-sync.py
+          python3 tests/check-distribution.py
+          bash tests/check-installer-exit.sh
+          python3 tests/check-desktop-review.py
       - name: Syntax (bash -n, Python AST, JSON)
         run: bash tests/check-syntax.sh
       - name: Static suite (layer, menus, bar, wording, GTK windows)
@@ -81,6 +88,8 @@ jobs:
         run: bash tests/check-no-rewind.sh
       - name: Updates on stable must be signed releases
         run: bash tests/check-release-signing.sh
+      - name: Graphical setup and password cancellation
+        run: GSETTINGS_BACKEND=memory timeout 20 xvfb-run -a python3 tests/check-setup-window.py
       - name: hardware.conf picks the GPU that runs the desktop
         run: bash tests/check-gpu-detect.sh
       - name: Get help report (no home path, no secrets)
@@ -91,6 +100,14 @@ jobs:
         run: bash tests/check-checkup.sh
       - name: Settings app (every page, mouse/keyboard toolbox, password change)
         run: bash tests/check-settings-app.sh
+      - name: Welcome navigation
+        run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py
+      - name: Desktop text scaling
+        run: |
+          xvfb-run -a python3 tests/check-text-size.py prime-control
+          xvfb-run -a python3 tests/check-text-size.py prime-switch
+      - name: Switch folder import
+        run: python3 layer/bin/prime-switch --check
       - name: Quick Settings reflects system state and unavailable hardware
         run: GDK_BACKEND=x11 xvfb-run -a layer/bin/prime-quick-settings --selftest
       - name: Prime does everyday requests without AI; screenshots never ask first

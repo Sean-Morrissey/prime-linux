@@ -16,6 +16,9 @@ Behaviour (chosen from the last message):
 import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+if len(sys.argv) < 3:
+    print(f"Usage: {sys.argv[0]} PORT LOGFILE", file=sys.stderr)
+    sys.exit(1)
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
 
 
@@ -53,7 +56,10 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        except (json.JSONDecodeError, ValueError):
+            return self.send_json(400, {"error": "invalid json"})
         with open(LOG, "a") as f:
             f.write(json.dumps({"auth": self.headers.get("Authorization", ""), "body": body}) + "\n")
         msgs = body.get("messages", [])

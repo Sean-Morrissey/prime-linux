@@ -25,100 +25,31 @@ install CachyOS first, the normal way.
      a second option on the login screen, in case you ever want it.)
    - **Bootloader**: leave the default (Limine). **File system**: leave the
      default (btrfs) — it's what lets you undo a bad update from the boot menu.
-   - **Encryption** (on the disk step, tick **Encrypt system**): strongly
-     recommended for a laptop. Without your password, a lost or stolen laptop
-     gives nobody your files. You type the password when the computer starts.
-     Choose one you won't forget: without it nobody, not even you, can read the
-     disk. It can only be chosen now, while installing.
    - Create your user and password. Remember the password: Prime asks for it once.
 5. Restart, take the USB stick out, and log in.
 
 ## 2. Add Prime Linux
 
-First open a **terminal**: press the Windows/Super key, type `terminal`, press
-Enter (in KDE it's called *Konsole*). Every grey box below is one thing to copy:
-select it, copy it, paste it into the terminal with **Ctrl+Shift+V** (or
-right-click → Paste) and press **Enter**. When the terminal asks for your
-password, type it and press Enter. Nothing appears while you type: that's normal.
+**Private preview.** These instructions apply to the test archive. The previous
+public release cannot run graphical setup. Only open an installer whose origin
+and authenticity have been confirmed by the release team.
 
-Ask the person who gave you Prime Linux which of these two applies.
+1. Save your work and connect to the internet and power.
+2. In Files, right-click the **Prime Setup** archive and choose **Extract**.
+   Open the extracted folder. Keep the installer and the `layer` folder together.
+3. Open **Install Prime Linux**. Select **Install** and wait while it checks
+   the release. Enter your computer password in the Prime window.
+4. Leave the setup window open while it installs packages and registers the
+   new desktop. When you see **Prime Linux is installed**, follow the sign-out
+   or restart instructions.
 
-### If the project is private (you were invited on GitHub)
+If you cancel the password prompt, select **Try again** when ready. For an
+interrupted install, reopen the same setup folder. **Open logs** shows the
+installation record. If setup cannot verify a release, wait for a trusted
+replacement. If Prime is already installed, open **Settings → Updates**.
 
-You need a free GitHub account, and an invitation from the owner.
-
-1. **Accept the invitation.** Open the email from GitHub that says you were
-   invited to collaborate on *Sean-Morrissey/prime-linux* and click
-   **View invitation**, then **Accept invitation**. (No email? Sign in at
-   <https://github.com/notifications>.)
-2. **Install GitHub's sign-in tool:**
-
-   ```
-   sudo pacman -Syu --needed --noconfirm github-cli git
-   ```
-
-3. **Sign this computer in to GitHub:**
-
-   ```
-   gh auth login
-   ```
-
-   It asks four questions. Move with the arrow keys, press Enter to choose:
-
-   | Question | Choose |
-   |---|---|
-   | Where do you use GitHub? | **GitHub.com** |
-   | Preferred protocol for Git operations? | **HTTPS** |
-   | Authenticate Git with your GitHub credentials? | **Yes** |
-   | How would you like to authenticate? | **Login with a web browser** |
-
-   It shows a code like `ABCD-1234`. Press Enter: a browser opens. Sign in to
-   GitHub, type the code, click **Authorize**. Back in the terminal it says
-   **Logged in as …**.
-4. **Download Prime Linux:**
-
-   ```
-   gh repo clone Sean-Morrissey/prime-linux ~/prime-linux
-   ```
-
-5. **Install it:**
-
-   ```
-   bash ~/prime-linux/install.sh
-   ```
-
-If step 5 stops half-way, paste the step 5 line again: it carries on from where
-it stopped. Once it has finished, updates come from **Update everything**, not
-from step 5: the `~/prime-linux` copy doesn't update itself, so the installer
-there won't put its older version over a newer one. Updates later use the same GitHub sign-in, so don't sign out
-(`gh auth logout`) on this computer.
-
-### If the project is public
-
-Paste this one line:
-
-```
-curl -fsSL https://raw.githubusercontent.com/sean-morrissey/prime-linux/main/boot.sh | bash
-```
-
-If it stops half-way, paste the same line again.
-
-### While it installs
-
-Watch the numbered steps `[1/8] … [8/8]`. It takes 5–15 minutes, mostly
-downloading. When it says **Prime Linux is installed**, you're done.
-
-If something goes wrong, the message says what to do (usually "connect to the
-internet and run it again"). A full log is kept in `~/.local/state/prime/logs/`.
-
-Want to see what it will do first? Add `--dry-run`: `bash ~/prime-linux/install.sh --dry-run`
-(private) or `curl -fsSL …/boot.sh | bash -s -- --dry-run` (public). It shows every
-step and changes nothing.
-
-**Already had your own Hyprland setup?** At the end the installer offers to bring
-your shortcuts, screens, bar items and background services along as your own
-add-on — everything is saved first and `prime-import --undo` reverses it. Details:
-[MIGRATING.md](MIGRATING.md).
+For a customized Hyprland desktop, read the [migration guide](MIGRATING.md)
+before installing. Keep a separate copy of important files.
 
 ## 3. First login
 
@@ -138,7 +69,7 @@ Three keys to remember — *Super* is the Windows key:
 | **Super + I** | Settings: Wi-Fi, sound, display, mouse, gaming, updates, everything |
 | **Super + /** | Every keyboard shortcut, searchable |
 
-Everything in this guide is also in Settings or Spotlight, so you never *need* a terminal.
+Everything in this guide is also in Settings or Prime Search, so you never *need* a terminal.
 
 ## 4. Everyday things
 
@@ -147,53 +78,34 @@ Everything in this guide is also in Settings or Spotlight, so you never *need* a
 - **Install an app**: Settings → Apps → **App Store**. Click Install.
 - **A website as an app** (WhatsApp, YouTube, Gmail…): Settings → Apps
   → **Make a website into an app**. It gets its own window and icon.
-- **Close a window**: Super+Q, or the red dot on the window's title bar.
+- **Close a window**: Super+Q, or the ✕ button at the right of the window's title bar.
 - **The dock**: move the pointer to the bottom edge of the screen. Click an app to open or
   switch to it; right-click to pin or unpin it; the grid button opens Start.
 
-### Quick Settings
-
-Click the Quick Settings icon in the top bar or press **Super+Shift+A**. Check or change Wi-Fi, Bluetooth, microphone mute, Do not disturb, sound volume, and power mode. Use the arrow next to a control for its full Settings page. **Esc** closes the panel.
-
 ### Settings
-- **Super+I** (or Start → **Settings**) opens Settings Home. The Home cards take you to common controls for the desktop, connections, apps and maintenance. Press **Ctrl+F** to find a setting by what you want to change, such as **refresh rate**, **touchpad** or **firewall**, then press **Enter** to open the best match. Start and Spotlight also find these Settings pages, so **refresh rate** takes you straight to Displays from any of the three search boxes.
-- **Settings → Appearance** previews a wallpaper, accent and text size together on a sample desktop. Choose a built-in preset or use **Browse** for your own picture. **Apply** saves all three choices, and **Cancel** resets the draft. **Restore previous** brings back the last look. The **Original look** preset keeps your starting wallpaper, accent and text size available after later changes.
+- Press **Super+I** to open Settings. Type a few words in the search box to find a setting.
+- Open **Dock** to choose when it appears, which edge it uses and the icon size.
+  If you see the compact sidebar, you can change when it appears.
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.
-- Mouse, keyboard, look and the other saved settings can be undone: About & Help → **Undo the last change made here**.
-
-### The desktop
-- **Icons on the desktop**: anything in your **Desktop** folder shows up there —
-  files, folders, and shortcuts to apps. Drag a file onto it like you would on
-  Windows or a Mac.
-- **Right-click the desktop** for New folder, Paste, and Desktop Preferences
-  (icon size, sorting, the wallpaper).
-- **Deleted a file by mistake?** It went to the **Trash** — Start → Trash, or type
-  "trash" into Super+Space. Put it back from there, or empty it when you're sure.
-
-### Plugging things in
-- **A USB stick or external drive** mounts by itself when you plug it in, and a
-  notification says so. Start → **Removable drives** lists everything plugged in.
-  Eject it from the file manager before pulling it out.
-- **A printer**: Settings → **Printers**. Printers on your Wi-Fi are found for you
-  and need no driver — true of nearly every printer made in the last ten years.
-  Adding one asks for your password.
-
-### Your week
-- **Timetable** (Start → Timetable) holds your classes and your reminders, and
-  tells you before each one. Add a reminder by typing it into Super+Space the way
-  you'd say it: *"remind me to call mum at 5pm"*, *"remind me in 20 minutes to
-  take the pizza out"*, *"remind me at 9 to bring my PE kit"*.
-- It is kept on this computer, in your own account, and nowhere else. No AI reads it.
+- To undo a saved preference, open **About & Help** and select **Undo the last change made here**.
 
 ### Windows and workspaces
-- New windows float and open in the middle of the screen, like on a Mac or Windows.
-  Drag one by its title bar; **Super+F** makes it fill the screen.
-- **Snap a window to half the screen**: drag it against the left or right edge and
-  let go. Drag it to the top edge to fill the screen. (Hold Super while dragging.)
-- Prefer them side by side? Settings → Appearance → **Window layout → Tidy** (or type
-  "tidy windows" in Super+Space). **Super+Shift+V** flips one window either way.
-- **Super+1 … Super+9** switch between workspaces (separate desktops).
-  **Super+Shift+1…9** moves the current window there.
+- **Settings → Appearance → Window layout** lets you choose how new windows open.
+  **Free** opens floating windows. In **Tidy**, the first window fills the screen.
+  When you open another, the first stays on the left and the others share the right.
+  **Super+Shift+V** switches one window between floating and tiled.
+- **Super+←** and **Super+→** move the current window left or right in the tiled
+  layout. **Super+↑** and **Super+↓** move it up or down. **Super+J** makes it the main window.
+- To put one window on half the screen even when it's the only one open, press
+  **Super+Ctrl+←** or **Super+Ctrl+→**, or drag it to the screen edge.
+- **Super+Shift+arrows** move between windows. **Alt+Tab** cycles through them.
+- **Super+F** toggles full screen. **Super+Shift+F** maximises a window and keeps the bar.
+- **Workspaces** are separate desktops: five of them, numbered on the top bar. Click a
+  number (or press **Super+1 … Super+9**) to go there, on the screen you're using.
+  Apps stay on the workspace they were opened on — even if you switch away while one
+  is still loading — and nothing moves you to another workspace except you. An app
+  that wants attention lights up its number instead. **Super+Shift+1…9** sends the
+  current window to another workspace.
 - **Alt+Tab** switches windows. On a touchpad, swipe sideways with three fingers
   to change workspace.
 
@@ -254,7 +166,7 @@ choose *File transfer* on the phone.
   It updates everything — system, apps and Prime — and takes a snapshot first.
 - **If an update breaks something**: restart and, in the boot menu, choose the
   snapshot entry from before the update. Your desktop settings can also be put
-  back separately: Settings → About & Help → **Restore desktop settings**.
+  back separately in Settings → About & Help → **Restore desktop settings**.
 - **Lost or overwrote a file?** Settings → Storage → **Get a file back**: pick a moment (an hour, a day, a week ago) and your home folder opens as it was then — copy the file back. Prime keeps these automatically on CachyOS's standard disk layout.
 - **If the desktop misbehaves**: **Super+H** checks it and fixes what it can. Prime also checks by itself — at every login and once a day while you stay logged in — repairs what it safely can, and only tells you about something new: a disk getting full, a background service that stopped, or a desktop part that was updated (Undo an update goes back if it looks wrong).
   **Super+W** restarts the bar.
@@ -274,12 +186,18 @@ Settings → Appearance → **Edit the window & keyboard settings file** opens t
 
 ## 7. Removing Prime
 
-Open a terminal (Super+Enter) and type `prime-uninstall`. (In another desktop's
-terminal, such as KDE's Konsole, type `~/.local/share/prime-linux/layer/bin/prime-uninstall`.)
-Your old settings, theme and
-services come back; Prime's settings are kept in `~/.config-backups` in case you
-return. `prime-uninstall --packages` also removes the programs Prime added.
-On the login screen, choose your previous desktop again.
+To use Plasma again, sign out, choose **Plasma** and sign in. You can leave
+Prime installed.
+
+To remove the preview, save your work and sign in to your previous desktop.
+In Konsole, run the following command and read the confirmation prompt.
+
+```bash
+~/.local/share/prime-linux/layer/bin/prime-uninstall
+```
+
+This keeps the installed packages and saves your Prime settings under
+`~/.config-backups`. The next time you sign in, choose your previous desktop.
 
 ## Help
 

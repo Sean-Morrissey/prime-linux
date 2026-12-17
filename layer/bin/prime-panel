@@ -292,7 +292,10 @@ class Panel:
         row = Gtk.ListBoxRow()
         row.set_focusable(True)
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        if kind == "text":
+        if kind == "repair":
+            box.append(payload)
+            labelled(row, payload.get_label())
+        elif kind == "text":
             t = Gtk.Label(label=payload, xalign=0.0, wrap=True, selectable=True, hexpand=True)
             t.add_css_class("prose")
             box.append(t)
@@ -334,6 +337,15 @@ class Panel:
     def add_action(self, label: str, cmd: str):
         btn = Gtk.Button(label=label)
         labelled(btn, label)
+        # Keep each repair next to the finding in the scrolling list. Pass
+        # the ID directly to the fixed dispatcher, including paths with spaces.
+        helper = os.path.join(BIN, "prime-fix")
+        if cmd.startswith(helper + " "):
+            repair = cmd[len(helper) + 1:]
+            if re.fullmatch(r"[a-z]+(?:-[a-z]+)*", repair):
+                btn.connect("clicked", lambda *_: detached([helper, repair]))
+                self.add_row("repair", btn)
+            return
         btn.connect("clicked", lambda *_: detached(["bash", "-c", cmd]))
         self.actions.append(btn)
 
@@ -604,6 +616,17 @@ def selftest() -> int:
         check("status says it in words", "need" in p.status.get_text(), p.status.get_text())
         names = [getattr(r, "prime_name", "") for r in p.row_list]
         check("every row has an accessible name", all(names) and names[0] == "OK: one", str(names))
+        from unittest.mock import patch
+        helper = os.path.join(BIN, "prime-fix")
+        with patch.object(subprocess, "Popen") as start:
+            p.feed(f"@action Set up snapshots\t{helper} snapshots")
+            btn = p.row_list[-1].get_child().get_first_child()
+            check("repair stays with the finding", getattr(btn, "prime_name", "") == "Set up snapshots")
+            btn.emit("clicked")
+            check("repair launches the fixed helper", start.call_args.args[0] == [helper, "snapshots"])
+            p.feed(f"@action Invalid\t{helper} snapshots extra")
+            check("invalid repair adds no button", p.actions.get_first_child() is None and
+                  p.row_list[-1].get_child().get_first_child() is btn)
         check("close button is named", bool(getattr(p.close, "prime_name", "")))
         check("raw output goes under Details", p.details.get_visible() and "raw" in p.buffer.get_text(
             p.buffer.get_start_iter(), p.buffer.get_end_iter(), False))

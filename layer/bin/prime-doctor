@@ -338,10 +338,13 @@ PY
 fi
 
 tip()  { say tip "$1"; }   # worth knowing, never nags at login
-row()  { # row <ok|warn|bad|info> <text> [fix]  — the TSV rows prime-system-update/prime-security print
+row() { # level, finding, optional advice or button label, fixed repair ID
+    if [ -n "${PRIME_PANEL:-}" ] && [[ "${4:-}" =~ ^[a-z]+(-[a-z]+)*$ ]] && [ -n "${3:-}" ]; then
+        case "$1" in bad) bad "$2" ;; warn) tip "$2" ;; *) return 0 ;; esac
+        action "$3" "$BIN/prime-fix $4"
+        return
+    fi
     local t="$2${3:+ — $3}"
-    # in the Prime window the fix is a note under the problem (the buttons below do the work)
-    if [ -n "${PRIME_PANEL:-}" ] && [ "$1" = bad ]; then bad "$2"; [ -n "${3:-}" ] && say note "$3"; return; fi
     case "$1" in ok) ok "$2" ;; bad) bad "$t" ;; warn) tip "$t" ;; *) say note "$2" ;; esac
 }
 
@@ -349,7 +352,7 @@ row()  { # row <ok|warn|bad|info> <text> [fix]  — the TSV rows prime-system-up
 if findmnt -no OPTIONS / 2>/dev/null | grep -q 'subvol=[^,]*\.snapshots/[0-9]'; then
     bad "This computer started from a saved state from before an update — Undo an update keeps it or goes back"; need_undo=1
 fi
-while IFS=$'\t' read -r lvl msg fix; do [ -n "$lvl" ] && row "$lvl" "$msg" "$fix"; done < <("$ENGINE" snapshots --tsv 2>/dev/null)
+while IFS=$'\t' read -r lvl msg fix id; do [ -n "$lvl" ] && row "$lvl" "$msg" "$fix" "$id"; done < <("$ENGINE" snapshots --tsv 2>/dev/null)
 
 # 8b — File History: an undo for your own files
 while IFS=$'\t' read -r lvl msg fix; do [ -n "$lvl" ] && row "$lvl" "$msg" "$fix"; done < <("$BIN/prime-file-history" status --tsv 2>/dev/null)
@@ -411,15 +414,15 @@ if [ -e /var/lib/pacman/db.lck ] && ! pgrep -x 'pacman|paru|yay|pamac|packagekit
         && bad "The package database is still locked — check for an active package manager before recovering the lock"
 fi
 pn="$(find /etc -name '*.pacnew' 2>/dev/null | wc -l)"
-[ "$pn" -gt 0 ] && tip "$pn settings file(s) have a newer version from an update (*.pacnew) — not urgent; compare with: sudo DIFFPROG=meld pacdiff"
+[ "$pn" -gt 0 ] && tip "$pn settings file(s) have a newer version from an update — your settings were kept. Ask for help if an app behaves differently."
 
 # 10 — safety: only real problems (firewall off, SSH open to everyone…); suggestions stay in prime-security
 if [ $QUIET = 1 ] && [ $INSTALLED = 1 ]; then
     "$BIN/prime-security" fix-permissions >/dev/null 2>&1          # private files stay private
     "$BIN/prime-updates-settings" --login-summary >/dev/null 2>&1  # what updated while you were away
 fi
-while IFS=$'\t' read -r lvl msg fix; do
-    [ "$lvl" = bad ] && row bad "$msg" "$fix"
+while IFS=$'\t' read -r lvl msg fix id; do
+    [ "$lvl" = bad ] && row bad "$msg" "$fix" "$id"
 done < <("$BIN/prime-security" status --tsv 2>/dev/null)
 say note "The full safety report: Settings → Privacy & Security"
 
@@ -513,7 +516,7 @@ Open shows the fix buttons (Settings → About & Help → Check and fix the desk
 elif [ -n "${PRIME_PANEL:-}" ]; then
     if [ ${#left[@]} -eq 0 ]; then echo "@summary Everything looks healthy."
     elif [ ${#left[@]} -eq 1 ]; then echo "@summary One thing needs you — the button below fixes it."
-    else echo "@summary ${#left[@]} things need you — the buttons below fix them."; fi
+    else echo "@summary ${#left[@]} things need you — review the suggested repairs."; fi
 else
     echo
     [ ${#left[@]} -eq 0 ] && echo "Everything looks healthy." || echo "${#left[@]} need you — see the “Needs you” lines above."

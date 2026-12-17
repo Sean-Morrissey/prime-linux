@@ -5,6 +5,7 @@
 #   bash install.sh --dry-run       say exactly what would happen, change nothing
 #   bash install.sh --fresh         redo every step (default: an unfinished
 #                                   install picks up where it stopped)
+#   bash install.sh --graphical     used by the signed-release setup window
 #   bash install.sh --yes           don't stop to ask anything (automation)
 #   bash install.sh --no-packages   skip pacman (tests, or packages already in place)
 #
@@ -23,17 +24,23 @@ MANIFEST="$STATE_DIR/install.manifest"   # what we changed (uninstall)
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$HOME/.config-backups/prime-install-$STAMP"
 TOTAL=8
-DRY=0; PKGS=1; FRESH=0; YES=0
+DRY=0; PKGS=1; FRESH=0; YES=0; GRAPHICAL=0
 for a in "$@"; do
     case "$a" in
         --dry-run)     DRY=1 ;;
         --no-packages) PKGS=0 ;;
         --fresh)       FRESH=1 ;;
+        --graphical)   GRAPHICAL=1; YES=1 ;;
         --yes|-y)      YES=1 ;;
         -h|--help)     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
     esac
 done
+
+if [ "$GRAPHICAL" = 1 ]; then
+    [ -x "${SUDO_ASKPASS:-}" ] || { echo "The password window is unavailable." >&2; exit 1; }
+    sudo() { command sudo -A "$@"; }
+fi
 
 A=$'\e[38;2;248;113;113m'; D=$'\e[2m'; B=$'\e[1m'; G=$'\e[32m'; R=$'\e[0m'
 [ -t 1 ] || { A=""; D=""; B=""; G=""; R=""; }
@@ -93,6 +100,7 @@ if [ $DRY = 0 ]; then
     LOG="$STATE_DIR/logs/install-$STAMP.log"
     exec > >(tee -a "$LOG") 2>&1
     if [ $RESUME = 0 ]; then printf 'started %s\nbackup %s\n' "$STAMP" "$BACKUP" > "$PROGRESS"; fi
+    if [ "$GRAPHICAL" = 1 ] && [ "$RESUME" = 0 ]; then printf "graphical %s\n" "$(git -C "$SRC" rev-parse HEAD)" >> "$PROGRESS"; fi
     printf '# %s install run (%s)\n' "$STAMP" "$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$MANIFEST"
 fi
 
@@ -106,6 +114,7 @@ case "${ID:-}" in
     cachyos) ok "Base: CachyOS" ;;
     arch)    info "Base: Arch Linux — works, but CachyOS is what Prime Linux is tested on" ;;
     *)       warn "Base: ${PRETTY_NAME:-unknown} — only CachyOS and Arch are supported"
+             [ "$GRAPHICAL" = 0 ] || die "This installer needs CachyOS."
              ask_yes "Carry on anyway?" || exit 1 ;;
 esac
 
@@ -134,6 +143,11 @@ fi
 
 if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then ok "Disk: btrfs (system snapshots possible)"
 else warn "Disk: not btrfs — system updates can't be rolled back from the boot menu"; fi
+
+if [ "$DRY" = 0 ] && [ "$PKGS" = 1 ]; then
+    bash "$SRC/layer/system/updates/prime-system-update" package-trust \
+        || die "Setup stopped because Prime could not confirm trusted signatures for every software source. Check your software sources before retrying."
+fi
 
 # packages: what's missing decides whether we need internet and room
 missing=()
@@ -168,9 +182,10 @@ fi
 if [ $DRY = 0 ]; then
     info "Prime needs your password once (for packages and system settings)."
     sudo -v || die "sudo didn't accept the password."
-    ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 50; done ) &
+    ( while kill -0 $$ 2>/dev/null; do command sudo -n true 2>/dev/null; sleep 50; done ) >/dev/null 2>&1 &
     KEEPALIVE=$!
-    trap 'kill $KEEPALIVE 2>/dev/null; if ! grep -qx complete "$PROGRESS" 2>/dev/null; then printf "\n  %sThe install stopped before the end.%s Run the same command again — it carries on from where it stopped.\n  Log: %s\n\n" "$A" "$R" "$LOG"; fi' EXIT
+    # A non-interactive sudo refresh may exit early. Cleanup must preserve the install status.
+    trap 'kill "$KEEPALIVE" 2>/dev/null || true; if ! grep -qx complete "$PROGRESS" 2>/dev/null; then printf "\n  %sThe install stopped before the end.%s Run the same command again — it carries on from where it stopped.\n  Log: %s\n\n" "$A" "$R" "$LOG"; fi' EXIT
 fi
 
 # ── 1. packages ──────────────────────────────────────────────────────────────
@@ -338,7 +353,7 @@ else
     run "$LAYER/bin/prime-theme" --apply
     gs() { run gsettings set org.gnome.desktop.interface "$1" "$2" 2>/dev/null || true; }
     gs gtk-theme adw-gtk3-dark; gs color-scheme prefer-dark; gs icon-theme Papirus-Dark
-    gs cursor-theme Breeze_Light; gs font-name 'Inter 10'; gs monospace-font-name 'JetBrainsMono Nerd Font 11'
+    gs font-name 'Inter 10'; gs monospace-font-name 'JetBrainsMono Nerd Font 11'
     run gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:' 2>/dev/null || true
     run "$LAYER/bin/prime-text-sync" 2>/dev/null || true
     run gsettings set org.cinnamon.desktop.default-applications.terminal exec kitty 2>/dev/null || true
@@ -416,6 +431,7 @@ else
         note "system install-system.sh"
         ok "Nightly updates (snapshot first, never reboots), backups before every update, firewall on"
     else
+        [ "$GRAPHICAL" = 0 ] || die "Automatic updates and security setup need another attempt."
         warn "Couldn't set up nightly updates and the firewall — run prime-update later to retry"
     fi
     run "$LAYER/bin/prime-security" fix-permissions >/dev/null 2>&1 || true
@@ -423,7 +439,9 @@ else
     sess_src="$LAYER/system/wayland-sessions/prime.desktop" sess=/usr/share/wayland-sessions/prime.desktop
     if [ -f "$sess_src" ] && ! cmp -s "$sess_src" "$sess"; then
         if run sudo install -Dm644 "$sess_src" "$sess"; then note "sysfile $sess"; ok "Login screen: offers Prime"
-        else warn "Couldn't add Prime to the login screen — pick Hyprland there instead (Update everything retries)"; fi
+        else
+            [ "$GRAPHICAL" = 0 ] || die "Prime could not be added to the login screen."
+            warn "Couldn't add Prime to the login screen — pick Hyprland there instead (Update everything retries)"; fi
     fi
     if command -v flatpak >/dev/null; then
         run sudo flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -440,15 +458,21 @@ else
     enable_svc bluetooth.service "Bluetooth"
     enable_svc cups.socket "Printing"
     if pacman -Qq power-profiles-daemon >/dev/null 2>&1; then enable_svc power-profiles-daemon.service "Power modes"; fi
+    if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then
+        cmp -s "$sess_src" "$sess" && command -v uwsm >/dev/null && command -v Hyprland >/dev/null \
+            && systemctl is-enabled --quiet "${dm:-sddm}.service" \
+            || die "The Prime login option is not ready. Check the setup log and try again."
+        systemctl is-enabled --quiet prime-system-update.timer && systemctl is-active --quiet prime-system-update.timer \
+            || die "Automatic update checks could not start. Check the setup log and try again."
+    fi
     if pacman -Qq lact >/dev/null 2>&1; then enable_svc lactd.service "GPU fan and power control"; fi
     done_step 6
 fi
 
 # ── 7. window title bars (hyprpm builds hyprbars for this Hyprland) ──────────
-step "Window title bars (downloads Hyprland's build files — about a minute)"
-# hyprpm can fetch the build files (needs sudo — we still have it) from anywhere, but it
-# can only add the plugin inside a running Hyprland: prime-titlebars finishes that at
-# the first login (layer/default/hypr/autostart.conf), in the background.
+step "Window title bars"
+# Outside Hyprland the plugin manager can request a second password and
+# then refuse to load the plugin. The login hook runs in the right session.
 if skip_step 7; then info "done earlier"
 elif [ $DRY = 1 ]; then info "[dry-run] hyprpm update   (the plugin itself is added at the first Hyprland login)"
 elif [ $online = 0 ]; then warn "Skipped (no internet) — done at your first login instead"; done_step 7
@@ -456,10 +480,8 @@ else
     mkdir -p "$HOME/.cache"
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         "$LAYER/bin/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "Title bars ready" || warn "Title bars: not yet — retried at the next login"
-    elif hyprpm update >"$HOME/.cache/prime-hyprpm.log" 2>&1 </dev/null; then
-        ok "Build files ready — the title bars switch on at your first login"
     else
-        warn "Couldn't prepare the title bars now (log: ~/.cache/prime-hyprpm.log) — retried at login. Everything else works without them."
+        info "Title bars will be prepared at your first Prime login."
     fi
     done_step 7
 fi
@@ -486,15 +508,15 @@ ok "Done"
 # install's backup. prime-import turns its shortcuts, screens, bar items and
 # services into a personal add-on (docs/MIGRATING.md); prime-import --undo reverses it.
 OLD_HYPR="$BACKUP/hypr/hyprland.conf"
-if [ $DRY = 1 ] && [ -f "$HOME/.config/hypr/hyprland.conf" ] && ! grep -q prime-linux "$HOME/.config/hypr/hyprland.conf"; then
+if [ "$DRY" = 1 ] && [ -f "$HOME/.config/hypr/hyprland.conf" ] && ! grep -q prime-linux "$HOME/.config/hypr/hyprland.conf"; then
     info "Your own Hyprland setup was found. After installing, Prime would offer to bring it along:"
     "$SRC/layer/bin/prime-import" --dry-run 2>/dev/null | sed 's/^/      /' | head -60 || true
-elif [ $DRY = 0 ] && [ -f "$OLD_HYPR" ] && ! grep -q prime-linux "$OLD_HYPR" \
+elif [ "$DRY" = 0 ] && [ -f "$OLD_HYPR" ] && ! grep -q prime-linux "$OLD_HYPR" \
         && [ ! -f "$STATE_DIR/import/last.json" ]; then
     echo
     info "You had your own Hyprland setup. Prime can bring it along as your own add-on:"
     info "your shortcuts, screens, bar items and background services (never your keys or passwords)."
-    if [ $YES = 1 ] || ! { : </dev/tty; } 2>/dev/null; then     # automation, or nobody to ask
+    if [ "$YES" = 1 ] || ! { : </dev/tty; } 2>/dev/null; then     # automation, or nobody to ask
         info "To do it later:  prime-import --from ${BACKUP/#$HOME/\~}   (shows the plan first)"
     else
         "$LAYER/bin/prime-import" --dry-run --from "$BACKUP" | sed 's/^/      /' | head -60
@@ -521,7 +543,7 @@ if [ $DRY = 0 ] && [ "${addons_was_present:-0}" = 0 ]; then
         grep -qxF "$n" "$HOME/.config/prime/addons" 2>/dev/null && continue
         info "Your own add-on '$n' is here but switched off — switching it back on"
         PRIME_NONINTERACTIVE=1 "$LAYER/bin/prime-addon" enable "$n" 2>&1 | sed 's/^/    /' \
-            || warn "Couldn't switch '$n' on. Do it with:  prime-addon enable $n"
+            || warn "Couldn't switch '$n' on. Try prime-addon enable $(printf '%q' "$n")"
     done
 fi
 

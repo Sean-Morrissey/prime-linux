@@ -1,0 +1,9 @@
+[Unit]
+Description=Gateway with a key written into the unit (synthetic fixture)
+
+[Service]
+Environment=DEMO_API_KEY=synthetic-value
+ExecStart=%h/.demo-helper/scripts/demo-helper-daemon.sh
+
+[Install]
+WantedBy=default.target

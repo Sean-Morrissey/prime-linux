@@ -126,7 +126,7 @@ plan() {   # fills WANT (repo packages for this machine) and UNAVAILABLE
 }
 multilib_on() { pacman-conf --repo-list 2>/dev/null | grep -qx multilib; }
 enable_multilib() {
-    say "Steam and Windows games need 32-bit libraries, which come from the"
+    say "Some games need 32-bit libraries, which come from the"
     say "\"multilib\" package repository. It's switched off on this computer."
     ask "Switch it on now? (edits /etc/pacman.conf; a backup copy is kept)" y || return 1
     local backup
@@ -451,7 +451,7 @@ cmd_open() {   # open "app|flatpak.id" [args…]
     done
     notify "${cands[0]} isn't installed yet — opening the installer."
     if [ -n "${WAYLAND_DISPLAY:-}" ]; then exec "$LAYER/bin/prime-panel" --title "Get ${cands[0]}" -- "$SELF" get "${cands[-1]}"; fi
-    echo "${cands[0]} isn't installed. Install it with: prime-addon get ${cands[-1]}"; exit 1
+    echo "${cands[0]} isn't installed. Install it with: prime-addon get ${cands[0]}"; exit 1
 }
 
 cmd_get() {   # get <package|flatpak-id>…
@@ -465,7 +465,8 @@ cmd_get() {   # get <package|flatpak-id>…
     ask "Install ${repo[*]} ${fps[*]}?" y || return 0
     if [ ${#repo[@]} -gt 0 ]; then
         if [ "$PKG_MODE" = check ]; then pacman -Sp --print-format '%n' "${repo[@]}" >/dev/null || return 1
-        else sudo pacman -S --needed --noconfirm "${repo[@]}" || { warn "Couldn't install ${repo[*]}."; return 1; }; fi
+        else sudo pacman -S --needed --noconfirm "${repo[@]}" || { warn "Couldn't install ${repo[*]}."; return 1; }
+             record "extras" "${repo[@]/#/pacman }"; fi
     fi
     install_flatpaks extras "${fps[@]}" || return 1
     say "Done."

@@ -1,0 +1,7 @@
+[Unit]
+Description=Look for changes to the Prime desktop
+[Timer]
+OnStartupSec=2m
+OnUnitInactiveSec=5m
+[Install]
+WantedBy=timers.target

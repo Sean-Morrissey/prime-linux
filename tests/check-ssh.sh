@@ -73,6 +73,10 @@ echo "== no firewall at all"
 reset; touch "$T/sshd-on"
 ck "SSH with no firewall is open to everyone"   "status | grep -qP '^bad\tRemote login \(SSH\) is on, open to every network'"
 
+ck "remote login has a direct off button" "status | grep -qP '^bad\\tRemote login.*\\tSwitch remote sign-in off\\tssh-off$'"
+ck "the firewall repair is offered as a button" "status | grep -qP '^bad\\tThe firewall is off.*\\tfirewall$'"
+ck "a missing firewall blocks enabling remote sign-in" "! PRIME_TEST_ALLOW_NONROOT=1 \"\${SEC[@]}\" ssh on && ! grep -q 'enable --now sshd' '$T/calls'"
+
 echo "== reading sshd's settings like sshd does (first value wins, Include first)"
 reset; touch "$T/sshd-on" "$T/ufw-on"
 echo 'PasswordAuthentication no' > "$T/ssh/sshd_config.d/10-keys.conf"

@@ -25,12 +25,15 @@ case "${1:-}" in
     echo "Added to $KEYS. Commit it, then sign the next release: tools/release-sign.sh vYYYY.MM.N" ;;
   --verify)
     t="${2:?which tag?}"; c="$(git rev-parse "$t^{commit}")"
-    PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$KEYS" layer/bin/prime-release-verify . "$c" ;;
+    PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$KEYS" layer/bin/prime-release-verify . "$c" "$t" ;;
   v*)
     [ -n "$(keyid)" ] || { echo "no release key in your keyring — tools/release-sign.sh --new-key first" >&2; exit 1; }
-    notes="$(sed -n "/^## $1/,/^## v/p" CHANGELOG.md 2>/dev/null | sed '$d')"
+    notes=""
+    if [ -f CHANGELOG.md ]; then
+        notes="$(awk -v tag="$1" '$1 == "##" && $2 ~ /^v/ { active = ($2 == tag) } active' CHANGELOG.md)"
+    fi
     git -c gpg.format=openpgp tag -s -u "$(keyid)" "$1" -m "${notes:-Prime Linux $1}"
-    PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$KEYS" layer/bin/prime-release-verify . "$(git rev-parse "$1^{commit}")"
-    echo "Signed $1. Publish: git push origin $1, then fast-forward stable (docs/RELEASE.md)." ;;
+    PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$KEYS" layer/bin/prime-release-verify . "$(git rev-parse "$1^{commit}")" "$1"
+    echo "Signed $1 locally. Run the delivery checks in docs/RELEASE.md before promotion." ;;
   *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

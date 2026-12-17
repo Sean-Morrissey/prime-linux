@@ -11,7 +11,7 @@ install -d -m 0755 /var/lib/prime
 install -d -m 0755 /etc/skel/College
 
 # Student scaffolding every new account inherits (via /etc/skel).
-for d in dashboard notes assignments; do
+for d in Autumn-2026 dashboard notes assignments; do
   install -d -m 0755 "/etc/skel/College/$d"
 done
 

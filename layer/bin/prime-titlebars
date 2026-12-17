@@ -116,6 +116,6 @@ if loaded; then
     stamp_healthy
     note "Window title bars are ready"
 else
-    "$BIN/prime-notify" -T 8000 -t "Couldn't set up title bars" -b "No internet? Prime tries again at your next login. Open shows the details." -a "xdg-open $(printf '%q' "$LOG")"
+    "$BIN/prime-notify" -T 8000 -t "Couldn't set up title bars" -b "Prime will try again at your next login. Open the log to see what failed." -a "xdg-open $(printf '%q' "$LOG")"
     exit 1
 fi

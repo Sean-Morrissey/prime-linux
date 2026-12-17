@@ -4,7 +4,7 @@
     "position": "top",
     "height": 34,
     "include": ["~/.config/waybar/modules.json"],
-    "modules-left": ["hyprland/workspaces", "custom/hermes"],
+    "modules-left": ["hyprland/workspaces", "custom/demo-helper"],
     "modules-center": ["clock"],
     "modules-right": ["custom/speak", "custom/gpu", "custom/weather", "temperature", "pulseaudio", "network", "tray"],
     "clock": { "format": "{:%H:%M}" },

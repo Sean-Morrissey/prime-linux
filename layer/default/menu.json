@@ -9,8 +9,7 @@
         "nemo",
         "org.gnome.Software",
         "firefox",
-        "chromium",
-        "steam"
+        "chromium"
       ],
       "items": [
         {
@@ -51,7 +50,7 @@
         {
           "id": "apps.control",
           "label": "Prime Control — hardware, display, gaming & performance",
-          "hint": "Super+Ctrl+P — processor, graphics, memory, storage, power modes",
+          "hint": "Super+Ctrl+P — processor, graphics, memory, storage and power modes",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-control"
         },
@@ -114,7 +113,7 @@
         {
           "id": "set.control",
           "label": "Hardware & performance (Prime Control)",
-          "hint": "Super+Ctrl+P — processor, graphics, memory, display, gaming, storage",
+          "hint": "Super+Ctrl+P — performance, display, gaming and storage",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-control"
         },
@@ -301,7 +300,7 @@
       "items": [
         {
           "id": "rea.check",
-          "label": "Analysis tools status — installed tools & packages",
+          "label": "Check which tools are installed",
           "hint": "for your own binaries and hardware only",
           "kind": "panel",
           "cmd": "~/.local/share/prime-linux/layer/bin/prime-rea --check"

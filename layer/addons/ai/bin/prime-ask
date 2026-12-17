@@ -16,9 +16,7 @@ accent, wallpaper, settings, shortcuts, packs, updates, undo…) — never a she
 Each change is checked against ~/.config/prime/capabilities.yaml, asked about in
 this window when needed, backed up, logged and undoable.
 
-Talks to any OpenAI-compatible endpoint — llama-server or Ollama on this PC or
-your network, OpenRouter, OpenAI… — configured by prime-ai-setup in
-~/.config/prime/ai.conf (key, if any, in ~/.config/prime/ai.key, mode 600).
+Uses only a local model configured by prime-ai-setup.
 Models that can't call tools natively use a strict JSON action format instead
 (TOOLS=json in ai.conf forces it; TOOLS=off turns changes off).
 Nothing is sent anywhere until you set it up.
@@ -27,7 +25,6 @@ import base64, json, mimetypes, os, re, subprocess, sys, urllib.error, urllib.re
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config/prime/ai.conf")
-KEY = os.path.join(HOME, ".config/prime/ai.key")
 IDENTITY = os.path.join(HOME, ".config/prime/identity.yaml")
 CACHE = os.path.join(HOME, ".cache/prime")
 LAST = os.path.join(CACHE, "last-answer.md")
@@ -44,6 +41,10 @@ ACTION_RE = re.compile(r"```prime-action\s*(\{.*?\})\s*```", re.S)
 DIM, BOLD, GREEN, RED, OFF = "\033[2m", "\033[1m", "\033[32m", "\033[31m", "\033[0m"
 
 
+sys.path.insert(0, ADDON)
+from local_model import endpoint, request as local_request
+
+
 def conf():
     c = {"BASE_URL": "", "MODEL": "", "TOOLS": "auto"}
     try:
@@ -53,20 +54,16 @@ def conf():
                 c[k.strip()] = v.strip().strip('"')
     except OSError:
         pass
-    try:
-        c["KEY"] = open(KEY).read().strip()
-    except OSError:
-        c["KEY"] = ""
+    if c["BASE_URL"]:
+        try:
+            c["BASE_URL"] = endpoint(c["BASE_URL"])
+        except ValueError:
+            c["BASE_URL"] = ""
     return c
 
 
 def request(c, body):
-    req = urllib.request.Request(c["BASE_URL"].rstrip("/") + "/chat/completions",
-                                 data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
-    if c["KEY"]:
-        req.add_header("Authorization", "Bearer " + c["KEY"])
-    return urllib.request.urlopen(req, timeout=180)
+    return local_request(c["BASE_URL"], body)
 
 
 # ── conversation memory ──────────────────────────────────────────────────────

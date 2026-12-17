@@ -18,6 +18,19 @@ command -v bluetoothctl >/dev/null || { note "Bluetooth isn't installed"; exit 1
 if ! bt list | grep -q '^Controller'; then
     note "No Bluetooth on this computer" "No adapter was found (or the bluetooth service is off — try Super+H)"; exit 0
 fi
+
+# Quick-settings CLI toggle (non-interactive, used by swaync quick-settings grid)
+if [ "${1:-}" = "toggle" ]; then
+    if bt show | grep -q 'Powered: yes'; then
+        bt power off >/dev/null
+        note "Bluetooth off"
+    else
+        bt power on >/dev/null
+        note "Bluetooth on"
+    fi
+    exit 0
+fi
+
 if ! bt show | grep -q 'Powered: yes'; then
     i="$(printf '%s\n' "󰂯  Turn Bluetooth on" | pick "󰂲 Bluetooth is off")" || exit 0
     [ "$i" = 0 ] && { bt power on >/dev/null; note "Bluetooth on"; sleep 1; exec "$0"; }

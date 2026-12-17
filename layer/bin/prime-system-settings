@@ -251,7 +251,7 @@ MINUTE_CHOICES = [("1 minute", 1), ("2 minutes", 2), ("5 minutes", 5), ("10 minu
 BAR_ITEM_NAMES = [("media", "Music controls", "Play, pause and skip, with what's playing"),
                   ("toggles", "Quick toggles", "Night light, do not disturb, keep awake"),
                   ("keyboard", "Keyboard layout", "Shown when you have more than one"),
-                  ("tray", "App icons (tray)", "Apps that run in the background, such as Discord or Steam"),
+                  ("tray", "App icons (tray)", "Background apps and status indicators"),
                   ("network", "Wi-Fi", "Network and its menu"),
                   ("bluetooth", "Bluetooth", "Bluetooth and its devices"),
                   ("sound", "Volume", "Volume and sound devices"),
@@ -594,6 +594,7 @@ PAGES = [
     ("sound", "Sound", "audio-volume-high-symbolic", "volume speakers headphones microphone mute output input hdmi headset mode per app mixer"),
     ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light warmth temperature vrr adaptive sync refresh rate hz screenshot snip print capture"),
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
+    ("dock", "Dock", "go-bottom-symbolic", "dock taskbar launcher pinned apps hide autohide size position bottom left right"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
     ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop idle timers dim lock screen turn off display"),
     ("camera", "Camera & Microphone", "camera-web-symbolic", "camera webcam microphone mic test check call video meeting zoom teams meet discord"),
@@ -872,7 +873,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             except Exception as e:                  # noqa: BLE001 — say it, don't crash the window
                 good, why = False, str(e)
             def report():
-                win.toast(yes if good else f"{no}{' — ' + why[:120] if why else ''}")
+                win.toast(yes if good else f"{no}{' — ' + str(why)[:120] if why else ''}")
                 if refresh:
                     win.refresh()
                 if on_complete is not None:
@@ -936,7 +937,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         r = Adw.SwitchRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
         r.set_active(bool(current))
 
-        def changed(row, _p):
+        hid = r.connect("notify::active", lambda row, _p: changed(row, _p, hid))
+
+        def changed(row, _p, hid):
             ok_, msg = on_change(row.get_active())
             if msg:
                 win.toast(msg)
@@ -944,7 +947,6 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 row.handler_block(hid)
                 row.set_active(not row.get_active())
                 row.handler_unblock(hid)
-        hid = r.connect("notify::active", changed)
         g.add(r)
         return r
 
@@ -963,7 +965,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         sw = Gtk.Switch(valign=Gtk.Align.CENTER, active=bool(current))
         sw.update_property([Gtk.AccessibleProperty.LABEL], [f"Use {title}"])
 
-        def changed(s, _p):
+        hid = sw.connect("notify::active", lambda s, _p: changed(s, _p, hid))
+
+        def changed(s, _p, hid):
             ok_, msg = on_change(s.get_active())
             if msg:
                 win.toast(msg)
@@ -971,7 +975,6 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 s.handler_block(hid)
                 s.set_active(not s.get_active())
                 s.handler_unblock(hid)
-        hid = sw.connect("notify::active", changed)
         r.add_suffix(sw)
         r.set_activatable_widget(sw)
         g.add(r)
@@ -1760,6 +1763,23 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g.add(recovery)
         update_preview()
 
+    def p_dock(win):
+        page = Adw.PreferencesPage()
+        st = managed()
+        normal = has("nwg-dock-hyprland")
+        g = group(page, "Dock", "Right-click an app to pin or unpin it." if normal else
+                  "The compact sidebar is active. It shows open apps on the left.")
+        choice(win, g, "Show the dock", "Move the pointer to the screen edge to reveal a hidden dock.",
+               [("Hide until needed", "autohide"), ("Always show", "always")],
+               st.get("dock_mode", "autohide"), lambda v: tb("dock_mode", v))
+        if normal:
+            choice(win, g, "Position", "Which edge of the screen", [("Bottom", "bottom"), ("Left", "left"), ("Right", "right")],
+                   st.get("dock_position", "bottom"), lambda v: tb("dock_position", v))
+            choice(win, g, "Size", "How big the app icons are", [("Small", "small"), ("Medium", "medium"), ("Large", "large")],
+                   st.get("dock_size", "medium"), lambda v: tb("dock_size", v))
+        reset_section_group(win, page, "dock")
+        return page
+
     def p_appearance(win):
         page = Adw.PreferencesPage()
         tok = prime_tokens.load_tokens()
@@ -1895,7 +1915,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             choice(win, g2, "Power mode", "Battery saver lasts longer; Performance is fastest", POWER, cur,
                    lambda p: done(ok("prime-power-profile", p), "Power mode changed"))
         else:
-            missing(g2, "Power modes")
+            if has("powerprofilesctl"):
+                opener(g2, "Power modes are unavailable", "Start the power service with your password",
+                       [os.path.join(BIN, "prime-fix"), "power-modes"], "Turn on")
+            else:
+                missing(g2, "Power modes")
         idle = sh("prime-toggle", "status", "idle") == "on"
         switch(win, g2, "Keep awake", "No dimming, locking or screen-off until you log out", idle,
                lambda on: done(ok("prime-toggle", "idle", "on" if on else "off"),
@@ -2100,7 +2124,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             ("Terminal", "Win+X → Terminal", "⌘+Space → Terminal", "Super+Return  (or Super+T)"),
             ("Close active window", "Alt+F4", "⌘+W / ⌘+Q", "Super+Q"),
             ("Minimise / restore window", "Win+Down", "⌘+M", "Super+-  /  Super+Shift+Backspace"),
-            ("Snap window left / right", "Win+Left / Right", "Globe+Left / Right", "Super+Shift+Left / Right"),
+            ("Snap window left / right", "Win+Left / Right", "Globe+Left / Right", "Super+Left / Right"),
             ("Screenshot a region", "Win+Shift+S", "⌘+Shift+4", "Super+Shift+S  (or Print)"),
             ("Record screen / region", "Win+Alt+R", "⌘+Shift+5", "Super+Shift+R"),
             ("Clipboard history", "Win+V", "—", "Super+V"),
@@ -2180,7 +2204,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     def p_gaming(win):
         page = Adw.PreferencesPage()
         on = "gaming" in enabled_addons()
-        g = group(page, "Gaming pack", "Steam, Proton, GameMode, an FPS overlay and a performance switch")
+        g = group(page, "Gaming pack", "Lutris, Heroic, GameMode, an FPS overlay and a performance switch")
         switch(win, g, "Gaming pack", "Installs what games need (asks for your password)", on,
                lambda v: pack(v, "gaming", "Gaming pack"))
         if on and os.access(os.path.join(LAYER, "addons/gaming/bin/prime-gaming"), os.X_OK):
@@ -2209,80 +2233,12 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                lambda v: pack(v, "ai", "AI assistant"))
         conf = read(os.path.join(CFG, "ai.conf"))
         mm = re.search(r"^MODEL=(.*)$", conf, re.M)
-        mu = re.search(r"^URL=(.*)$", conf, re.M)
-        cur_model = mm.group(1).strip().strip('"\'') if mm else ""
-        cur_url = mu.group(1).strip().strip('"\'') if mu else ""
-        info(g, "Model", cur_model or "not connected yet")
-
-        def test_ai_conn():
-            if not cur_url:
-                return False, "No model address configured yet"
-            import urllib.request
-            try:
-                key_txt = read(os.path.join(CFG, "ai.key")).splitlines()[0].strip()
-            except IndexError:
-                key_txt = ""
-            parsed = urllib.parse.urlparse(cur_url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                return False, "Model address must start with http:// or https://"
-            req = urllib.request.Request(cur_url.rstrip("/") + "/models")
-            if key_txt:
-                req.add_header("Authorization", "Bearer " + key_txt)
-            try:
-                with urllib.request.urlopen(req, timeout=8) as r:
-                    return (200 <= r.status < 300), ""
-            except Exception as exc:
-                return False, str(exc)
-
-        buttons_row(g, "Model connection", "On this computer, on your network, or a cloud service", [
-            ("Test connection", lambda: background(
-                win, test_ai_conn, "Connection works", "Couldn't reach the model", refresh=False
-            ), ""),
-            ("Change", lambda: launch(os.path.join(LAYER, "addons/ai/bin/prime-ai-setup")), "suggested"),
+        info(g, "Local model", mm.group(1) if mm else "Not configured")
+        info(g, "Offline search", "Apps, files and settings work without a model.")
+        buttons_row(g, "Ask Prime", "Use a model running on this computer", [
+            ("Find local models", lambda: launch(os.path.join(BIN, "prime-panel"),
+                "--title", "Local models", "--", os.path.join(LAYER, "addons/ai/bin/prime-ai-setup")), "suggested"),
         ])
-
-        ask_ai = os.path.join(LAYER, "addons/ai/bin/ask-ai")
-        gp = group(page, "Who else you can ask",
-                   "A second opinion, from Spotlight, the Ask button and right-click menus. "
-                   "None of them can change anything on this computer. "
-                   "Note: OpenRouter shares one key across Ask Prime and second-opinion chat when configured.")
-        if not on:
-            info(gp, "AI assistant is off", "Turn on AI assistant above to enable or configure second-opinion services.")
-        else:
-            status_row = info(gp, "Checking services…", "Loading provider status")
-
-            def load_providers():
-                rows = [l.split("\t") for l in sh("python3", ask_ai, "--status", timeout=8).splitlines() if l.count("\t") == 5]
-
-                def populate():
-                    if win.content_view.get_content() is not page:
-                        return False
-                    gp.remove(status_row)
-                    if not rows:
-                        info(gp, "No second-opinion services found", "Add providers in AI assistant setup")
-                        return False
-                    for name, label, onoff, state, detail, key in rows:
-                        def flip(v, name=name, label=label):
-                            worked = ok("python3", ask_ai, "--enable" if v else "--disable", name)
-                            return done(worked, f"{label} is {'on' if v else 'off'}")
-
-                        def save(k, name=name, label=label):
-                            worked, msg = act("python3", ask_ai, "--set-key", name, stdin=k)
-                            if not worked:
-                                return False, msg or f"Couldn't save the key for {label}"
-                            return True, f"Saved the key for {label}" if k else f"Forgot the key for {label}"
-                        switch_row(win, gp, label, f"{state} — {detail}" if detail else state,
-                                   onoff == "on", flip,
-                                   key=(save, key == "set") if key != "no" else None)
-                    return False
-
-                GLib.idle_add(populate)
-
-            if not os.environ.get("PRIME_SETTINGS_DRY"):
-                threading.Thread(target=load_providers, daemon=True).start()
-            else:
-                gp.remove(status_row)
-                info(gp, "Second-opinion services", "Shown live in desktop session")
 
         g2 = group(page, "What Prime may do on its own")
         cur = sh("prime-settings", "autonomy").split(" ")[0] if has("prime-settings") else ""
@@ -2371,7 +2327,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 info(g, "Update history", "Unavailable. Use What’s waiting to check the updater.")
         else:
             info(g, "Automatic updater", "Open Update everything to set up the update service.", "software-update-available-symbolic")
-        choice(win, g, "Install updates", "Prime takes a recovery snapshot when available. System updates never restart the computer automatically.",
+        choice(win, g, "Install updates", "Automatic system updates require a safety snapshot. System updates never restart the computer automatically.",
                POLICIES, sh("prime-update-policy", "get"),
                lambda p: done(ok("prime-update-policy", "set", p, timeout=120), "Saved", "Not changed (the password was cancelled?)"))
 
@@ -2397,7 +2353,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g2 = group(page, "Now")
         opener(g2, "Update everything", "Check and apply updates for the system, apps and Prime layer", ["prime-update"], "Update")
         opener(g2, "What's waiting", "Nothing changes until you choose to", ["prime-update", "--check"], "Show")
-        opener(g2, "Undo the last update", "Go back to how things were before it", ["prime-update", "--undo"], "Undo")
+        opener(g2, "Undo the last update", "Review the recovery steps for this computer", ["prime-update", "--undo"], "Undo")
         opener(g2, "System snapshots", "Every saved state of the system, newest first", ["prime-snapshots"], "Show")
         return page
 
@@ -2411,7 +2367,12 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         for r in rows:
             lvl, msg = r[0], r[1]
             fix = r[2] if len(r) > 2 else ""
-            row = info(g, msg, f"{words.get(lvl, '')}{' — ' + fix if fix else ''}", icons.get(lvl))
+            repair = r[3] if len(r) == 4 else ""
+            if fix and repair and lvl in ("bad", "warn"):
+                row = opener(g, msg, words[lvl], [os.path.join(BIN, "prime-fix"), repair], fix)
+                row.add_prefix(Gtk.Image.new_from_icon_name(icons[lvl]))
+            else:
+                row = info(g, msg, f"{words.get(lvl, '')}{' — ' + fix if fix else ''}", icons.get(lvl))
             row.update_property([Gtk.AccessibleProperty.DESCRIPTION], [words.get(lvl, "")])
         if not rows:
             info(g, "Safety check", "Couldn't read it right now")
@@ -2430,7 +2391,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         switch(win, ga, "Limit remote sign-in to local network", "Allows remote sign-in only from devices on your home network", ssh_on,
                lambda on: (background(
                    win,
-                   lambda: act("pkexec", os.path.join(BIN, "prime-security"), "ssh", "on" if on else "off", timeout=60),
+                   lambda: act("pkexec", "/usr/local/lib/prime-linux/prime-security", "ssh", "on" if on else "off", timeout=60),
                    "Remote sign-in limited to your local network" if on else "Remote sign-in turned off",
                    "Couldn't change remote sign-in",
                ), (True, ""))[1])
@@ -2445,7 +2406,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         buttons_row(ga, "Apply recommended protection", "Turn on Prime's firewall and safe network defaults (asks for your password)", [
             ("Apply protection", lambda: background(
                 win,
-                lambda: act("pkexec", os.path.join(BIN, "prime-security"), "apply", timeout=60),
+                lambda: act("pkexec", "/usr/local/lib/prime-linux/prime-security", "apply", timeout=60),
                 "Recommended protection applied",
                 "Couldn't apply protection",
             ), "suggested"),
@@ -2737,7 +2698,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         return page
 
     BUILDERS = {"home": p_home, "network": p_network, "bluetooth": p_bluetooth, "sound": p_sound, "display": p_display,
-                "appearance": p_appearance,
+                "appearance": p_appearance, "dock": p_dock,
                 "notifications": p_notifications, "power": p_power,
                 "camera": p_camera, "mouse": p_mouse, "keyboard": p_keyboard, "processor": p_processor, "graphics": p_graphics,
                 "storage": p_storage, "gaming": p_gaming, "assistant": p_assistant, "apps": p_apps,
@@ -2824,6 +2785,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             ("tailscale", "network"),
             ("window rules", "appearance"),
             ("blur", "appearance"),
+            ("taskbar", "dock"),
             ("cursor", "accessibility"),
             ("screen reader", "accessibility"),
             ("idle", "power"),

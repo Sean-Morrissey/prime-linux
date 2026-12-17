@@ -3,7 +3,6 @@
     {
       "id": "gaming", "label": "Gaming", "icon": "󰊗",
       "items": [
-        {"id": "game.steam", "label": "Steam", "hint": "your games library", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open steam"},
         {"id": "game.heroic", "label": "Heroic", "hint": "Epic, GOG and Amazon games", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open 'heroic|com.heroicgameslauncher.hgl'"},
         {"id": "game.lutris", "label": "Lutris", "hint": "Battle.net, EA, emulators, everything else", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open 'lutris|net.lutris.Lutris'"},
         {"id": "game.perf", "label": "Performance mode on/off", "hint": "Super+Alt+P", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/addons/gaming/bin/prime-gaming perf toggle"},

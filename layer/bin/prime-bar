@@ -33,7 +33,7 @@ if not (_rt and os.access(_rt, os.W_OK)):
     except OSError:
         _rt = tempfile.mkdtemp()
 RUN = os.path.join(_rt, "prime-bar")
-FILES = {"top": ("config.jsonc", "style.css"), "side": ("sidebar.jsonc", "sidebar.css")}
+FILES = {"top": ("config.jsonc", "style.css"), "side": ("sidebar.jsonc", "sidebar.css"), "bottom": ("config.jsonc", "style.css")}
 
 
 def _strip_jsonc(text):
@@ -317,6 +317,8 @@ def build(which, write=True):
             cfg.update(f.get("modules", {}))
         if os.path.exists(os.path.join(a, "waybar.css")):
             css.append(os.path.join(a, "waybar.css"))
+    if which == "side" and os.environ.get("PRIME_SIDE_AUTOHIDE") == "1":
+        cfg.update({"start_hidden": True, "exclusive": False, "layer": "overlay"})
     cfg = _expand_layer(cfg)
     if workspace_clicks_broken():
         use_ext_workspaces(cfg)

@@ -2,8 +2,8 @@
 Description=Push-to-talk speech service (synthetic fixture)
 
 [Service]
-ExecStart=%h/.hermes/scripts/prime-speak.sh
-EnvironmentFile=%h/.hermes/.env
+ExecStart=%h/.demo-helper/scripts/prime-speak.sh
+EnvironmentFile=%h/.demo-helper/.env
 Restart=on-failure
 
 [Install]

@@ -69,24 +69,15 @@ modules:
         - btop
         - tmux
         - python3-pip
-        - python3-pyyaml
         - nodejs
         - npm
 
-  # --- 3. Agent runtime (Hermes) — installer fetched at build time -------------
-  # TODO(phase 2): pin a version / vendor the installer instead of pulling latest.
-  - type: script
-    snippets:
-      - "curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL=/usr/local sh"
-
-  # --- 4. Store apps the agent + student workflow lean on ---------------------
   - type: default-flatpaks
     configurations:
       - notify: false
         scope: system
         install:
           - org.libreoffice.LibreOffice
-          - md.obsidian.Obsidian
           - org.zotero.Zotero
           - com.github.tchx84.Flatseal
 

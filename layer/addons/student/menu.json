@@ -4,7 +4,7 @@
       "id": "student", "label": "Study", "icon": "󰑴",
       "items": [
         {"id": "study.focus", "label": "Focus mode on/off", "hint": "Super+Alt+F · 25 min, notifications paused", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/addons/student/bin/prime-student focus toggle"},
-        {"id": "study.notes", "label": "Notes", "hint": "Super+Alt+N · Obsidian, in ~/Study/Notes", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open obsidian"},
+        {"id": "study.notes", "label": "Notes", "hint": "Super+Alt+N · Local Markdown in ~/Study/Notes", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/addons/student/bin/prime-student notes"},
         {"id": "study.tutor", "label": "Ask the tutor", "hint": "Super+Alt+T · explains step by step (AI add-on)", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/addons/student/bin/prime-student tutor"},
         {"id": "study.writer", "label": "Write a document", "hint": "LibreOffice Writer", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open libreoffice --writer"},
         {"id": "study.pdf", "label": "Annotate a PDF or handwrite", "hint": "Xournal++ · File → Annotate PDF", "kind": "run", "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-addon open xournalpp"},

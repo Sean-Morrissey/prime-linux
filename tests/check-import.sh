@@ -26,7 +26,8 @@ hypr_entry() { local d="${1:-$HOME/.config/hypr}"; if [ -f "$d/hyprland.lua" ]; 
 
 # the old desktop, and Prime installed for this account (the layer, nothing else yet)
 cp -a "$FIX" "$HOME"
-chmod 600 "$HOME/.hermes/.env"
+( umask 077; printf 'DEMO_API_KEY=sk-%s\\n' "$KEY" > "$HOME/.demo-helper/.env" )
+sed -i "s/synthetic-value/sk-$KEY/" "$HOME/.config/systemd/user/demo-helper-gateway.service"
 mkdir -p "$HOME/Pictures/Wallpapers" "$HOME/.local/share" "$HOME/.config/prime"
 cp "$L/wallpapers/prime-aurora.jpg" "$HOME/Pictures/Wallpapers/aurora.jpg"
 ln -s "$REPO" "$HOME/.local/share/prime-linux"
@@ -52,7 +53,7 @@ for r in roots:
             print(f"{rel} {oct(st.st_mode & 0o7777)} {what}")
 PY
 }
-SAVED=(.config/hypr .config/waybar .config/rofi .config/swaync .config/kitty .config/prime .config/systemd/user .hermes)
+SAVED=(.config/hypr .config/waybar .config/rofi .config/swaync .config/kitty .config/prime .config/systemd/user .demo-helper)
 tree "${SAVED[@]}" > "$T/before.txt"
 find "$HOME" -printf '%P\n' | sort > "$T/all-before.txt"
 A="$HOME/.config/prime/addons.d/my-desktop"
@@ -77,17 +78,17 @@ ck "screens → monitors.conf"                    "grep -qx 'monitor = HDMI-A-2,
 ck "workspaces 1-5 / 6-10 per screen → hardware.conf" "[ \$(grep -cE '^workspace = ([1-5]), monitor:HDMI-A-2' $HOME/.config/hypr/hardware.conf) = 5 ] && [ \$(grep -cE '^workspace = ([6-9]|10), monitor:HDMI-A-1' $HOME/.config/hypr/hardware.conf) = 5 ]"
 ck "graphics env → hardware.conf"               "grep -qx 'env = MESA_VK_DEVICE_SELECT,1002:7590' $HOME/.config/hypr/hardware.conf && grep -q AMD_VULKAN_ICD $HOME/.config/hypr/hardware.conf"
 ck "window rules in today's format"             "grep -qxF 'windowrule = workspace 6 silent, match:class ^(discord)\$' $A/hypr.conf && grep -qxF 'windowrule = float on, match:class ^(prime-whiteboard)\$' $A/hypr.conf && ! grep -q windowrulev2 $A/hypr.conf"
-ck "own programs start; Prime's aren't doubled" "grep -q 'exec-once = ~/.hermes/scripts/hermes-daemon.sh' $A/hypr.conf && grep -q 'syncthing' $A/hypr.conf && ! grep -qE 'exec-once = .*(waybar|launch.sh|hyprpaper|swaync|nm-applet|cliphist|polkit)' $A/hypr.conf"
+ck "own programs start; Prime's aren't doubled" "grep -q 'exec-once = ~/.demo-helper/scripts/demo-helper-daemon.sh' $A/hypr.conf && grep -q 'syncthing' $A/hypr.conf && ! grep -qE 'exec-once = .*(waybar|launch.sh|hyprpaper|swaync|nm-applet|cliphist|polkit)' $A/hypr.conf"
 ck "keyboard layouts → keyboard.conf"           "grep -q 'kb_layout = us,de' $HOME/.config/hypr/keyboard.conf"
 ck "wallpaper + accent → theme.conf"            "grep -q 'WALL=.*Pictures/Wallpapers/aurora.jpg' $HOME/.config/prime/theme.conf && grep -qx 'ACCENT=a78bfa' $HOME/.config/prime/theme.conf && grep -q a78bfa $HOME/.config/prime/theme/colors.css"
-ck "bar: your items, not Prime's or unused ones" "jq -e '.modules | has(\"custom/hermes\") and has(\"custom/speak\") and has(\"temperature\") and (has(\"custom/gpu\") | not) and (has(\"pulseaudio\") | not) and (has(\"custom/apple-menu\") | not)' $A/waybar-top.json && jq -e '.modules | has(\"custom/whiteboard\") and has(\"custom/ledger\") and has(\"custom/weather\")' $A/waybar-side.json"
-ck "bar: their styles, not the old bar's"       "grep -q '#custom-hermes' $A/waybar.css && grep -q '#custom-whiteboard' $A/waybar.css && grep -q '@define-color pill' $A/waybar.css && ! grep -qE 'window#waybar|@define-color unused|#clock' $A/waybar.css"
+ck "bar: your items, not Prime's or unused ones" "jq -e '.modules | has(\"custom/demo-helper\") and has(\"custom/speak\") and has(\"temperature\") and (has(\"custom/gpu\") | not) and (has(\"pulseaudio\") | not) and (has(\"custom/apple-menu\") | not)' $A/waybar-top.json && jq -e '.modules | has(\"custom/whiteboard\") and has(\"custom/ledger\") and has(\"custom/weather\")' $A/waybar-side.json"
+ck "bar: their styles, not the old bar's"       "grep -q '#custom-demo-helper' $A/waybar.css && grep -q '#custom-whiteboard' $A/waybar.css && grep -q '@define-color pill' $A/waybar.css && ! grep -qE 'window#waybar|@define-color unused|#clock' $A/waybar.css"
 ck "the bar builds with them"                   "python3 $L/bin/prime-bar --print top | jq -e '.\"modules-right\" | index(\"custom/speak\")' && python3 $L/bin/prime-bar --print side | jq -e '.\"modules-left\" | index(\"custom/whiteboard\")'"
 ck "services managed by the add-on"             "[ -f $A/systemd/prime-speak.service ] && [ -f $A/systemd/prime-whiteboard.service ] && grep -q 'UNITS=\"prime-speak.service prime-whiteboard.service\"' $A/addon.conf && [ \"\$(readlink $HOME/.config/systemd/user/prime-speak.service)\" = $A/systemd/prime-speak.service ]"
-ck "a service holding a key is left alone"      "[ ! -e $A/systemd/hermes-gateway.service ] && [ ! -L $HOME/.config/systemd/user/hermes-gateway.service ] && grep -q 'hermes-gateway.service' $A/import-report.txt"
+ck "a service holding a key is left alone"      "[ ! -e $A/systemd/demo-helper-gateway.service ] && [ ! -L $HOME/.config/systemd/user/demo-helper-gateway.service ] && grep -q 'demo-helper-gateway.service' $A/import-report.txt"
 ck "no secret copied anywhere Prime wrote"      "! grep -rq $KEY $A $HOME/.config/hypr/monitors.conf $HOME/.config/hypr/hardware.conf $HOME/.config/hypr/keyboard.conf $HOME/.config/hypr/hyprland.conf $HOME/.config/prime/theme.conf $HOME/.config/prime/theme $HOME/.config/hypr/addons.conf"
-ck "the old .env stays where it was, untouched" "[ \$(stat -c %a $HOME/.hermes/.env) = 600 ] && ! find $HOME/.config -name .env | grep -q ."
-ck "nothing deleted: old files renamed or kept" "[ -f $HOME/.config/hypr/hyprland.conf.before-prime ] && [ -f $HOME/.config/hypr/conf/keybinds.conf ] && [ -f $HOME/.config/waybar/config ] && [ -f $HOME/.hermes/scripts/ptt.sh ]"
+ck "the old .env stays where it was, untouched" "[ \$(stat -c %a $HOME/.demo-helper/.env) = 600 ] && ! find $HOME/.config -name .env | grep -q ."
+ck "nothing deleted: old files renamed or kept" "[ -f $HOME/.config/hypr/hyprland.conf.before-prime ] && [ -f $HOME/.config/hypr/conf/keybinds.conf ] && [ -f $HOME/.config/waybar/config ] && [ -f $HOME/.demo-helper/scripts/ptt.sh ]"
 ck "the settings file is Prime's now"           "grep -q prime-linux $HOME/.config/hypr/hyprland.conf"
 ck "Super+/ lists your shortcuts"               "$L/bin/prime-keys --list | grep -q 'Super + F1 .*Open Steam'"
 ck "a second apply is refused until undone"     "! $L/bin/prime-import --apply --yes"

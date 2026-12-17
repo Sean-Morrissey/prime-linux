@@ -66,7 +66,7 @@ if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND
         --undo)  exec "$BIN/prime-panel" --title "Undo an update" -- "$0" "$@" ;;
         --check) exec "$BIN/prime-panel" --title "What's waiting to update" -- "$0" "$@" ;;
         *)       exec "$BIN/prime-panel" --title "Update everything" \
-                     --subtitle "Prime, the system and your apps. A snapshot is taken first, so this can be undone." -- "$0" "$@" ;;
+                     --subtitle "Update Prime, the system and your apps. Review the safety checks below." -- "$0" "$@" ;;
     esac
 fi
 if [ -n "${PRIME_PANEL:-}" ]; then
@@ -136,6 +136,26 @@ trap 'printf "\n  Stopped. The system part (if it had started) finishes by itsel
 case "${1:-}" in
   --check) exec "$ENGINE" check ;;
   --undo)
+    if [ -n "${PRIME_PANEL:-}" ]; then
+      state="${PRIME_UPDATES_STATE:-$STATE}"
+      if [ -e "$state/recovery-required" ]; then
+        warn "Do not restart. The last update needs repair."
+        note "Try Settings → Updates → Update everything once. If it fails, ask for help before restarting."
+        exit 0
+      fi
+      mount_info="$(findmnt -no FSTYPE,OPTIONS / 2>/dev/null)"
+      case "$mount_info" in
+        *subvol=*".snapshots/"*) warn "You’re already running a saved system. Ask for help before making it permanent."; exit 0 ;;
+        "btrfs "*) ;;
+        *) warn "Prime couldn’t confirm this computer supports system recovery."; exit 0 ;;
+      esac
+      id="$(cat "$state/snapshot-last" 2>/dev/null)"
+      if ! [[ "$id" =~ ^[1-9][0-9]*$ ]]; then
+        warn "No recovery point is recorded for the last update."
+        exit 0
+      fi
+      exec "$BIN/prime-snapshots" --review "$id"
+    fi
     "$ENGINE" undo
     if findmnt -no OPTIONS / 2>/dev/null | grep -q 'subvol=[^,]*\.snapshots/[0-9]' && command -v limine-snapper-restore >/dev/null; then
       confirm "Make this snapshot the permanent system now?" n && { sudo limine-snapper-restore; exit $?; }
@@ -162,14 +182,18 @@ else
   # Fetch, check, then move: on the stable channel the new version must be a release
   # signed by a key THIS computer already trusts (prime-release-verify), so nobody who
   # gets push access to the branch — or sits between here and GitHub — can ship code.
+  channel="$(git -C "$REPO" symbolic-ref --short -q HEAD || echo detached)"
+  if [[ "$channel" != stable && "$channel" != stable-managed && "${PRIME_REQUIRE_SIGNED:-0}" != 1 ]]; then
+      note "This computer follows Prime's test channel ($channel), so Prime's own updates aren't checked for a signature."
+  fi
   if pull_err="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false timeout 120 \
                  git -C "$REPO" fetch --quiet --tags 2>&1 </dev/null)"; then
       target="$(git -C "$REPO" rev-parse --verify -q '@{upstream}' 2>/dev/null || true)"
       if [ -z "$target" ]; then
           warn "couldn't update Prime Linux itself: this copy doesn't follow a release channel — carrying on"
       elif ! verdict="$("$BIN/prime-release-verify" "$REPO" "$target" 2>&1)"; then
-          warn "didn't install the new Prime Linux: it isn't signed by Prime's release key. Your computer is unchanged."
-          warn "(${verdict}) If this keeps happening, use Get help in Settings → About & Help."
+          stop "Prime couldn't verify this release. Nothing was installed." \
+               "Try again later. If this keeps happening, use Get help in Settings → About & Help." "$verdict"
       elif ! git -C "$REPO" merge-base HEAD "$target" >/dev/null 2>&1 \
            && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] \
            && [ "$(git -C "$REPO" log -1 --format=%ct "$target")" -gt "$(git -C "$REPO" log -1 --format=%ct HEAD)" ]; then
@@ -177,7 +201,7 @@ else
           # fast-forward can never get there, so this copy would stay on the old
           # version for good. Nothing here is edited, and the new one is newer: move.
           if git -C "$REPO" reset --quiet --keep "$target" 2>/dev/null; then
-              ok "updated (Prime Linux's history was restarted on GitHub; this copy now follows the new one)"
+              ok "updated (Prime Linux's history was restarted on GitHub. This copy started afresh from the newer version.)"
               exec env PRIME_UPDATE_PHASE2=1 "$0" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
           else
               # Not "files were edited": this branch is only reached with a clean
@@ -267,14 +291,14 @@ if [ "$ONLY_PRIME" = 0 ]; then
   case "$result" in
     ok)        ok "system up to date" ;;
     attention) warn "system updated — see the ! lines above (nothing urgent)" ;;
-    skipped)   stop "The system wasn't updated this time." "The reason is just above. Nothing was changed — try again later." ;;
-    failed)    stop "The system update didn't go through." "The reason is just above. Your computer is exactly as it was." \
+    skipped)   stop "The system wasn't updated this time." "Check the reason above before trying again." ;;
+    failed)    stop "The system update didn't go through." "Check the reason above before trying again." \
                     "If it keeps happening: Settings → Updates, or ask for help with the log in $STATE." ;;
-    broken)    stop "The system update stopped part-way." \
-                    "Your computer still works. Please don't restart it yet." \
+    broken)    stop "The system needs repair." \
+                    "Do not restart yet. Automatic system updates are paused." \
                     "Run Update everything once more — it usually finishes the job." \
-                    "If that doesn't help:  prime-update --undo  shows the safe way back to before the update." ;;
-    *)         stop "The updater stopped unexpectedly." "Nothing should have changed. Details: sudo journalctl -n 50" ;;
+                    "If that fails, open Settings → Updates → Undo the last update for recovery steps." ;;
+    *)         stop "The updater stopped unexpectedly." "Check Settings → Updates before restarting." ;;
   esac
 
   # the login screen offers "Prime" (the install script leaves it saying Hyprland)
@@ -327,7 +351,7 @@ for d in "$LAYER"/applications/*.desktop; do
     sed "s|@LAYER@|$LAYER|g" "$d" > "$HOME/.local/share/applications/$(basename "$d")"
 done
 systemctl --user daemon-reload 2>/dev/null
-"$BIN/prime-migrate" || warn "some one-time upgrade steps will retry at the next update"
+"$BIN/prime-migrate" || stop "Desktop setup is incomplete." "Run Update everything again before signing out."
 "$BIN/prime-addon" --relink >/dev/null 2>&1
 "$BIN/prime-theme" --apply >/dev/null 2>&1
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
@@ -354,5 +378,5 @@ if [ -n "${PRIME_PANEL:-}" ]; then
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
     printf '\n%sDone.%s %s\n' "$B" "$R" "$after"
-    echo "If anything looks wrong: Super+H checks and repairs the desktop; prime-update --undo goes back."
+    echo "Use Super+H to check and repair the desktop. For a Prime regression, install a newer signed fix."
 fi

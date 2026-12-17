@@ -42,7 +42,7 @@ prime_desktop() {
                 --home "$home" --user "$user" --monitors "" \
                 --study-dir "$home/Documents" --study-platform "" --wallpaper "$repo/layer/wallpapers/prime-emblem.jpg" \
                 --audio-sink "" --gpu-env ""; then
-            chown -R "$user:" "$home/.config" "$home/.hermes" 2>/dev/null
+            chown -R "$user:" "$home/.config" 2>/dev/null
             echo "prime: Prime desktop seeded for $user"
         else
             echo "prime: could not seed the Prime desktop for $user" >&2

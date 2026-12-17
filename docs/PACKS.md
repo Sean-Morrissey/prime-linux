@@ -29,16 +29,15 @@ lost. It lists them, with the exact command to remove them too.
 
 | You get | Details |
 |---|---|
-| Steam with Proton | Switches on 32-bit software ("multilib") first if needed, with a backup of `/etc/pacman.conf`. Installs the right 32- and 64-bit Vulkan driver for your graphics card in the same step (AMD, Intel, NVIDIA, or NVIDIA's open driver). |
+| Gaming libraries | Switches on 32-bit software ("multilib") first if needed, with a backup of `/etc/pacman.conf`. Installs the right 32- and 64-bit Vulkan driver for your graphics card in the same step (AMD, Intel, NVIDIA, or NVIDIA's open driver). |
 | Proton-CachyOS | On CachyOS: `proton-cachyos-slr`, `cachyos-gaming-meta` (Wine, winetricks, protontricks, umu) and ProtonUp-Qt. Skipped automatically on plain Arch. |
 | Heroic, Lutris | From Flathub. Heroic: Epic, GOG, Amazon. Lutris: everything else. |
 | GameMode | Installed, and you're added to the `gamemode` group (not an admin group). Per game: Launch Options `gamemoderun %command%`. |
 | FPS overlay (MangoHud) | Loaded into games but hidden. `Super+Alt+H` shows it for the next game; `Right Shift+F12` inside a game. Settings in `~/.config/MangoHud/MangoHud.conf` (written once, then yours). |
 | Performance mode | `Super+Alt+P` switches the power profile to *performance* and back to what it was. A speedometer shows in the bar while it's on (click to switch off). Uses power-profiles-daemon (or tuned-ppd). |
 | Window rules | Tearing allowed for games (lowest input lag), FreeSync/G-Sync in fullscreen, direct scanout, Wine/`.exe` games never trigger the lock screen, Steam's small windows float, Big Picture is fullscreen. Prime's defaults already make Steam games fullscreen and lock-proof. |
-| Controllers | Xbox/PlayStation/Switch/Steam pads via Steam's device rules (`steam-devices`). |
 
-Menu: Steam · Heroic · Lutris · Performance mode · FPS overlay · Proton versions · Gaming tips · Check my gaming setup.
+Menu: Heroic · Lutris · Performance mode · FPS overlay · Proton versions · Gaming tips · Check my gaming setup.
 
 ### Coding — `Super+Alt+C`
 
@@ -65,7 +64,7 @@ Menu: Steam · Heroic · Lutris · Performance mode · FPS overlay · Proton ver
 
 | You get | Details |
 |---|---|
-| Notes | Obsidian (official repos), opening a vault in `~/Study/Notes` the first time. `Super+Alt+N`. |
+| Notes | Super+Alt+N opens a daily Markdown note under ~/Study/Notes. |
 | Citations | Zotero from Flathub. |
 | Office | LibreOffice with English spell-check; if your system language isn't English, its spell-check and LibreOffice language pack are added. |
 | PDFs | Xournal++ to annotate PDFs and handwrite; PDF Arranger to merge, split and reorder. |
@@ -86,50 +85,13 @@ layer/addons/<name>/
   waybar-top.json     bar modules to insert: {"insert": {"modules-right": {"after": "...", "modules": [...]}}, "modules": {...}}
   waybar.css          styles for those modules (only @accent comes from the theme)
   elements.json       right-click menu rows (see layer/addons/ai)
-  do.json             extra plain-words requests for prime-do (below)
   *.desktop           app-list entries; @LAYER@ is replaced with the install path
 ```
-
-### do.json — widening what Prime does without AI
-
-`prime-do` is the no-AI half of Prime: a fixed list of requests matched by their
-words, which Spotlight shows under **Do it** and the Ask box runs before it ever
-reaches a model. An add-on widens that list with a `do.json`:
-
-```json
-{"commands": [
-  {"id":    "vault",
-   "title": "Open the notes vault",
-   "words": [["vault", "obsidian", "notes"], ["open", "show"]],
-   "not":   ["close"],
-   "cmd":   ["obsidian"],
-   "says":  "Opening your vault"}
-]}
-```
-
-`words` is the groups of synonyms that must **all** be present — the same rule as
-the built-ins, so a score of 1.0 still means every word was understood and the
-request becomes the Top Hit. A multi-word synonym (`"do not disturb"`) counts
-when the phrase appears. Omit `says` for anything that opens a window of its
-own: `prime-do` then detaches instead of waiting for it to exit.
-
-Only **enabled** add-ons are read, so switching one off takes its requests with
-it. Ids become `<add-on>:<id>`, and a built-in always wins a tie, so an add-on
-can neither replace nor outrank `wifi-off`. `cmd` must be a list — a plain
-string would invite a shell, and nothing here needs one. Anything malformed is
-skipped rather than raised: Spotlight runs `prime-do` on every keystroke, so one
-bad file must never take the search box down with it.
-
-This is the supported way to add requests. Editing the list inside
-`layer/bin/prime-do` by hand leaves the checkout dirty and makes `prime-update`
-fail its fast-forward merge; a personal `do.json` in
-`~/.config/prime/addons.d/<name>/` is never shipped and never touched by an
-update.
 
 ### Personal add-ons
 
 The same folder shape works in **`~/.config/prime/addons.d/<name>/`**: your own
-shortcuts, bar items, menu rows, right-click rows, Spotlight snip actions and
+shortcuts, bar items, menu rows, right-click rows, Prime Search snip actions and
 background services, kept apart from Prime's. They are never shipped and never
 touched by `prime-update`; `prime-addon list` shows them marked *(personal)*, and
 `prime-addon enable/disable/check <name>` work on them like on any other. A

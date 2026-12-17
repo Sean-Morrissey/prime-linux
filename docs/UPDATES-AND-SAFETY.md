@@ -13,9 +13,21 @@ beginner undoes an update, and which safety defaults it sets. Status 2026-10-01.
   fixes**, **Off** — plus update hours, pause for a week, update now, undo.
 - **Update everything** (`prime-update`): five numbered steps, every failure says
   what happened, whether anything changed, and what to do next.
-- **Undo the last update** (`prime-update --undo`): where the safe copy is and the
-  exact steps for *this* computer's boot menu. If the computer was started from a
-  snapshot, it says so and offers to make it permanent.
+- **Undo the last update** in Settings checks the saved number against the
+  system snapshot list. If an update needs repair, follow the warning before
+  restarting. Prime compares installed kernel versions and image hashes with
+  the snapshot. If they differ or cannot be read, it withholds the shortcut.
+  Prime also checks the startup file fingerprint recorded before installation.
+  Older snapshots without this record do not offer graphical restore.
+  Back up recent files first. **Open Btrfs Assistant** opens the app without
+  restoring anything. The app asks separately for permission to manage snapshots. Under **Snapper → Browse/Restore**,
+  select the system target (`@` on a standard CachyOS layout). If you are
+  unsure which target is correct, stop. Select the saved row and click
+  **Unlock** if necessary. Check both the number and the complete
+  “Prime: before update” date and time before choosing **Restore**.
+  If either differs, stop. The terminal command `prime-update --undo` also
+  provides boot menu instructions and a Limine option when already running
+  from a snapshot.
 
 ## Pieces
 
@@ -39,13 +51,21 @@ password) when the layer changes (`install-system.sh needs-update`).
 1. **Ready?** pacman lock free (waits for another installer; removes a lock left by
    a crash only when no package tool is running), ≥ `MIN_FREE_GB` on `/`, ≥ 120 MB
    on the boot partition (a kernel that doesn't fit = a computer that doesn't start).
-2. **Check:** `pacman -Sy`; mirror errors → `cachyos-rate-mirrors` (or reflector), retry.
-3. **Keyring first:** `archlinux-keyring` / `cachyos-keyring` on their own, so the
-   rest doesn't fail signature checks.
-4. **Download everything** (`pacman -Suw`) **before installing anything** — a dropped
-   connection can't leave a half-updated system. Failure → "nothing was changed".
-5. **Snapshot** (`snapper -c root create`, labelled *Prime: before update*, important).
-   Can't take one although the disk supports it → refuse.
+2. **Snapshot** before refreshing package databases or changing signing keys.
+   Nightly system updates stop before package refresh unless Snapper returns a positive snapshot number
+   and Prime can fingerprint startup files. The check covers EFI executables, kernel
+   and initial RAM disk images, microcode and configuration files in `/boot` and
+   `/efi` when present. It requires an EFI executable and a kernel with an initial
+   RAM disk, or a unified kernel image under `EFI/Linux`. Legacy BIOS and
+   unrecognized layouts need manual updates. A matching fingerprint detects
+   changes to the covered files but cannot guarantee that a machine will start.
+   Prime only replaces the recorded recovery point when an install is pending.
+   Manual runs honor `SNAPSHOTS=auto|require|off`. A failed snapshot attempt stops either mode.
+   Even a failed download or an empty manual check can leave a snapshot.
+3. **Check** with `pacman -Sy` and retry mirror failures.
+4. **Update signing keys** separately when needed (`archlinux-keyring` or `cachyos-keyring`).
+5. **Download packages** with `pacman -Suw`. A failed download stops the full upgrade.
+   Signing keys may already have changed.
 6. **Install** from the cache (`pacman -Su`) under `systemd-inhibit` (no shutdown,
    sleep or lid-close). Runs in its own session with HUP/INT/PIPE ignored, so closing
    the window or Ctrl+C can't interrupt it. The service never SIGKILLs (`SendSIGKILL=no`).
@@ -59,8 +79,29 @@ password) when the layer changes (`install-system.sh needs-update`).
 9. **Report:** `/var/lib/prime-linux/updates/last-run.json` (readable by everyone, no
    secrets), `history.log`, the full pacman log of the run (newest 7 kept).
 
-It **never reboots**. Rolling back a running Arch system in place is how machines get
-bricked, so recovery is booting the snapshot (below), guided in plain words.
+## When the system needs repair
+
+Prime never reboots automatically. A failed package repair or startup-image rebuild
+requires attention. On the standard kernel layout Prime checks for nonempty kernel
+and startup files after rebuilding. This check does not establish bootability.
+Systems with the Limine hook use their own image layout and rely on the rebuild result.
+
+A broken run records `recovery-required` in the updater state directory, keeps the
+original snapshot number if available, and suppresses restart advice. The hourly
+cycle exits with code 5 so the service reports a failure. Unattended installs stay
+paused even if someone changes the schedule or clears the ordinary failure count.
+
+Keep the machine running. Open **Settings → Updates → Undo the last update**.
+Check the recorded number against **System snapshots**. A recorded number alone
+cannot confirm that a snapshot still exists. Try **Update everything** once.
+A manual run that passes the health checks clears the pause. If the warning
+remains, get help before restarting. Keep a separate backup of personal files.
+
+For release testing, use a disposable CachyOS guest. Record the starting system
+version and a test document in a separate home subvolume. Run an update, match
+the saved number to the actual snapshot, then follow the bootloader instructions
+below. Verify the earlier version and test document after restoring and again
+after a normal boot. Repeat for each supported bootloader.
 
 ## The nightly decision (`cycle`, hourly timer)
 

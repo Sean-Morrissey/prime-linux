@@ -65,6 +65,23 @@ stale_files() { # prints destinations whose installed copy differs from the laye
   done
 }
 
+# hyprpm cannot prompt for administrator access from a background login hook.
+# Prepare only a new, private account directory under a root-controlled parent.
+prepare_plugin_cache() {
+  local base=/var/cache/hyprpm user="$USER_NAME" uid gid
+  [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1
+  uid=$(id -u "$user") && gid=$(id -g "$user") || return 1
+  if [ ! -e "$base" ]; then mkdir -m 755 -- "$base" || return 1; fi
+  [ ! -L "$base" ] && [ -d "$base" ] || return 1
+  if [ -e "$base/$user" ] || [ -L "$base/$user" ]; then
+    # Never change ownership or permissions of existing caches.
+    [ ! -L "$base/$user" ] && [ -d "$base/$user" ] && [ "$(stat -c %u "$base/$user")" = "$uid" ]
+    return
+  fi
+  [[ "$(stat -c %u:%a "$base")" =~ ^0:7[05][05]$ ]] || return 1
+  mkdir -m 700 -- "$base/$user" && chown -h "$uid:$gid" "$base/$user"
+}
+
 install_all() {
   need_root
   local f src dst mode changed=0
@@ -84,6 +101,10 @@ install_all() {
   done
   mv -f "$MANIFEST.new" "$MANIFEST"
   say "updater, nightly service and pacman hook in place"
+
+  if [ -z "$ROOT" ] && [ -n "$USER_NAME" ] && command -v hyprpm >/dev/null; then
+    prepare_plugin_cache || say "Cannot prepare the existing title-bar cache. Check its ownership."
+  fi
 
   # settings: created once, then they belong to the person
   local conf="$ROOT/etc/prime/updates.conf"

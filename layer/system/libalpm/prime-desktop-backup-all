@@ -18,7 +18,7 @@
 set -u
 KEEP=20
 PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .config/kitty
-       .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays)
+       .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays .cache/nwg-dock-pinned)
 
 # shellcheck disable=SC2016  # runs in the user's shell, expanded there
 SAVE='cd "$HOME" 2>/dev/null || exit 0

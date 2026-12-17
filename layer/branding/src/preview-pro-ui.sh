@@ -64,7 +64,7 @@ for f in "Documents/History essay.docx" "Documents/Budget 2026.ods" "Pictures/Mo
 stage() {  # stage <card.png> <out.png> — the card on a blurred wallpaper
     local cw ch; [ -s "$1" ] || { echo "  not rendered: $(basename "$2")" >&2; return 1; }
     read -r cw ch < <(identify -format '%w %h' "$1")
-    $IM "$L/wallpapers/prime-tide.jpg" -resize "$((cw + 160))x$((ch + 140))^" -gravity center \
+    "$IM" "$L/wallpapers/prime-tide.jpg" -resize "$((cw + 160))x$((ch + 140))^" -gravity center \
         -extent "$((cw + 160))x$((ch + 140))" -blur 0x18 -brightness-contrast -20x0 \
         "$1" -gravity center -composite "$2" && echo "$2"
 }
@@ -79,7 +79,7 @@ stage() {  # stage <card.png> <out.png> — the card on a blurred wallpaper
 shoot() {  # shoot <out.png> <command…>
     local out="$1"; shift
     "${XV[@]}" bash -c '"$@" & r=$!; sleep 3; import -window root "'"$T/shot.png"'"; kill $r; pkill -x rofi; wait' _ "$@" >/dev/null 2>&1
-    $IM "$T/shot.png" -trim +repage "$T/shot-t.png" 2>/dev/null && stage "$T/shot-t.png" "$out"
+    "$IM" "$T/shot.png" -trim +repage "$T/shot-t.png" 2>/dev/null && stage "$T/shot-t.png" "$out"
 }
 echo '{"text":"1"}' > "$XDG_RUNTIME_DIR/waybar-updates.json"
 shoot "$OUT/prime-menu.png" bash "$L/bin/prime-menu"
@@ -132,5 +132,5 @@ body{{margin:0;background:#16161c;color:#d8d8de;font:15px/1.12 'JetBrainsMono Ne
 PYEOF
     "$CHROMIUM" --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=760,540 \
         --screenshot="$T/greeting.png" "file://$T/greeting.html" >/dev/null 2>&1
-    $IM "$T/greeting.png" -trim +repage -bordercolor '#16161c' -border 18 "$OUT/terminal-greeting.png" && echo "$OUT/terminal-greeting.png"
+    "$IM" "$T/greeting.png" -trim +repage -bordercolor '#16161c' -border 18 "$OUT/terminal-greeting.png" && echo "$OUT/terminal-greeting.png"
 fi

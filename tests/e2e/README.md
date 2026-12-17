@@ -66,7 +66,7 @@ These encode incidents that actually happened, so they cannot silently return:
 - **shipped tree clean** — `~/.local/share/prime-linux` is a git checkout that
   `prime-update` overwrites; a dirty tree means local fixes vanish at the next
   update. User changes belong in `~/.config/prime/`.
-- **no portability leaks** — shipped JSON must not contain `/home/sean/`,
+- **no portability leaks** — shipped JSON must not contain `/home/example-user/`,
   `card1`, or this machine's GPU model.
 - **plugin version gate** — the stamped Hyprland commit must match the running
   one and `prime-hyprpm-watch.timer` must be active, or a mid-session Hyprland

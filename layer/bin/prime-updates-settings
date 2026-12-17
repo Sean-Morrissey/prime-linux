@@ -23,16 +23,20 @@ when() { # epoch -> today 03:41 / yesterday 03:41 / Mon 28 Sep
 last_field() { jq -r "$1 // empty" "$STATE/last-run.json" 2>/dev/null; }
 
 status_line() {
+  if [ -e "$STATE/recovery-required" ]; then
+    echo "Automatic updates paused. Do not restart yet. Open Updates → Undo the last update."
+    return
+  fi
   [ -r "$STATE/last-run.json" ] || { echo "Last update: not yet — $("$BIN/prime-update-policy" get 2>/dev/null || echo automatic) updates"; return; }
   local t st n words
   t="$(last_field .time)"; st="$(last_field .status)"; n="$(last_field .updates)"
   case "$st" in
     ok)        words="${n:-0} update(s), all good" ;;
     attention) words="${n:-0} update(s), one thing to look at" ;;
-    broken)    words="didn't finish — open Update → Undo last update" ;;
+    broken)    words="Do not restart yet. Open Updates → Undo the last update" ;;
     *)         words="$(last_field .summary)" ;;
   esac
-  [ "$(last_field .restart)" = yes ] && words="$words · restart to finish"
+  [ "$st" != broken ] && [ "$(last_field .restart)" = yes ] && words="$words · restart to finish"
   echo "Last update: $(when "$t") — $words"
 }
 

@@ -16,6 +16,7 @@
 #   prime-theme --wallpaper         wallpaper only
 #   prime-theme --accent            accent only
 #   prime-theme --text              text size only
+#   prime-theme --desktop           start the desktop with the saved wallpaper
 #   prime-theme --set-wall <file>   set a wallpaper without asking
 #   prime-theme --set-accent <hex>  set an accent without asking (e.g. 60a5fa)
 #   prime-theme --set-text <size>   small | default | large | larger
@@ -125,6 +126,11 @@ generate() {
     [ "$MODE" = "light" ] && { scheme="prefer-light"; gtk_th="adw-gtk3"; }
     gsettings set org.gnome.desktop.interface font-name "Inter $(size 10)" 2>/dev/null || true
     gsettings set org.gnome.desktop.interface color-scheme "$scheme" 2>/dev/null || true
+    local cursor
+    cursor="$(sed -n 's/^\$prime_cursor_theme = //p' "$OUT/hyprland.conf")"
+    if [[ "$cursor" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+      gsettings set org.gnome.desktop.interface cursor-theme "$cursor" 2>/dev/null || true
+    fi
     gsettings set org.gnome.desktop.interface gtk-theme "$gtk_th" 2>/dev/null || true
     gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:' 2>/dev/null || true
   }
@@ -166,6 +172,9 @@ apply_wall() {
       hyprctl hyprpaper wallpaper "$m,$WALL" >/dev/null 2>&1
     done
     hyprctl hyprpaper unload unused >/dev/null 2>&1
+  fi
+  if pgrep -u "$UID" -x pcmanfm-qt >/dev/null; then
+    pcmanfm-qt --set-wallpaper "$WALL" --wallpaper-mode zoom
   fi
 }
 
@@ -370,6 +379,8 @@ pick_text() {
 }
 
 case "${1:-}" in
+  --desktop)    live || exit 0
+                exec pcmanfm-qt --desktop --set-wallpaper "$WALL" --wallpaper-mode zoom ;;
   --apply)      with_theme_lock regenerate ;;
   --studio-state) studio_state ;;
   --studio-apply)   [ "$#" -ge 4 ] && [ "$#" -le 6 ] && studio_apply "$2" "$3" "$4" "${5:-$MODE}" "${6:-$DENSITY}" ;;

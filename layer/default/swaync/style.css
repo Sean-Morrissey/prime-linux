@@ -191,3 +191,20 @@
     color: @ink_2;
     font-size: 0.9rem;
 }
+
+/* Quick Settings Grid & Sliders */
+.quick-settings {
+    background: @surface;
+    border-radius: 12px;
+    padding: 12px;
+    margin: 8px;
+}
+
+.quick-settings button {
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+
+.quick-settings slider {
+    margin: 4px 0;
+}

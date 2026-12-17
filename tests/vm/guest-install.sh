@@ -55,7 +55,10 @@ mount -o subvol=@home,compress=zstd "${DISK}2" /mnt/home
 mount "${DISK}1" /mnt/boot
 
 say "pacstrap (CachyOS repos from the live system's pacman.conf)"
-pacstrap -P /mnt base linux-cachyos mkinitcpio btrfs-progs dosfstools \
+# The live ISO can opt out of package trust for its own bootstrap.
+# Require signed packages both during pacstrap and in the installed guest.
+sed -E 's/^[[:space:]]*SigLevel[[:space:]]*=[[:space:]]*Optional[[:space:]]+TrustAll[[:space:]]*$/SigLevel = Required DatabaseOptional TrustedOnly/' /etc/pacman.conf > /root/prime/pacman.conf
+pacstrap -C /root/prime/pacman.conf -P /mnt base linux-cachyos mkinitcpio btrfs-progs dosfstools \
     cachyos-keyring cachyos-mirrorlist cachyos-v3-mirrorlist cachyos-v4-mirrorlist \
     networkmanager openssh sudo nano curl
 cp -a /etc/pacman.d/*mirrorlist* /mnt/etc/pacman.d/ 2>/dev/null || true

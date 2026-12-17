@@ -30,12 +30,17 @@ cat > "$FB/pacman" <<'EOF'
 echo "pacman $*" >> "$FAKE/calls"
 case "$1" in
   -Sy|-Syy) [ -e "$FAKE/fail_sync" ] && { echo "error: failed retrieving file 'core.db'"; exit 1; }; exit 0 ;;
-  -Qu)  cat "$FAKE/pending" 2>/dev/null; exit 0 ;;
+  -Qu)  [ ! -e "$FAKE/query_error" ] || { echo "cannot read database" >&2; exit 1; }
+        [ -s "$FAKE/pending" ] || exit 1
+        cat "$FAKE/pending"; exit 0 ;;
   -Suw) [ -e "$FAKE/fail_download" ] && { echo "error: failed retrieving file 'x.pkg.tar.zst' : Operation too slow"; exit 1; }; exit 0 ;;
   -Su)
     if [ -e "$FAKE/fail_install" ]; then
       [ -e "$FAKE/partial" ] && { echo half >> "$FAKE/installed"; rm -f "$FAKE/fail_install"; }
       echo "error: failed to commit transaction"; exit 1
+    fi
+    if [ -e "$FAKE/lose-initrd" ]; then
+      : > "$PRIME_BOOT_DIR/initramfs-linux-cachyos.img"
     fi
     ts="$(date '+%Y-%m-%dT%H:%M:%S%z')"
     while read -r p v; do echo "[$ts] [ALPM] upgraded $p ($v -> 2)" >> "$FAKE/pacman.log"; done < "$FAKE/pending"
@@ -49,7 +54,13 @@ esac
 exit 0
 EOF
 chmod +x "$FB/pacman"
-fake snapper 'echo 42'
+fake pacman-conf 'case "$1" in
+  --repo-list) printf "core\ncachyos\n" ;;
+  SigLevel) printf "PackageRequired\nPackageTrustedOnly\nDatabaseOptional\n" ;;
+  -r) if [ "$2" = cachyos ] && [ -f "$FAKE/policy" ]; then cat "$FAKE/policy"; fi ;;
+esac'
+fake snapper 'if [ "${3:-}" = --jsonout ]; then cat "$FAKE/saved.json"; exit; fi
+[ ! -e "$FAKE/fail_snap" ] || exit 1; if [ -e "$FAKE/bad_snap" ]; then echo invalid; else echo 42; fi'
 fake systemctl '[ "${1:-}" = --failed ] && { cat "$FAKE/failed" 2>/dev/null; exit 0; }; exit 1'
 fake runuser 'shift 3; exec "$@"'
 fake paru 'cat "$FAKE/aur" 2>/dev/null'
@@ -61,6 +72,9 @@ world() { # world <name> — a fresh fake computer, updates waiting
   printf 'archlinux-keyring 1\nlinux-cachyos 7.0\nfirefox 140\n' > "$FAKE/pending"
   printf 'base 1\n' > "$FAKE/installed"; printf 'snap-pac\n' > "$FAKE/pkgs"; : > "$FAKE/pacman.log"
   echo linux-cachyos > "$W/modules/7.0-cachyos/pkgbase"
+  mkdir -p "$W/boot/EFI/BOOT"
+  echo loader > "$W/boot/EFI/BOOT/BOOTX64.EFI"
+  echo config > "$W/boot/limine.conf"
   echo k > "$W/boot/vmlinuz-linux-cachyos"; echo i > "$W/boot/initramfs-linux-cachyos.img"
   cp "$LAYER/system/updates/updates.conf" "$W/updates.conf"
   echo $((NOW - 3 * 86400)) > "$W/state/installed-at"
@@ -92,7 +106,7 @@ world night; eng cycle
 check "cycle exits cleanly" 0 "$rc"
 check "packages installed once" 1 "$(installed)"
 order="$(grep -oE 'pacman -Sy |pacman -S --needed|pacman -Suw|snapper|pacman -Su --needed' "$FAKE/calls" | tr '\n' ',' )"
-check "order: sync, snapshot, keyring, download, install" "pacman -Sy ,snapper,pacman -S --needed,pacman -Suw,pacman -Su --needed," "$order"
+check "order: snapshot, sync, keyring, download, install" "snapper,pacman -Sy ,pacman -S --needed,pacman -Suw,pacman -Su --needed," "$order"
 has "keyring packages updated on their own first" "pacman -S --needed .*archlinux-keyring" "$FAKE/calls"
 check "result recorded" ok "$(status_of)"
 has "restart advised (new kernel)" '"restart": "yes"' "$W/state/last-run.json"
@@ -101,13 +115,72 @@ has "pop-up held for quiet hours (4am)" "held for quiet hours" "$W/state/history
 eng cycle
 check "second run the same night does nothing (once a day)" 1 "$(installed)"
 
-section "No packages pending still runs the health checks"
-world current; : > "$FAKE/pending"; printf 'existing-failure.service\n' > "$FAKE/failed"; eng apply --manual
-check "up-to-date run exits cleanly" 0 "$rc"
-check "up-to-date run installs no packages" 0 "$(installed)"
-check "up-to-date run records success" ok "$(status_of)"
-has "compares existing failed services without reporting them as new" "no services stopped working" "$W/out"
-hasnt "does not restart an existing failed service" "systemctl restart existing-failure.service" "$FAKE/calls"
+echo '{"root":[{"number":42,"type":"single","description":"Prime: before update 2026-12-16 10:30"}]}' > "$FAKE/saved.json"
+echo kernel > "$W/modules/7.0-cachyos/vmlinuz"
+cp -r "$W/modules" "$W/state/test-saved-modules"
+eng verify-recovery 42
+check "unchanged startup files allow review" 0 "$rc"
+has "verified snapshot time" "2026-12-16 10:30" "$W/out"
+echo other > "$W/modules/7.0-cachyos/vmlinuz"
+eng verify-recovery 42
+check "different kernel image blocks restore" 3 "$rc"
+echo kernel > "$W/modules/7.0-cachyos/vmlinuz"
+mv "$W/modules/7.0-cachyos" "$W/modules/6"
+eng verify-recovery 42
+check "different kernel version blocks restore" 3 "$rc"
+mv "$W/modules/6" "$W/modules/7.0-cachyos"
+mv "$W/modules/7.0-cachyos/vmlinuz" "$W/img"
+eng verify-recovery 42
+check "empty kernel inventory blocks restore" 3 "$rc"
+mv "$W/img" "$W/modules/7.0-cachyos/vmlinuz"
+sed -i 's/before update/other/' "$FAKE/saved.json"
+eng verify-recovery 42
+check "other snapshot descriptions blocked" 3 "$rc"
+sed -i 's/other/before update/' "$FAKE/saved.json"
+eng verify-recovery 43
+check "unrelated snapshot cannot borrow a boot record" 3 "$rc"
+for img in EFI/BOOT/BOOTX64.EFI limine.conf vmlinuz-linux-cachyos initramfs-linux-cachyos.img; do
+  mv "$W/boot/$img" "$W/original"
+  echo changed > "$W/boot/$img"
+  eng verify-recovery 42
+  check "changed $img blocks recovery" 3 "$rc"
+  mv "$W/original" "$W/boot/$img"
+done
+mv "$W/boot/EFI" "$W/efi-hidden"
+eng verify-recovery 42
+check "missing EFI blocks recovery" 3 "$rc"
+mv "$W/efi-hidden" "$W/boot/EFI"
+touch "$W/db.lck"
+eng verify-recovery 42
+check "package transaction blocks recovery" 3 "$rc"
+rm "$W/db.lck"
+mv "$W/state/snapshot-boot" "$W/previous"
+eng verify-recovery 42
+check "old snapshot without boot checks blocks recovery" 3 "$rc"
+
+for scenario in unsupported disabled fail_snap bad_snap; do
+  world "$scenario"
+  case "$scenario" in
+    unsupported) fact root_fs=ext4 ;;
+    disabled) sed -i 's/^SNAPSHOTS=.*/SNAPSHOTS=off/' "$W/updates.conf" ;;
+    *) touch "$FAKE/$scenario" ;;
+  esac
+  eng cycle
+  check "$scenario stops nightly updates" failed "$(status_of)"
+  hasnt "$scenario blocks even sync and signing keys" "pacman -S" "$FAKE/calls"
+done
+world manual_nosnap; fact root_fs=ext4; eng apply --manual
+check "manual auto policy still supports other filesystems" 1 "$(installed)"
+
+for weak in PackageOptional PackageTrustAll; do
+  world "$weak"
+  printf '%s\n' "$weak" > "$FAKE/policy"
+  eng cycle
+  check "$weak blocks automatic updates" failed "$(status_of)"
+  hasnt "package trust checked before refresh" 'pacman -S' "$FAKE/calls"
+  eng apply --manual
+  check "$weak blocks manual installation" 1 "$rc"
+done
 
 section "3. update hours but someone is using the computer → waits"
 world busy; fact away_minutes=2; eng cycle
@@ -147,26 +220,18 @@ check "security, 2 security fixes waiting: full update" 1 "$(installed)"
 world sec-old; sed -i 's/^POLICY=.*/POLICY=security/' "$W/updates.conf"; echo $((NOW - 40 * 86400)) > "$W/state/last-success"; eng cycle
 check "security, 40 days since the last update: full update anyway" 1 "$(installed)"
 
-section "8. a download fails → nothing installed, no snapshot, mirrors refreshed, retried later"
-world dl; sed -i '/^archlinux-keyring /d' "$FAKE/pending"; touch "$FAKE/fail_download"; eng cycle
+section "8. a download fails → no full upgrade, mirrors refreshed, retried later"
+world dl; touch "$FAKE/fail_download"; eng cycle
 check "nothing installed" 0 "$(installed)"
-hasnt "no snapshot taken for nothing" "snapper" "$FAKE/calls"
+has "signing key changes have a snapshot" "snapper" "$FAKE/calls"
 has "faster mirrors picked" "cachyos-rate-mirrors" "$FAKE/calls"
-check "result: skipped" skipped "$(status_of)"
+check "result: skipped (download incomplete)" skipped "$(status_of)"
 check "not counted as a failure" "" "$(cat "$W/state/failcount" 2>/dev/null)"
-
-world key-download; touch "$FAKE/fail_download"; eng cycle
-has "keyring update is disclosed when downloads fail" "signing keys were already updated" "$W/out"
-fake snapper 'exit 1'
-world key-no-snapshot; eng cycle
-check "snapshot failure aborts the update" failed "$(status_of)"
-hasnt "snapshot failure prevents keyring installation" "pacman -S --needed" "$FAKE/calls"
-fake snapper 'echo 42'
 
 section "9. install fails before changing anything → failure counted; stops after FAIL_LIMIT"
 world inst; touch "$FAKE/fail_install"; eng cycle
 check "result: failed" failed "$(status_of)"; check "failure count 1" 1 "$(cat "$W/state/failcount")"
-has "plain words: remaining packages stayed unchanged" "stopped before changing the installed package set" "$W/state/last-run.json"
+has "accounts for signing key changes" "Signing keys may already have changed" "$W/state/last-run.json"
 echo 0 > "$W/state/last-attempt"; eng cycle; check "failure count 2" 2 "$(cat "$W/state/failcount")"
 echo 0 > "$W/state/last-attempt"; : > "$FAKE/calls"; eng cycle
 has "third night: stops and waits for a person" "waiting for a person" "$W/out"
@@ -178,9 +243,142 @@ check "retried and finished" ok "$(status_of)"
 check "install attempted twice" 2 "$(installed)"
 
 section "11. after the update: missing startup image is rebuilt"
-world initrd; sed -i 's/^-Su)/-Su)/' "$FB/pacman"; rm "$W/boot/initramfs-linux-cachyos.img"; eng cycle
+fake mkinitcpio 'case "$(cat "$FAKE/repair" 2>/dev/null)" in
+  fail) exit 1 ;;
+  empty) exit 0 ;;
+  *) echo rebuilt > "$PRIME_BOOT_DIR/initramfs-linux-cachyos.img" ;;
+esac'
+world missing_startup
+rm "$W/boot/initramfs-linux-cachyos.img"
+eng cycle
+check "no startup evidence blocks unattended installs" failed "$(status_of)"
+hasnt "startup check precedes sync and keyring" "pacman -S" "$FAKE/calls"
+eng apply --manual
+has "manual repair can rebuild missing image" "mkinitcpio -P" "$FAKE/calls"
+has "no graphical restore for unverified startup" "42 unavailable" "$W/state/snapshot-boot"
+
+world initrd; touch "$FAKE/lose-initrd"; eng cycle
 has "mkinitcpio -P run" "mkinitcpio -P" "$FAKE/calls"
 check "machine reported fine after the repair" ok "$(status_of)"
+
+for repair in fail empty; do
+  world "repair-$repair"
+  echo "$repair" > "$FAKE/repair"
+  touch "$FAKE/lose-initrd"
+  eng cycle
+  check "$repair rebuild fails the service" 5 "$rc"
+  check "$repair rebuild requires recovery" broken "$(status_of)"
+  has "no restart recommendation" '"restart": "no"' "$W/state/last-run.json"
+  has "recovery message despite quiet hours" 'NOTIFY\[critical\].*#42' "$W/state/notifications.test"
+  echo 0 > "$W/state/last-attempt"; : > "$FAKE/calls"
+  eng cycle
+  hasnt "unattended retry cannot replace the restore point" "pacman -S" "$FAKE/calls"
+  eng undo
+  has "recovery points to the original snapshot" '#42' "$W/out"
+  hasnt "no blind restart after failed repair" '1. Restart' "$W/out"
+  rm "$FAKE/lose-initrd"
+  echo fixed > "$FAKE/repair"
+  eng apply --manual
+  check "manual repair verifies the rebuilt image" ok "$(status_of)"
+  echo 0 > "$W/state/last-attempt"; : > "$FAKE/calls"
+  eng cycle
+  has "automatic updates resume after repair" 'pacman -Sy' "$FAKE/calls"
+done
+
+world manual-broken
+echo fail > "$FAKE/repair"
+: > "$W/boot/initramfs-linux-cachyos.img"
+eng apply --manual
+check "manual broken update fails" 1 "$rc"
+has "manual broken result" 'RESULT broken' "$W/out"
+hasnt "no restart suggestion after failed repair" 'restart when convenient' "$W/out"
+
+section "11b. recovery guidance follows the original package transaction"
+eng status --json
+check "status reports automatic pause" true "$(jq -r .paused "$W/out")"
+PRIME_UPDATES_STATE="$W/state" "$LAYER/bin/prime-updates-settings" --status-line > "$W/out"
+has "Settings warns before a restart" "Do not restart" "$W/out"
+eng apply
+check "nonmanual apply blocked during recovery" 1 "$rc"
+echo 83 > "$W/state/snapshot-last"
+eng undo
+has "another attempt cannot hide the recovery reference" "#42" "$W/out"
+hasnt "ignore a newer snapshot during recovery" "#83" "$W/out"
+
+touch "$FAKE/query_error"
+eng apply --manual
+check "a query error fails repair" 1 "$rc"
+check "query error leaves recovery paused" 42 "$(cat "$W/state/recovery-required")"
+hasnt "service must not treat a broken update as success" '^SuccessExitStatus=.*5' "$LAYER/system/updates/prime-system-update.service"
+
+world empty-check
+echo 27 > "$W/state/snapshot-last"
+: > "$FAKE/pending"
+eng apply --manual
+check "empty manual check completes" 0 "$rc"
+eng undo
+has "empty check preserves original reference" "#27" "$W/out"
+hasnt "empty check does not assign an unrelated date" "taken before the update on" "$W/out"
+for loader in grub systemd-boot; do
+  fact bootloader="$loader"; eng undo
+  has "$loader points to recorded snapshot" "#27" "$W/out"
+done
+echo invalid > "$W/state/snapshot-last"; eng undo
+has "bad reference requires a manual check" "No recovery snapshot" "$W/out"
+hasnt "bad reference never tells the user to restart" "1. Restart" "$W/out"
+
+# The real panel uses administrator privileges. Supply its read-only list here.
+fake sudo '
+[ ! -e "$FAKE/denied" ] || exit 1
+if [ "${3:-}" = verify-recovery ]; then
+  [ "$4" = 27 ] && [ ! -e "$FAKE/boot-changed" ] || exit 3
+  cat "$FAKE/result"
+else
+  cat "$FAKE/saved.json"
+fi'
+echo invalid > "$FAKE/result"
+jq -n '{root: [range(27;45) | {number: ., date:"2026-01-01", type:"single", description:"Prime: before update"}]}' > "$FAKE/saved.json"
+env PRIME_NO_PANEL=1 PATH="$FB:$PATH" FAKE="$FAKE" "$LAYER/bin/prime-snapshots" > "$W/out"
+has "older recovery snapshot remains visible" "@row #27 " "$W/out"
+hasnt "snapshot list does not advise a blind restart" "restart" "$W/out"
+
+fake findmnt 'echo "btrfs rw,subvol=${ROOT_PATH:-/@}"'
+fake btrfs-assistant 'exit 1'
+review() {
+  env HOME="$W/home" PRIME_PANEL=1 PRIME_UPDATES_STATE="$W/state" PATH="$FB:$PATH" \
+    FAKE="$FAKE" ROOT_PATH="${1:-/@}" "$LAYER/bin/prime-update" --undo > "$W/out"
+}
+review
+hasnt "invalid record blocks recovery" "@action" "$W/out"
+echo 27 > "$W/state/snapshot-last"
+review
+hasnt "unverified description blocks recovery" "@action" "$W/out"
+echo "2026-12-16 10:30" > "$FAKE/result"
+: > "$FAKE/calls"
+review
+check "one authorization for review" 1 "$(grep -c "^sudo " "$FAKE/calls")"
+has "review shows the number and time" "#27 from 2026-12-16 10:30" "$W/out"
+has "offers the graphical review" $'@action Open Btrfs Assistant\tbtrfs-assistant' "$W/out"
+hasnt "review never opens the app automatically" "btrfs-assistant" "$FAKE/calls"
+touch "$FAKE/denied"
+review
+has "denied password gives a retry path" "try again with your password" "$W/out"
+hasnt "denied password offers no restore" "@action" "$W/out"
+rm "$FAKE/denied"
+touch "$FAKE/boot-changed"
+review
+hasnt "changed startup files block restore shortcut" "@action" "$W/out"
+rm "$FAKE/boot-changed"
+review /@/.snapshots/27/snapshot
+hasnt "already running a snapshot" "@action" "$W/out"
+echo 28 > "$W/state/snapshot-last"
+review
+hasnt "expired snapshot blocks recovery" "@action" "$W/out"
+echo 27 > "$W/state/snapshot-last"
+echo 27 > "$W/state/recovery-required"
+review
+has "repair takes priority" "Do not restart" "$W/out"
+hasnt "no restore during repair" "@action" "$W/out"
 
 section "12. a service that broke with the update is noticed"
 world units; cat > "$FB/systemctl" <<'EOF'

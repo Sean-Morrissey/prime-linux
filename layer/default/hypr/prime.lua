@@ -456,6 +456,7 @@ local DEFAULT_VARS = {
   blur_passes = "2",
   anim_enabled = "yes",
   prime_titlebar_text = "11",
+  prime_cursor_theme = "Breeze_Light",
   prime_cursor_size = "24",
 }
 

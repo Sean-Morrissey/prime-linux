@@ -8,7 +8,7 @@ lives at `~/.local/share/prime-linux` and `prime-update` moves it forward, so
 
 `YEAR.MONTH.N` — e.g. `2026.10.0`, `2026.10.1`. Calendar versions because the
 base (CachyOS) is rolling; the number says how fresh it is, not how compatible.
-A tag is `v2026.10.0`, annotated, with the changelog section as its message.
+A tag is `v2026.10.0`, signed, with the changelog section as its message.
 `prime-about` shows `git describe --tags`, so users see `v2026.10.0` (or
 `v2026.10.0-3-gabc123` between releases).
 
@@ -17,6 +17,7 @@ A tag is `v2026.10.0`, annotated, with the changelog section as its message.
 | Channel | Branch | Who | How it moves |
 |---|---|---|---|
 | **stable** | `stable` | everyone (default once public) | fast-forwarded to a release tag, never to anything untagged |
+| **stable-managed** | `stable-managed` | enrolled devices | signed with the managed channel key |
 | **edge** | `main` | testers, the team | every merged PR |
 | **dev** | any feature branch | developers | anything |
 
@@ -64,22 +65,50 @@ All of these, on the commit being tagged:
 5. `docs/USER-GUIDE.md` matches the shortcuts (Super+/ list) and menu.
 6. No personal data: `tests/check-install.sh`'s "no trace of the author's machine".
 
-## Cutting a release
+## Preparing a public beta
+
+Start from the last trusted public stable commit in a separate checkout. Carry
+over reviewed changes and migrations. Public stable and managed releases have
+separate histories and signing keys. Keep the existing public key on public
+stable. Never replace it with a key from a development checkout to pass a test.
+
+Run the release checks above on the candidate. The release owner can then sign
+the exact revision with `tools/release-sign.sh`. Before promoting the tag, run
+the read-only delivery check from a trusted checkout. Set `TRUSTED_STABLE` to
+the full commit ID recorded from the previously authenticated public release.
+Check the remote branch is still at that revision. The script uses local refs.
 
 ```bash
-git switch main && git pull
-# 1. tests (above)
-# 2. changelog: add a section at the top of CHANGELOG.md
-#    ## v2026.10.0 — 2026-10-15
-#    ### New   ### Fixed   ### Changed (what users notice; one line each)
-#    ### Upgrading — anything a migration does, in plain words
-git tag -a v2026.10.0 -F <(sed -n '/^## v2026.10.0/,/^## v/p' CHANGELOG.md | sed '$d')
-git switch stable && git merge --ff-only v2026.10.0
-git push origin main stable v2026.10.0
+tools/check-beta.sh /path/to/release-checkout "$TRUSTED_STABLE" "$CANDIDATE_TAG"
 ```
 
-Hotfix: branch from the tag, fix, tag `v2026.10.1`, fast-forward `stable`, merge
-back into `main`.
+The candidate must be a strict descendant of that commit. Its exact tag must
+verify against the previous key file and the one packaged for new users.
+The check also inspects the graphical entry points without executing downloaded
+code. It does not test installation, update migrations, archive authenticity
+or hardware. Keep stable unchanged until all checks pass. Promote only by
+fast-forward and retain the previously tested versions and their compatibility records.
+
+### Recovering desktop code after an upgrade
+
+Run `bash tests/check-desktop-upgrade.sh` from a clean candidate checkout
+with the published `v2026.10.0` tag available. The test verifies the public
+baseline, then uses a disposable key on a local origin. It changes a dock
+default and restores the tested code through a newer signed commit. It also
+checks preference restoration and rejection of an unsigned follow-up.
+
+On Hyprland 0.57, going straight back to `v2026.10.0` leaves the migrated
+Lua configuration pointing to a missing file. Keep the Lua loader and
+current trust checks when preparing a recovery release. Revert the faulty
+change on a descendant of stable, verify the resulting tree, and test it
+against migrated accounts before signing and staging the new tag through
+the normal release process. Never rewind the public branch.
+
+For a settings-only problem, use **Settings → About & Help → Restore desktop
+settings**. The copy labelled **before-desktop-upgrade** contains the earlier
+preferences. **Undo the last change made here** brings back the settings
+saved just before restoration. Package snapshots and desktop preferences
+have separate recovery paths.
 
 ## Changing the layout of users' files — migrations
 
@@ -109,8 +138,8 @@ gh repo clone sean-morrissey/prime-linux /tmp/prime && bash /tmp/prime/install.s
 
 `install.sh` copies itself into `~/.local/share/prime-linux` with `origin` set
 to the GitHub URL, so `prime-update` works for anyone whose git can read the repo
-(gh's credential helper). Going public needs nothing else: the boot.sh line in
-the README and USER-GUIDE starts working as written. A short URL
+(gh's credential helper). Public distribution also needs an authenticated launcher and the signed
+stable release described above. A short URL
 (e.g. a domain that redirects to the raw `boot.sh`) can come later; it must
 redirect to the tagged `stable` copy, never serve its own copy.
 
@@ -120,7 +149,7 @@ Release tags are signed with GnuPG (`git tag -s`). GnuPG is already on every
 Arch/CachyOS machine — pacman itself uses it — so checking needs nothing extra
 (in particular, no SSH package: Prime never installs an SSH server).
 
-- **What is checked.** On the `stable` channel `prime-update` fetches, then runs
+- **What is checked.** On `stable` and `stable-managed`, `prime-update` fetches, then runs
   `layer/bin/prime-release-verify` before moving: the new version must be a
   commit carrying a `v*` tag signed by a key in
   `layer/system/release/release-keys.asc` — **the copy already on that
@@ -136,10 +165,9 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   the README and the release notes so a careful installer can compare.
 - **Other channels.** `main`, `edge` and feature branches are for testers and
   follow the branch unsigned (`PRIME_REQUIRE_SIGNED=1` checks them too).
-- **Before the first key.** `release-keys.asc` ships empty; until a key is added
-  nothing can be checked, updates are allowed, and the verifier says so. **Make
-  the key before the repository goes public**, so the first public installs
-  already pin it.
+- **Missing trust file.** Stable and explicitly signed updates stop if the
+  trusted key is missing, empty or unreadable. Restore it from a trusted release
+  before trying again.
 
 Owner, once:
 
@@ -149,14 +177,33 @@ git add layer/system/release/release-keys.asc && git commit -m "release: Prime's
 gpg --export-secret-keys --armor > prime-release-secret.asc   # → offline backup, then delete this file
 ```
 
-Every release afterwards (replaces the plain `git tag` in "Cutting a release"):
-
-```bash
-tools/release-sign.sh v2026.10.0         # signs with the CHANGELOG notes, then checks it like computers will
-git push origin v2026.10.0 && git switch stable && git merge --ff-only v2026.10.0 && git push origin stable
-```
+For every subsequent release, use the signed candidate procedure above.
+`tools/release-sign.sh --verify TAG` checks the requested tag against the
+checkout's keys. The beta check additionally tests the previous public keys.
 
 Rotating the key: add the new public key to `release-keys.asc` in a release
 signed by the old one; drop the old key one release later.
 `tests/check-release-signing.sh` holds all of this (forged, unsigned, untagged,
 self-keyed and damaged-key updates are refused).
+
+## Graphical setup archive
+
+From a clean, trusted release checkout, package only the launcher, verifier and
+public key. Keep the executable bit and relative paths.
+
+```bash
+tar -czf prime-setup.tar.gz --transform='s|^|Prime Setup/|' \
+  'Install Prime Linux' layer/bin/prime-release-verify layer/system/release/release-keys.asc
+```
+
+Authenticate this archive through the release distribution process. It supplies
+the initial trust key. A signature check on the downloaded desktop cannot
+authenticate the launcher itself. The launcher fetches the stable branch into
+a disposable folder and checks its signed tag before checkout. It does not run
+setup from the working tree or use an unsigned fallback.
+
+Before distribution run the signing and setup-window suites. On a fresh CachyOS
+account test cancellation, password retry, package installation, the login session,
+update timer, Welcome, and signing back into the previous desktop. Confirm that the
+stable release includes the graphical installer and the strict key check. Keep
+the preview unpublished until these checks pass.

@@ -216,7 +216,11 @@ submit_ask() {                    # $1 text, $2 optional image, $3 optional "new
         return 0
     fi
     [ -n "$ASKER" ] || { notify "Prime" "No assistant add-on is enabled (Settings → Add-ons)"; return 1; }
-    launch_bg "$ASKER" "$text" ${img:+--image "$img"} ${mode:+--$mode} --from "the $LABEL element on the bar"
+    local args=("$ASKER" "$text")
+    [ -n "$img" ] && args+=(--image "$img")
+    [ -n "$mode" ] && args+=(--"$mode")
+    args+=(--from "the $LABEL element on the bar")
+    launch_bg "${args[@]}"
     log "asked: $(printf '%s' "$text" | cut -c1-120)"
 }
 

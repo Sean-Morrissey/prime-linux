@@ -16,22 +16,23 @@ USER_HOME="$HOME"
 DIR="$USER_HOME/.config-backups/desktop"
 KEEP=20
 PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .config/kitty
-       .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays)
+       .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays .cache/nwg-dock-pinned)
 
 save() {
-  umask 077; mkdir -p -m 700 "$DIR"; chmod 700 "$DIR"   # backups are private
+  umask 077; mkdir -p -m 700 "$DIR" && chmod 700 "$DIR" || return 1   # backups are private
   local out tmp reason have=()
   reason="${1:-manual}"
   reason="${reason//[^A-Za-z0-9._-]/_}"
   [ -n "$reason" ] || reason=manual
   out="$DIR/$(date +%Y%m%d_%H%M%S)_${reason}.tar.gz"
+  if [ -e "$out" ]; then out="${out%.tar.gz}-$$.tar.gz"; fi
   for p in "${PATHS[@]}"; do [ -e "$USER_HOME/$p" ] && have+=("$p"); done
   [ ${#have[@]} -gt 0 ] || return 0
   tmp="$(mktemp "$DIR/.tmp.XXXXXX.tar.gz")" || return 1
   if tar -C "$USER_HOME" --exclude='.config/hypr/wallpapers' --exclude='.config/prime/ai.key' \
          --exclude='.config/prime/capabilities.yaml' --exclude='.config/prime/audit.jsonl' \
          -czf "$tmp" -- "${have[@]}" 2>/dev/null; then
-      mv -f "$tmp" "$out"
+      mv -T "$tmp" "$out" || return 1
   else
       rm -f "$tmp"
       return 1
@@ -54,13 +55,15 @@ restore() {
   [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -lt ${#files[@]} ] || exit 0
   f="${files[$pick]}"
   [ -f "$f" ] || exit 0
-  save before-restore >/dev/null            # so a restore can itself be undone
-  # never rewind the assistant's permissions, its audit log, or the AI key
-  tar -C "$HOME" -xzf "$f" --exclude=.config/prime/ai.key \
-      --exclude=.config/prime/capabilities.yaml --exclude=.config/prime/audit.jsonl
-  hyprctl reload >/dev/null; swaync-client -rs >/dev/null 2>&1
-  "$BIN/prime-bar" restart >/dev/null 2>&1 &
-  notify-send -a Prime "Settings restored" "$(basename "$f" .tar.gz)"
+  # Settings owns validation, the undo copy and migration of older backups.
+  local args result
+  args="$(jq -cn --arg backup "$(basename "$f" .tar.gz)" '{backup:$backup}')" || return 1
+  if result="$("$BIN/prime-settings" run restore_desktop "$args")"; then
+      notify-send -a Prime "Settings restored" "To undo, open Settings → About & Help."
+  else
+      notify-send -a Prime "Couldn't restore settings" "$(jq -r '.message // empty' <<<"$result")"
+      return 1
+  fi
 }
 
 case "${1:-}" in

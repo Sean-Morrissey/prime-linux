@@ -1,0 +1,7 @@
+[Unit]
+Description=Review portable desktop changes locally
+[Service]
+Type=oneshot
+ExecStart=%h/Projects/prime-linux/tools/desktop-review.py --queue
+UMask=0077
+NoNewPrivileges=yes

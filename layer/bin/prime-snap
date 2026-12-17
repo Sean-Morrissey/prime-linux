@@ -3,6 +3,7 @@
 # prime-snap — snap the active window against a screen edge, the way dragging a
 # window to the side of the screen works on Windows.
 #
+#   prime-snap l|r|u|d      move a window within the tiled layout (Super+arrows)
 #   prime-snap drop          decide from where the pointer is (what the drag-release
 #                            bind calls); does nothing unless the pointer is in an edge
 #   prime-snap left|right    that half of the screen
@@ -26,6 +27,24 @@ DRY=0
 WHAT="${1:-drop}"
 
 command -v hyprctl >/dev/null 2>&1 || { echo "prime-snap: needs hyprctl" >&2; exit 1; }
+
+HYPR="$(dirname "$(readlink -f "$0")")/prime-hypr"
+case "$WHAT" in
+    l|r|u|d)
+        # Short directions move a tiled window. Named edges below remain
+        # available for drag-release and explicit floating half-screen snaps.
+        win="$(hyprctl activewindow -j 2>/dev/null)" || exit 0
+        jq -e 'type == "object" and length > 0' >/dev/null 2>&1 <<<"$win" || exit 0
+        if [ "$DRY" = 1 ]; then echo "Move tiled window $WHAT"; exit 0; fi
+        case "$(jq -r '.fullscreen // 0' <<<"$win")" in
+            1|true) "$HYPR" dispatch fullscreen 1 >/dev/null || exit 1 ;;
+            2|3)    "$HYPR" dispatch fullscreen 0 >/dev/null || exit 1 ;;
+        esac
+        if jq -e '.floating == true' >/dev/null <<<"$win"; then
+            "$HYPR" dispatch togglefloating >/dev/null || exit 1
+        fi
+        exec "$HYPR" dispatch movewindow "$WHAT" ;;
+esac
 
 # Read gaps_out dynamically from Hyprland, falling back to resolved theme tokens or 12.
 GAP="$(GAP_RES="$HOME/.config/prime/theme/resolved.json" python3 -c '
@@ -146,7 +165,6 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 
-HYPR="$(dirname "$(readlink -f "$0")")/prime-hypr"
 read -r is_float fs_mode < <(ACTIVE="$ACTIVE_JSON" python3 -c '
 import json, os
 try:

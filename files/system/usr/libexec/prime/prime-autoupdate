@@ -138,25 +138,20 @@ facts_json() {
   fi
   local idle=0 on_ac=true metered=false busy="[]" hour
   hour="$(date +%-H)"
-  # idle: least-idle session (one active person is enough to wait). No logind,
-  # no idea -> 0, which means "busy" on purpose: the safe answer to "may I reboot
-  # this machine" is no.
+  # idle: longest idle session. No logind, no idea -> 0, which means "busy" on
+  # purpose: the safe answer to "may I reboot this machine" is no.
   if command -v loginctl >/dev/null 2>&1; then
-    local up hint since mins best=-1
+    local up hint since mins
     up="$(read_uptime_us)"
     for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
       hint="$(loginctl show-session "$s" -p IdleHint --value 2>/dev/null)"
       since="$(loginctl show-session "$s" -p IdleSinceHintMonotonic --value 2>/dev/null)"
-      if [ "$hint" = "yes" ] && [ -n "$since" ] && [ "$since" != "0" ]; then
+      [ "$hint" = "yes" ] || continue
+      if [ -n "$since" ] && [ "$since" != "0" ]; then
         mins="$(idle_minutes_from "$up" "$since")"
-      else
-        mins=0
-      fi
-      if [ "$best" -lt 0 ] || [ "$mins" -lt "$best" ]; then
-        best="$mins"
+        [ "$mins" -gt "$idle" ] && idle="$mins"
       fi
     done
-    [ "$best" -ge 0 ] && idle="$best"
   fi
   # power: no battery at all (a desktop) counts as plugged in. Several supplies may
   # report at once (AC adapter + battery); any one plugged in means on AC.
@@ -170,18 +165,18 @@ facts_json() {
   [ "$ac_found" = true ] || on_ac=true
   # metered connection
   if command -v nmcli >/dev/null 2>&1; then
-    grep -q ':yes' < <(nmcli -t -f GENERAL.METERED dev show 2>/dev/null) && metered=true
+    nmcli -t -f GENERAL.METERED dev show 2>/dev/null | grep -q ':yes' && metered=true
   fi
   # long jobs that must not be interrupted — a print, a build, an encode, a download
   local pats=()
   [ -r /etc/prime/busy.conf ] && mapfile -t pats < <(grep -vE '^\s*(#|$)' /etc/prime/busy.conf)
-  [ "${#pats[@]}" -gt 0 ] || pats=(make ninja cc1 cc1plus rustc cargo gcc clang node git ffmpeg pacman dnf rpm-ostree podman blender orca-slicer OrcaSlicer ElegooSlicer octoprint qemu-system)
-  local hits=()
+  [ "${#pats[@]}" -gt 0 ] || pats=(make ninja cc1 cc1plus rustc cargo gcc clang node python python3 git ffmpeg pacman dnf rpm-ostree podman blender orca-slicer OrcaSlicer ElegooSlicer octoprint qemu-system)
+  local hits=""
   for p in "${pats[@]}"; do
-    pgrep -x "$p" >/dev/null 2>&1 && hits+=("\"$p\"")
+    pgrep -x "$p" >/dev/null 2>&1 && hits="$hits$p,"
   done
-  local IFS=,
-  busy="[${hits[*]}]"
+  busy="[${hits%,}]"
+  [ -n "$hits" ] && busy="[\"${hits%,}\"]"
   printf '{"idle_minutes":%s,"on_ac":%s,"metered":%s,"busy_jobs":%s,"hour":%s}\n' \
     "$idle" "$on_ac" "$metered" "$busy" "$hour"
 }

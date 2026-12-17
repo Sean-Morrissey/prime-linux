@@ -2,7 +2,7 @@
 #
 # This is what the first-boot interview produces. It is the user's file: they own
 # it, they can edit it in a text editor, and Prime reads it at the start of every
-# session. Validated against docs/schemas/identity.schema.json
+# session. Validated against ../schemas/identity.schema.json
 #
 # Every field has a default. Nothing here is required except name — a blank
 # interview must still produce a working machine.

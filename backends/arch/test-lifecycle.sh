@@ -18,7 +18,7 @@ export PRIME_STATE_DIR="$WORK/state"
 
 PASS=0; FAIL=0
 check() { # check <description> <condition-output> <expected-substring>
-  if grep -q -- "$3" <<<"$2"; then
+  if printf '%s' "$2" | grep -q -- "$3"; then
     printf '  \033[32m✓\033[0m %s\n' "$1"; PASS=$((PASS+1))
   else
     printf '  \033[31m✗\033[0m %s\n' "$1"

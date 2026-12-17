@@ -7,7 +7,7 @@
 window#waybar { background: transparent; }
 
 /* my pills */
-#custom-hermes,
+#custom-demo-helper,
 #custom-speak {
     background: @pill;
     border-radius: 10px;

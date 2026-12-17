@@ -1,9 +1,9 @@
 {
-    "custom/hermes": {
-        "exec": "~/.hermes/scripts/hermes-status.sh",
+    "custom/demo-helper": {
+        "exec": "~/.demo-helper/scripts/demo-helper-status.sh",
         "return-type": "json",
         "interval": 10,
-        "on-click": "~/.hermes/scripts/hermes-open.sh"
+        "on-click": "~/.demo-helper/scripts/demo-helper-open.sh"
     },
     "custom/speak": {
         "exec": "~/.config/waybar/scripts/prime-speak-status.sh",

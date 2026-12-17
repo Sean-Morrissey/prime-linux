@@ -60,19 +60,19 @@ source "$SELF_DIR/backend-bootc.sh"
 head "1. boot-time verifier ignores no-network + no-session (P0-3)"
 out="$(backend_health_boot)"
 printf '%s\n' "$out" | sed 's/^/    /'
-if grep -q $'\t0\t' <<<"$out"; then
+if printf '%s\n' "$out" | grep -q $'\t0\t'; then
   nope "boot-time verify reported a failure with no network and no session"
 else
   good "boot-time verify reports healthy (no false failure)"
 fi
 
 full="$(backend_health)"
-if grep -q $'network\t0' <<<"$full"; then
+if printf '%s\n' "$full" | grep -q $'network\t0'; then
   good "full check still flags 'no network' (post-login, not boot-critical)"
 else
   nope "full check did not flag the missing network"
 fi
-if grep -q $'session\t0' <<<"$full"; then
+if printf '%s\n' "$full" | grep -q $'session\t0'; then
   good "full check still flags 'no session' (post-login, not boot-critical)"
 else
   nope "full check did not flag the missing session"

@@ -405,19 +405,35 @@ def backup(reason):
     return path if path and os.path.exists(path) else ""
 
 
-def restore_tarball(path):
-    """Put a saved copy back — except the permission file, the audit log and the
-    AI key, which a restore must never rewind."""
-    r = run(["tar", "-C", HOME, "-xzf", path,
-             "--exclude=.config/prime/capabilities.yaml", "--exclude=.config/prime/audit.jsonl",
-             "--exclude=.config/prime/ai.key"])
-    if r.returncode != 0:
-        raise Refuse("couldn't read that saved copy: " + r.stderr.strip()[:200])
+def restore_tarball(path, *, save_current=False):
+    """Validate before extracting. Hold the archive open while rotation runs."""
+    undo_path = None
+    with open(path, "rb") as archive:
+        if run(["tar", "-tzf", "-"], stdin=archive, stdout=subprocess.DEVNULL).returncode:
+            raise Refuse("This saved copy is damaged. Choose another copy.")
+        archive.seek(0)
+        if save_current:
+            saved = run([os.path.join(BIN, "prime-desktop-backup"), "save", "before-restore"])
+            undo_path = saved.stdout.strip()
+            if saved.returncode or not os.path.isfile(undo_path):
+                raise Refuse("Couldn't save your current settings. Check free space and try again.")
+        r = run(["tar", "-C", HOME, "-xzf", "-",
+                 "--exclude=.config/prime/capabilities.yaml", "--exclude=.config/prime/audit.jsonl",
+                 "--exclude=.config/prime/ai.key"], stdin=archive)
+    if r.returncode:
+        raise Refuse("Restore was interrupted. Choose the copy saved just before restoring.")
+    # Older releases stored different generated theme files and implicit defaults.
+    if os.path.isfile(os.path.join(CFG, "migrations")):
+        migrate = os.path.join(BIN, "prime-migrate")
+        if run([migrate, "--pending"]).returncode:
+            if run([migrate]).returncode or run([os.path.join(BIN, "prime-theme"), "--apply"]).returncode:
+                raise Refuse("These older settings need repair. Run Update everything before signing out.")
     if live():
         run(["hyprctl", "reload"])
         run(["swaync-client", "-rs"])
         subprocess.Popen([os.path.join(BIN, "prime-bar"), "restart"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
+    return undo_path
 
 
 def backup_rows():
@@ -759,8 +775,17 @@ def sync_layout(state):
             run(["hyprctl", "reload"])
 
 
+DOCK_OPTIONS = {
+    "dock_mode": ("autohide", "always"),
+    "dock_position": ("bottom", "left", "right"),
+    "dock_size": ("medium", "small", "large"),
+}
+
+
 def apply_state(state):
     s = state["settings"]
+    previous = load_state()["settings"]
+    warning = ""
     write_hypr(state)
     save_state(state)
     if "keyboard_layout" in s:
@@ -769,7 +794,11 @@ def apply_state(state):
     apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"))
     sync_layout(state)
     if live():
+        if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
+            if run(["systemctl", "--user", "restart", "prime-dock.service"]).returncode:
+                warning = " Sign out and back in to apply the dock change."
         run(["pkill", "-RTMIN+10", "-x", "waybar"])
+    return warning
 
 
 # ── keys and apps ────────────────────────────────────────────────────────────
@@ -955,8 +984,8 @@ def _state_change(summary, mutate, message):
             st = load_state()
             before = json.loads(json.dumps(st))
             mutate(st)
-            apply_state(st)
-            return message, {"op": "state", "value": before}
+            warning = apply_state(st)
+            return message + warning, {"op": "state", "value": before}
     return Plan(summary, do)
 
 
@@ -1052,6 +1081,13 @@ def t_change_setting(a):
         val = int(raw)
         summary = (f"repeat a held key {val} times a second" if name == "key_repeat_rate"
                    else f"start repeating a held key after {val} ms")
+    elif name in DOCK_OPTIONS:
+        val = str(raw).strip().lower()
+        if val not in DOCK_OPTIONS[name]:
+            raise Refuse("Choose " + ", ".join(DOCK_OPTIONS[name]))
+        summary = {"dock_mode": {"autohide": "hide the dock until needed", "always": "always show the dock"}.get(val),
+                   "dock_position": f"move the dock to the {val}",
+                   "dock_size": f"use {val} dock icons"}[name]
     elif name == "window_layout":
         v = str(raw).strip().lower()
         v = {"free": "free", "float": "free", "floating": "free", "mac": "free", "windows": "free",
@@ -1351,10 +1387,8 @@ def t_restore_desktop(a):
         raise Refuse(f"no saved copy called '{want}' — see list_backups")
 
     def do():
-        r = run([os.path.join(BIN, "prime-desktop-backup"), "save", "before-restore"])
-        undo_path = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-        restore_tarball(row["path"])
-        return f"Your desktop settings are back to {row['when']}.", ({"op": "restore", "path": undo_path} if undo_path else None)
+        undo_path = restore_tarball(row["path"], save_current=True)
+        return f"Your desktop settings are back to {row['when']}.", {"op": "restore", "path": undo_path}
     why = f" ({row['reason']})" if row["reason"] else ""
     return Plan(f"put your desktop settings back to the copy from {row['when']}{why} — anything changed since then is replaced",
                 do)
@@ -1373,6 +1407,7 @@ def t_undo_last(a):
 
 def do_undo(e):
     u = e["undo"]
+    warning = ""
     op = u.get("op")
     if op == "accent":
         run([os.path.join(BIN, "prime-theme"), "--set-accent", u["value"]])
@@ -1385,7 +1420,7 @@ def do_undo(e):
             st.setdefault("settings", {})
             st.setdefault("shortcuts", [])
             st.setdefault("window_rules", [])
-            apply_state(st)
+            warning = apply_state(st)
     elif op == "pack":
         if _addon(u["verb"], u["name"]) != 0:
             raise Refuse(f"couldn't {u['verb']} the {u['name']} pack")
@@ -1399,7 +1434,7 @@ def do_undo(e):
         restore_tarball(u["path"])
     else:
         raise Refuse("I don't know how to undo that one")
-    return f"Undone: {describe_undo(e)}.", {"undoes": e["id"]}
+    return f"Undone: {describe_undo(e)}.{warning}", {"undoes": e["id"]}
 
 
 def t_show_shortcuts(a):
@@ -1468,6 +1503,7 @@ def t_remove_window_rule(a):
 
 
 _SECTION_KEYS = {
+    "dock": tuple(DOCK_OPTIONS),
     "appearance": ("appearance_mode", "look", "gaps", "gaps_in", "gaps_out", "rounding", "border_size",
                    "blur", "blur_size", "animations", "reduce_motion", "window_layout", "focus_follows_mouse"),
     "display": ("night_light", "night_light_temp", "after_screenshot", "vrr", "allow_tearing"),
@@ -1482,7 +1518,7 @@ _SECTION_KEYS = {
 def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
-        raise Refuse("section must be all, appearance, display, mouse, keyboard, power or accessibility")
+        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power or accessibility")
 
     def do():
         with settings_lock():
@@ -1503,8 +1539,8 @@ def t_reset_settings(a):
                     run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
                 if sec == "appearance":
                     run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
-            apply_state(st)
-            return f"Reset {sec} settings to Prime defaults.", {"op": "state", "value": before}
+            warning = apply_state(st)
+            return f"Reset {sec} settings to Prime defaults.{warning}", {"op": "state", "value": before}
     return Plan(f"reset {sec} settings to defaults", do)
 
 

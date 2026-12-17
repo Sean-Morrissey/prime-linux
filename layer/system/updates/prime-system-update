@@ -6,16 +6,15 @@
 #     now is the moment (policy, update hours, gaming, battery, …) — `cycle`
 #   * by the person, through `prime-update`, right now — `apply --manual`
 #
-# Order of work, always:  check → download everything → snapshot → install
-# (shutdown blocked) → health check → repair what is safe → plain-language
-# report. Downloads finish before anything is installed, so a dropped network
-# can't leave a half-updated system. It never reboots the machine.
+# Preflight → snapshot → refresh and signing keys → download → install
+# → health checks and repair → report. Never reboots the machine.
 #
 # Usage (read-only verbs work without root):
 #   prime-system-update status [--json]   what the updater is doing and did last
 #   prime-system-update gates             may it update right now? why not?
 #   prime-system-update check             what is waiting (repo, security, AUR, apps)
 #   prime-system-update snapshots [--tsv] can an update be undone from the boot menu?
+#   prime-system-update verify-recovery ID    compare startup files before graphical restore (root)
 #   prime-system-update undo              how to go back to before the last update
 #   prime-system-update history           what it has done, newest last
 #   prime-system-update cycle             the timer's entry point (root)
@@ -109,7 +108,7 @@ now()  { [ -n "${PRIME_NOW_EPOCH:-}" ] && [ "$TESTING" = 1 ] && { echo "$PRIME_N
 hour() { [ -n "${PRIME_NOW_HOUR:-}" ] && [ "$TESTING" = 1 ] && { echo "$PRIME_NOW_HOUR"; return; }; date +%-H; }
 
 is_root() { [ "$(id -u)" = 0 ] || [ "$TESTING" = 1 ]; }
-need_root() { is_root || { bad "this needs administrator rights (run it through prime-update, or with sudo)"; exit 4; }; }
+need_root() { is_root || { bad "Open Settings → Updates and enter your password when asked."; exit 4; }; }
 real_guard() {
   [ "${PRIME_ALLOW_REAL_SYSTEM_CHANGES:-no}" = yes ] && return 0
   bad "not allowed to change this computer from here"
@@ -119,7 +118,6 @@ real_guard() {
 
 ensure_state() { mkdir -p "$STATE" 2>/dev/null && chmod 755 "$STATE" 2>/dev/null; return 0; }
 sget() { cat "$STATE/$1" 2>/dev/null; }
-sget_int() { local v; v="$(sget "$1" || true)"; [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo "${2:-0}"; }
 sput() { ensure_state; printf '%s\n' "$2" > "$STATE/$1.tmp" && mv -f "$STATE/$1.tmp" "$STATE/$1"; }
 hist() { ensure_state; printf '%s | %s\n' "$(date '+%F %H:%M')" "$*" >> "$STATE/history.log"; }
 
@@ -194,8 +192,8 @@ gaming() { # prints what looks like a game, or nothing
     rt="/run/user/$uid"
     for sig in "$rt"/hypr/*/; do
       [ -d "$sig" ] || continue
-      if grep -Eq '"fullscreen": *([1-9]|true)' < <(runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
-           timeout 3 hyprctl -j activewindow 2>/dev/null); then
+      if runuser -u "$name" -- env XDG_RUNTIME_DIR="$rt" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$sig")" \
+           timeout 3 hyprctl -j activewindow 2>/dev/null | grep -Eq '"fullscreen": *([1-9]|true)'; then
         hits="$hits fullscreen"
       fi
     done
@@ -221,7 +219,7 @@ power() { # "ac" | "battery <percent>"
 metered() {
   fact_override metered && return 0
   command -v nmcli >/dev/null || { echo no; return; }
-  grep -Eq ':yes( \(guessed\))?$' < <(nmcli -t -f GENERAL.METERED dev show 2>/dev/null) && echo yes || echo no
+  nmcli -t -f GENERAL.METERED dev show 2>/dev/null | grep -Eq ':yes( \(guessed\))?$' && echo yes || echo no
 }
 
 free_gb()      { fact_override free_gb  || df -BG --output=avail /     2>/dev/null | tail -1 | tr -dc '0-9'; }
@@ -267,64 +265,139 @@ has_snapper_root() {
   [ -e /etc/snapper/configs/root ] && command -v snapper >/dev/null
 }
 can_snapshot() { [ "$SNAPSHOTS" != off ] && [ "$(root_fs)" = btrfs ] && has_snapper_root; }
-booted_from_snapshot() { grep -q 'subvol=[^,]*\.snapshots/[0-9]' < <(findmnt -no OPTIONS / 2>/dev/null); }
+booted_from_snapshot() { findmnt -no OPTIONS / 2>/dev/null | grep -q 'subvol=[^,]*\.snapshots/[0-9]'; }
 
-snapshots_tsv() { # level<TAB>message<TAB>fix — what doctor and status print
+snapshots_tsv() { # level<TAB>message<TAB>what to do, in words<TAB>prime-fix name (a button) — what doctor and status print
   local fs bl
   fs="$(root_fs)"; bl="$(bootloader)"
   if [ "$fs" != btrfs ]; then
-    printf 'warn\tThis disk (%s) cannot take system snapshots — updates cannot be undone from the boot menu\tOnly a reinstall with btrfs adds this; updates still run with every other safety check\n' "${fs:-unknown}"
+    printf 'warn\tThis disk (%s) cannot take system snapshots — updates cannot be undone from the boot menu\tAutomatic system updates require snapshots. Use Settings → Updates for manual updates.\t\n' "${fs:-unknown}"
     return
   fi
-  if ! command -v snapper >/dev/null; then
-    printf 'bad\tSnapshots are possible but snapper is not installed\tsudo pacman -S snapper snap-pac cachyos-snapper-support\n'; return
+  if ! has_snapper_root; then
+    if ! command -v snapper >/dev/null; then
+      printf 'bad\tThis computer can keep a copy of the system before each update, but it isn'"'"'t set up\tSet up snapshots\tsnapshots\n'
+    else
+      printf 'bad\tSystem snapshots aren'"'"'t switched on for the system disk\tSet up snapshots\tsnapshots\n'
+    fi
+    return
   fi
-  if [ ! -e /etc/snapper/configs/root ]; then
-    printf 'bad\tSnapper has no configuration for the system disk\tsudo snapper -c root create-config /   (CachyOS: install cachyos-snapper-support)\n'; return
-  fi
-  printf 'ok\tSystem snapshots are on (snapper)\t\n'
-  if pacman -Qq snap-pac >/dev/null 2>&1; then printf 'ok\tEvery package change takes a snapshot first (snap-pac)\t\n'
-  else printf 'warn\tOnly Prime'"'"'s own updates take a snapshot — manual installs do not\tsudo pacman -S snap-pac\n'; fi
+  printf 'ok\tSystem snapshots are on (snapper)\t\t\n'
+  if pacman -Qq snap-pac >/dev/null 2>&1; then printf 'ok\tEvery package change takes a snapshot first (snap-pac)\t\t\n'
+  else printf 'warn\tOnly Prime'"'"'s own updates take a snapshot — apps you install yourself do not\tSnapshot every install\tsnap-pac\n'; fi
   local last; last="$(last_prime_snapshot)"
-  [ -n "$last" ] && printf 'ok\tLast "before update" snapshot: #%s\t\n' "$last"
+  [ -n "$last" ] && printf 'ok\tLast "before update" snapshot: #%s\t\t\n' "$last"
   case "$bl" in
     limine)
       if pacman -Qq limine-snapper-sync >/dev/null 2>&1; then
-        printf 'ok\tSnapshots appear in the boot menu (Limine + limine-snapper-sync)\t\n'
+        printf 'ok\tSnapshots appear in the boot menu (Limine + limine-snapper-sync)\t\t\n'
         systemctl is-enabled limine-snapper-sync.service >/dev/null 2>&1 \
-          || printf 'warn\tThe boot-menu snapshot list is only refreshed when a snapshot is taken\tsudo systemctl enable limine-snapper-sync.service\n'
+          || printf 'warn\tThe boot menu'"'"'s list of snapshots is only refreshed when a new one is taken\tKeep the list up to date\tboot-menu\n'
       else
-        printf 'bad\tSnapshots are taken but do not appear in the boot menu\tsudo pacman -S limine-snapper-sync && sudo systemctl enable --now limine-snapper-sync.service\n'
+        printf 'bad\tSnapshots are taken but don'"'"'t appear in the boot menu, so you can'"'"'t start from one\tShow them in the boot menu\tboot-menu\n'
       fi ;;
     grub)
       if pacman -Qq grub-btrfs >/dev/null 2>&1; then
-        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\n'
-        else printf 'bad\tgrub-btrfs is installed but not watching for new snapshots\tsudo systemctl enable --now grub-btrfsd.service\n'; fi
+        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\t\n'
+        else printf 'bad\tNew snapshots don'"'"'t appear in the boot menu, so you can'"'"'t start from one\tShow them in the boot menu\tboot-menu\n'; fi
         grep -Eq '^[[:space:]]*HOOKS=.*grub-btrfs-overlayfs' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null \
-          || printf 'warn\tBooting a snapshot may stop at a read-only error\tadd grub-btrfs-overlayfs to HOOKS in /etc/mkinitcpio.conf, then: sudo mkinitcpio -P\n'
+          || printf 'warn\tStarting from a snapshot may stop with a read-only error\tA one-time start-up setting fixes it — whoever helps you can add it (Get help makes a report that names it)\t\n'
       else
-        printf 'bad\tSnapshots are taken but do not appear in the boot menu\tsudo pacman -S grub-btrfs && sudo systemctl enable --now grub-btrfsd.service\n'
+        printf 'bad\tSnapshots are taken but don'"'"'t appear in the boot menu, so you can'"'"'t start from one\tShow them in the boot menu\tboot-menu\n'
       fi ;;
     systemd-boot|refind)
-      printf 'warn\tThis boot menu (%s) cannot list snapshots — undo works from the desktop instead\tsudo pacman -S btrfs-assistant   (Snapper tab → Restore)\n' "$bl" ;;
-    *) printf 'warn\tCould not tell which boot menu this computer uses\t\n' ;;
+      if command -v btrfs-assistant >/dev/null; then
+        printf 'ok\tReview saved systems in Settings → Updates → Undo the last update\t\t\n'
+      else
+        printf 'warn\tAn app is needed to restore a saved system from the desktop\tInstall the undo app\tundo-app\n'
+      fi ;;
+    *) printf 'warn\tCould not tell which boot menu this computer uses\t\t\n' ;;
   esac
 }
 
-last_prime_snapshot() { # number of the newest "Prime: before update" snapshot
-  fact_override last_snapshot && return 0
-  is_root || { sget snapshot-last; return; }
-  command -v snapper >/dev/null || return 0
-  snapper -c root --csvout list --columns number,description 2>/dev/null \
-    | awk -F, '$2 ~ /^Prime: before update/ {n=$1} END{if(n)print n}'
+last_prime_snapshot() {
+  # Snapshot creation alone does not mean that a package install followed.
+  local id
+  if [ -e "$STATE/recovery-required" ]; then id="$(sget recovery-required)"
+  else id="$(sget snapshot-last)"; fi
+  [[ "$id" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$id"
+}
+
+# A root snapshot cannot restore a separate boot partition. Bind the
+# startup files to the last install, without storing their contents.
+boot_digest() {
+  local -a roots=("$BOOT_DIR")
+  if [ "$BOOT_DIR" = /boot ] && [ -d /efi ]; then roots+=(/efi); fi
+  python3 -I - "${roots[@]}" <<'PYBOOT'
+import hashlib, os, stat, sys
+
+def fail(error):
+    raise error
+
+digest = hashlib.sha256()
+efi = kernel = initrd = unified = False
+for root in sys.argv[1:]:
+    for folder, dirs, files in os.walk(root, onerror=fail):
+        dirs.sort()
+        for filename in sorted(files):
+            name = filename.lower()
+            if not (name.endswith((".efi", ".img", ".conf", ".cfg", ".ucode"))
+                    or name.startswith(("vmlinuz", "initramfs", "initrd"))):
+                continue
+            path = os.path.join(folder, filename)
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                sys.exit(1)
+            with open(path, "rb") as stream:
+                digest.update(os.fsencode(path) + bytes(1))
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+            efi |= name.endswith(".efi")
+            unified |= name.endswith(".efi") and folder.lower().endswith("/efi/linux")
+            kernel |= name.startswith("vmlinuz")
+            initrd |= name.startswith(("initramfs", "initrd"))
+if not (efi and (unified or (kernel and initrd))):
+    sys.exit(1)
+print(digest.hexdigest())
+PYBOOT
+}
+
+kernel_digest() (
+  cd "$1" || exit 1
+  local LC_ALL=C
+  local images=(*/vmlinuz)
+  local image
+  for image in "${images[@]}"; do [ -f "$image" ] && [ -s "$image" ] || exit 1; done
+  sha256sum -- "${images[@]}" | sha256sum
+)
+
+verify_recovery() {
+  local id="$1" current saved live previous stamp
+  need_root
+  [[ "$id" =~ ^[1-9][0-9]*$ ]] || return 1
+  exec 9<"$STATE/apply.lock" || return 1
+  flock -sn 9 || return 1
+  [ ! -e "$STATE/recovery-required" ] && [ ! -e "$PACMAN_LOCK" ] &&
+    [ "$id" = "$(sget snapshot-last)" ] || return 1
+  stamp="$(snapper -c root --jsonout list | jq -er --arg id "$id" '
+    [.root[] | select((.number | tostring) == $id)]
+    | select(length == 1) | .[0] | select(.type == "single")
+    | .description | capture("^Prime: before update (?<stamp>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})$").stamp
+  ')" || return 1
+  saved="/.snapshots/$id/snapshot/usr/lib/modules"
+  if [ "$TESTING" = 1 ]; then saved="$STATE/test-saved-modules"; fi
+  live="$(kernel_digest "$MODULES_DIR")" || return 1
+  previous="$(kernel_digest "$saved")" || return 1
+  [ -n "$live" ] && [ "$live" = "$previous" ] || return 1
+  current="$(boot_digest)" || return 1
+  [[ "$current" =~ ^[0-9a-f]{64}$ ]] && [ "$(sget snapshot-boot)" = "$id $current" ] || return 1
+  printf '%s\n' "$stamp"
 }
 
 take_snapshot() { # prints the snapshot number
   local n
   n="$(snapper -c root create --description "Prime: before update $(date '+%F %H:%M')" \
         --cleanup-algorithm number --userdata important=yes --print-number 2>/dev/null)" || return 1
-  [ -n "$n" ] || return 1
-  sput snapshot-last "$n"
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$n"
 }
 
@@ -383,23 +456,22 @@ changed_since() { # package names pacman upgraded/installed since the stamp file
 failed_units() { systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | sort; }
 pkg_state()    { pacman -Q 2>/dev/null | md5sum | cut -c1-32; }
 
+# pacman-conf resolves Includes. A repository with no override inherits [options].
+package_trust() {
+  local defaults repos repo policy
+  defaults="$(pacman-conf SigLevel)" || return 1
+  repos="$(pacman-conf --repo-list)" || return 1
+  [ -n "$repos" ] || return 1
+  while IFS= read -r repo; do
+    policy="$(pacman-conf -r "$repo" SigLevel)" || return 1
+    policy="${policy:-$defaults}"
+    grep -qx PackageRequired <<<"$policy" && grep -qx PackageTrustedOnly <<<"$policy" || return 1
+  done <<<"$repos"
+}
+
 # ── the update itself ────────────────────────────────────────────────────────
 # Sets these for the caller's report:
 R_STATUS=""; R_SUMMARY=""; R_COUNT=0; R_SNAP=""; R_REBOOT=no; R_PACNEW=0; R_FLATPAK=""; R_PROBLEMS=()
-snapshot_for_update() {
-  if can_snapshot; then
-    if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
-    else
-      R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
-      bad "$R_SUMMARY"; dim "check: sudo snapper -c root list"; return 1
-    fi
-  elif [ "$SNAPSHOTS" = require ]; then
-    R_STATUS=skipped; R_SUMMARY="Snapshots are required but this computer can't take one, so nothing was changed."
-    bad "$R_SUMMARY"; return 2
-  else
-    warn "no snapshot possible on this disk — continuing with every other safety check"
-  fi
-}
 apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   local mode="$1"; shift
   local extra=("$@") stamp before_units before_state rc
@@ -408,6 +480,10 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   R_PROBLEMS=()
 
   step "1. Getting ready"
+  if ! package_trust; then
+    R_STATUS=failed; R_SUMMARY="Prime could not confirm that all software sources require trusted signatures. Check your software sources before retrying."
+    bad "$R_SUMMARY"; return 1
+  fi
   if ! lock_wait "$([ "$mode" = manual ] && echo 600 || echo 0)"; then
     R_STATUS=skipped; R_SUMMARY="The package database is locked, so no packages were changed."
     bad "$R_SUMMARY"; return 2
@@ -415,79 +491,107 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   local fg bf; fg="$(free_gb)"; bf="$(boot_free_mb)"
   if [ "${fg:-0}" -lt "$MIN_FREE_GB" ]; then
     R_STATUS=skipped; R_SUMMARY="Only ${fg} GB of disk space is free (an update needs ${MIN_FREE_GB} GB), so nothing was changed."
-    bad "$R_SUMMARY"; dim "free some space (Downloads, Trash, old games), then try again — or: sudo paccache -rk1"; return 2
+    bad "$R_SUMMARY"; dim "Make space by reviewing Downloads, Trash and old games, then try again."; return 2
   fi
   if [ -n "$bf" ] && [ "$bf" -lt 120 ]; then
     R_STATUS=skipped; R_SUMMARY="The boot partition is almost full (${bf} MB free) — a new kernel might not fit, so nothing was changed."
     bad "$R_SUMMARY"; dim "remove kernels you don't use, or ask for help — updating now could stop the computer from starting"; return 2
   fi
   ok "disk space: ${fg} GB free${bf:+, boot partition ${bf} MB free}"
-  before_units="$(failed_units)"
 
-  step "2. Checking for updates"
+  # Protect the database refresh and the separate signing-key transaction too.
+  step "2. Safety snapshot"
+  if can_snapshot; then
+    if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
+    else
+      R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
+      bad "$R_SUMMARY"; dim "Open Settings → Updates → System snapshots to check saved copies."; return 1
+    fi
+  elif [ "$mode" = nightly ] || [ "$SNAPSHOTS" = require ]; then
+    R_STATUS=failed; R_SUMMARY="Safety snapshots are unavailable. Open Settings → Updates to review your options."
+    bad "$R_SUMMARY"; return 1
+  else
+    warn "no snapshot possible on this disk — continuing with every other safety check"
+  fi
+
+  local digest=unavailable
+  if [ -n "$R_SNAP" ] && ! digest="$(boot_digest)"; then
+    if [ "$mode" = nightly ]; then
+      R_STATUS=failed; R_SUMMARY="Couldn’t verify startup files. Automatic installation stopped. Open Settings → Updates for help."
+      bad "$R_SUMMARY"; return 1
+    fi
+    # A manual repair may need to rebuild an already missing image.
+    digest=unavailable
+    warn "Startup files could not be verified. Graphical restore will be unavailable."
+  fi
+
+  step "3. Checking for updates"
   if ! run_logged sync pacman -Sy "${PACMAN_FLAGS[@]}"; then
     if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}" || rc=1; else rc=1; fi
     if [ "${rc:-0}" = 1 ]; then
-      R_STATUS=skipped; R_SUMMARY="Couldn't refresh the package database. No packages were installed."
+      R_STATUS=skipped; R_SUMMARY="Couldn't reach the update servers (no internet?), so nothing was changed."
       bad "$R_SUMMARY"; return 2
     fi
   fi
-  local pending; pending="$(pacman -Qu 2>/dev/null)"
+  # pacman also exits 1 with no output when no packages need updating.
+  local pending query_rc=0
+  pending="$(pacman -Qu 2>"$STATE/.query-errors")" || query_rc=$?
+  if [ "$query_rc" != 0 ] && { [ "$query_rc" != 1 ] || [ -n "$pending" ] || [ -s "$STATE/.query-errors" ]; }; then
+    cat "$STATE/.query-errors" >> "$LOG"
+    R_STATUS=failed; R_SUMMARY="Could not check installed software. Try again from Settings → Updates."
+    bad "$R_SUMMARY"; return 1
+  fi
   R_COUNT="$(printf '%s' "$pending" | grep -c . || true)"
+  before_units="$(failed_units)"
   if [ "$R_COUNT" = 0 ] && [ ${#extra[@]} -eq 0 ]; then
     ok "the system is already up to date"
   else
     ok "$R_COUNT system update(s) to install"
+    # An empty check must not replace the restore point for the last install.
+    if ! sput snapshot-boot "$R_SNAP $digest" || ! sput snapshot-last "$R_SNAP"; then
+      R_STATUS=failed; R_SUMMARY="Could not save recovery information. Installation stopped."
+      bad "$R_SUMMARY"; return 1
+    fi
     # signing keys first: an outdated keyring makes every later download "invalid"
     local keys; keys="$(printf '%s\n' "$pending" | awk '{print $1}' | grep -Ex '(archlinux|cachyos)-keyring' | tr '\n' ' ')"
     if [ -n "$keys" ]; then
-      say "    taking a safety snapshot before the keyring update"
-      snapshot_for_update || return $?
       say "    updating the package signing keys first"
       # shellcheck disable=SC2086
       run_logged keyring pacman -S --needed "${PACMAN_FLAGS[@]}" $keys \
         || { R_STATUS=failed; R_SUMMARY="Couldn't update the package signing keys, so nothing else was changed."; bad "$R_SUMMARY"; return 1; }
     fi
 
-    step "3. Downloading the remaining packages"
+    step "4. Downloading packages"
     if ! run_logged download pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if mirror_trouble; then refresh_mirrors; run_logged sync-retry pacman -Syy "${PACMAN_FLAGS[@]}"; fi
       if ! run_logged download-retry pacman -Suw --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
         R_STATUS=skipped; R_SUMMARY="Some updates couldn't be downloaded. Prime will try again later."
-        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its signature check. Prime will try again later."
-        if [ -n "$keys" ]; then R_SUMMARY="$R_SUMMARY The package signing keys were already updated."; fi
+        grep -qi 'invalid or corrupted package\|signature' "$LOG" && R_SUMMARY="An update failed its safety signature check. This usually fixes itself within a day."
         bad "$R_SUMMARY"; return 2
       fi
     fi
     ok "everything downloaded"
 
-    step "4. Safety snapshot"
-    if [ -z "$keys" ]; then snapshot_for_update || return $?; fi
-
     step "5. Installing — please keep the computer on"
-    # A closed terminal (HUP), Ctrl+C/stop (INT), or broken log pipe (PIPE)
-    # must never interrupt pacman while packages are being written.
-    trap '' HUP INT PIPE
     before_state="$(pkg_state)"
-    if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]+"${extra[@]}"}"; then
+    if ! INHIBIT=1 run_logged install pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]}"; then
       if [ "$(pkg_state)" = "$before_state" ]; then
-        R_STATUS=failed; R_SUMMARY="The rest of the package update stopped before changing the installed package set."
+        R_STATUS=failed; R_SUMMARY="The main package installation stopped. Signing keys may already have changed."
         grep -q 'conflicting files\|are in conflict\|exists in filesystem' "$LOG" && R_SUMMARY="$R_SUMMARY Two packages want the same file — this usually needs a person (see the log)."
-        bad "$R_SUMMARY"; dim "details: $LOG"; [ "$mode" = nightly ] && trap - HUP INT PIPE; return 1
+        bad "$R_SUMMARY"; dim "details: $LOG"; return 1
       fi
       warn "the install stopped part-way — finishing it"
       lock_wait 30 >/dev/null || true
-      if ! INHIBIT=1 run_logged install-retry pacman -Su --needed "${PACMAN_FLAGS[@]}" "${extra[@]+"${extra[@]}"}"; then
+      if ! INHIBIT=1 run_logged install-retry pacman -Su --needed "${PACMAN_FLAGS[@]}"; then
         R_STATUS=broken; R_SUMMARY="The update stopped part-way and couldn't finish by itself."
         bad "$R_SUMMARY"
         R_PROBLEMS+=("the update is unfinished")
       fi
     fi
-    [ "$mode" = nightly ] && trap - HUP INT PIPE
     [ "$R_STATUS" = broken ] || ok "installed"
   fi
 
-  if [ "$FLATPAK" = yes ] && command -v flatpak >/dev/null; then
+  if [ "$R_STATUS" != broken ] && [ "$FLATPAK" = yes ] && command -v flatpak >/dev/null; then
     step "6. App Store apps"
     if run_logged flatpak flatpak update -y --noninteractive --system; then
       R_FLATPAK=ok; ok "App Store apps up to date"
@@ -499,16 +603,23 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   health_after "$before_units" "$stamp"
   [ "$R_STATUS" = broken ] || { [ ${#R_PROBLEMS[@]} -gt 0 ] && R_STATUS=attention || R_STATUS=ok; }
   rm -f "$stamp"
+  if [ "$R_STATUS" = broken ]; then
+    # Retain the original reference through failed manual repair attempts.
+    [ -e "$STATE/recovery-required" ] || sput recovery-required "$R_SNAP"
+    bad "$R_SUMMARY"
+    return 1
+  fi
+  if [ "$mode" = manual ] && [ "$R_STATUS" = ok ]; then
+    if ! rm -f "$STATE/recovery-required"; then
+      R_STATUS=failed; R_REBOOT=no; R_SUMMARY="Could not clear the recovery warning. Automatic updates remain paused."
+      return 1
+    fi
+  fi
   return 0
 }
 
-health_after() { # health_after <failed units before> <stamp file>
-  local before="$1" stamp="$2" newfail k pb img
-  if pacman -Dk >/dev/null 2>&1; then ok "package database is consistent"
-  else bad "package database has problems"; R_PROBLEMS+=("package database inconsistent (pacman -Dk)"); fi
-
-  # will it start? every installed kernel needs its kernel and startup image
-  local kernels_ok=1
+startup_files_present() {
+  local pb img k kernels_ok=1
   if ! pacman -Qq limine-mkinitcpio-hook >/dev/null 2>&1 && ls "$BOOT_DIR"/vmlinuz-* >/dev/null 2>&1; then
     for k in "$MODULES_DIR"/*/pkgbase; do
       [ -r "$k" ] || continue
@@ -518,6 +629,17 @@ health_after() { # health_after <failed units before> <stamp file>
       done
     done
   fi
+  [ "$kernels_ok" = 1 ]
+}
+
+health_after() { # health_after <failed units before> <stamp file>
+  local before="$1" stamp="$2" newfail k
+  if pacman -Dk >/dev/null 2>&1; then ok "package database is consistent"
+  else bad "package database has problems"; R_PROBLEMS+=("installed software records are inconsistent"); fi
+
+  # will it start? every installed kernel needs its kernel and startup image
+  local kernels_ok=1
+  startup_files_present || kernels_ok=0
   if grep -Eq '==> ERROR|mkinitcpio.*(error|failed)' "$LOG" 2>/dev/null; then kernels_ok=0; warn "the startup image builder reported an error"; fi
   if [ "$kernels_ok" = 0 ]; then
     say "    rebuilding the startup images (this is the usual fix)…"
@@ -525,7 +647,7 @@ health_after() { # health_after <failed units before> <stamp file>
     if pacman -Qq limine-mkinitcpio-hook >/dev/null 2>&1 && command -v limine-mkinitcpio >/dev/null; then run_logged repair-initramfs limine-mkinitcpio; rrc=$?
     elif command -v mkinitcpio >/dev/null; then run_logged repair-initramfs mkinitcpio -P; rrc=$?
     elif command -v dracut >/dev/null; then run_logged repair-initramfs dracut --regenerate-all --force; rrc=$?; fi
-    if [ "$rrc" = 0 ]; then ok "startup images rebuilt"
+    if [ "$rrc" = 0 ] && startup_files_present; then ok "startup images rebuilt"
     else bad "the computer might not start normally"; R_PROBLEMS+=("startup images could not be rebuilt"); R_STATUS=broken; fi
   else ok "kernel and startup images are in place"; fi
 
@@ -540,7 +662,15 @@ health_after() { # health_after <failed units before> <stamp file>
 
   R_PACNEW="$(find /etc -name '*.pacnew' -newer "$stamp" 2>/dev/null | wc -l | tr -d ' ')"
   [ "$R_PACNEW" -gt 0 ] && warn "$R_PACNEW settings file(s) have a newer version to look at (*.pacnew) — not urgent" \
-    && dim "your settings were kept; compare when convenient: sudo DIFFPROG=meld pacdiff"
+    && dim "Your settings were kept. Ask for help if an app behaves differently."
+
+  if [ -e "$STATE/recovery-required" ] && [ "${#R_PROBLEMS[@]}" -gt 0 ]; then
+    R_STATUS=broken
+  fi
+  if [ "$R_STATUS" = broken ]; then
+    R_SUMMARY="The system needs repair. Do not restart yet. Open Settings → Updates → Undo the last update."
+    return
+  fi
 
   # restart needed? a new kernel, or core pieces that are only loaded at start-up
   local changed kernels
@@ -558,7 +688,7 @@ health_after() { # health_after <failed units before> <stamp file>
 # ── reporting ────────────────────────────────────────────────────────────────
 write_lastrun() { # write_lastrun <mode>
   ensure_state
-  local seq; seq=$(( $(sget_int seq 0) + 1 )); sput seq "$seq"
+  local seq; seq=$(( $(sget seq || echo 0) + 1 )); sput seq "$seq"
   PRIME_R="$R_STATUS" PRIME_S="$R_SUMMARY" PRIME_C="$R_COUNT" PRIME_SN="$R_SNAP" PRIME_RB="$R_REBOOT" \
   PRIME_PN="$R_PACNEW" PRIME_FP="$R_FLATPAK" PRIME_M="$1" PRIME_SEQ="$seq" PRIME_LOG="$LOG" \
   PRIME_PR="$(printf '%s\n' "${R_PROBLEMS[@]+"${R_PROBLEMS[@]}"}")" \
@@ -608,8 +738,8 @@ report_result() { # after apply_update in nightly mode: tell the person, in plai
       notify_users normal "$t" "$b" ;;
     broken)
       t="The update didn't finish — please read"
-      b="Your computer still works, but don't restart it yet if you can avoid it. Open Settings → Updates → Undo the last update for the safe way back."
-      [ -n "$R_SNAP" ] && b="$b If it won't start: pick snapshot #$R_SNAP ('before update') in the boot menu."
+      b="Do not restart yet. Open Settings → Updates → Undo the last update for recovery steps."
+      [ -n "$R_SNAP" ] && b="$b Recorded system snapshot #$R_SNAP."
       notify_users critical "$t" "$b" ;;
     failed)
       notify_users normal "Update postponed" "$R_SUMMARY" ;;
@@ -619,23 +749,11 @@ report_result() { # after apply_update in nightly mode: tell the person, in plai
 
 # ── counting what's waiting (no changes: checkupdates uses its own database copy) ─
 lines() { grep -c . || true; }
-count_repo() {
-  fact_override repo_updates && return 0
-  command -v checkupdates >/dev/null || { echo 0; return 0; }
-  local out rc=0
-  out="$(timeout 120 checkupdates 2>/dev/null)" || rc=$?
-  case "$rc" in
-    0|2) printf '%s' "$out" | lines; return 0 ;;
-    *)   return 1 ;;
-  esac
-}
+count_repo()     { fact_override repo_updates && return 0; command -v checkupdates >/dev/null || { echo 0; return; }; { timeout 120 checkupdates 2>/dev/null || true; } | lines; }
 count_security() { # packages with a known security fix waiting (arch-audit), "" when unknown
   fact_override security_updates && return 0
-  command -v arch-audit >/dev/null || return 1
-  local out rc=0
-  out="$(timeout 60 arch-audit -u -q 2>/dev/null)" || rc=$?
-  [ "$rc" -eq 0 ] || return 1
-  printf '%s' "$out" | lines
+  command -v arch-audit >/dev/null || return 0
+  { timeout 60 arch-audit -u -q 2>/dev/null || true; } | lines
 }
 count_flatpak()  { fact_override flatpak_updates && return 0; command -v flatpak >/dev/null || { echo 0; return; }; { timeout 120 flatpak remote-ls --updates --system --columns=application 2>/dev/null || true; } | lines; }
 count_aur() {
@@ -649,6 +767,7 @@ count_aur() {
 # ── the nightly decision ─────────────────────────────────────────────────────
 # Prints why not, returns 1, when now is not the moment; returns 0 to go ahead.
 cycle_gates() {
+  [ ! -e "$STATE/recovery-required" ] || { echo "system repair needed"; return 1; }
   local g pw ba
   g="$(gaming)"; [ -n "$g" ] && { echo "a game or fullscreen window is open ($g)"; return 1; }
   pw="$(power)"
@@ -663,10 +782,10 @@ cycle_gates() {
 
 due_reason() { # prints why a run is due now, or returns 1
   local t last_ok last_try overdue
-  t="$(now)"; last_ok="$(sget_int last-success 0)"; last_try="$(sget_int last-attempt 0)"
+  t="$(now)"; last_ok="$(sget last-success || echo 0)"; last_try="$(sget last-attempt || echo 0)"
   [ $(( t - last_try )) -ge 72000 ] || return 1          # at most one real check per ~20h
   [ "$POLICY" = ask ] && { quiet_now && return 1; echo "time for the daily check"; return 0; }
-  [ "$last_ok" = 0 ] && last_ok="$(sget_int installed-at 0)"
+  [ "$last_ok" = 0 ] && last_ok="$(sget installed-at || echo 0)"
   overdue=$(( t - last_ok >= CATCH_UP_DAYS * 86400 ))
   if in_hours "$(hour)" "$WINDOW_START" "$WINDOW_END"; then
     local aw; aw="$(away_minutes)"
@@ -691,12 +810,16 @@ cmd_cycle() {
   exec 9>"$STATE/apply.lock" || return 1
   flock -n 9 || { say "another Prime update is running"; return 0; }
   [ "$POLICY" = off ] && { say "automatic updates are off"; return 0; }
+  if [ -e "$STATE/recovery-required" ]; then
+    warn "Automatic updates are paused until the system is repaired. Open Settings → Updates."
+    return 5
+  fi
   if [ -e "$STATE/PAUSED" ]; then
     local until; until="$(sget PAUSED)"
     if [ -n "$until" ] && [ "$(now)" -ge "$until" ]; then rm -f "$STATE/PAUSED"; hist "pause ended"
     else say "paused"; return 0; fi
   fi
-  local fails; fails="$(sget_int failcount 0)"
+  local fails; fails="$(sget failcount || echo 0)"
   if [ "$fails" -ge "$FAIL_LIMIT" ]; then
     say "stopped after $fails failed runs — waiting for a person (prime-update, or: prime-system-update clear-failure)"
     return 0
@@ -708,13 +831,7 @@ cmd_cycle() {
   sput last-attempt "$(now)"
 
   local repo sec fp aur
-  if ! repo="$(count_repo)"; then
-    sput last-attempt "$(( $(now) - 72000 + 3600 ))"
-    hist "skipped: couldn't check for updates (offline or mirror error)"
-    say "not now: couldn't check for updates"
-    return 0
-  fi
-  fp=0; [ "$FLATPAK" = yes ] && fp="$(count_flatpak)"
+  repo="$(count_repo)"; fp=0; [ "$FLATPAK" = yes ] && fp="$(count_flatpak)"
   aur=0; [ "$AUR_NOTIFY" = yes ] && aur="$(count_aur)"
   sput pending "$repo $fp $aur"
 
@@ -729,8 +846,8 @@ cmd_cycle() {
       notify_users normal "Updates are ready" "$repo system update(s)$([ "${fp:-0}" -gt 0 ] && echo " and $fp app update(s)") are ready. A safety snapshot is taken first." ask
       hist "asked: $repo system + $fp app updates ready"; return 0 ;;
     security)
-      sec="$(count_security)" || sec=""
-      local last_ok; last_ok="$(sget_int last-success 0)"
+      sec="$(count_security)"
+      local last_ok; last_ok="$(sget last-success || echo 0)"
       # without arch-audit there is no way to tell, so fall back to a weekly full update
       local max_days="$SECURITY_MAX_DAYS"; [ -n "$sec" ] || { sec=0; max_days=7; }
       if [ "$sec" = 0 ] && [ $(( $(now) - last_ok )) -lt $(( max_days * 86400 )) ]; then
@@ -749,6 +866,8 @@ cmd_cycle() {
     *)            sput failcount "$(( fails + 1 ))" ;;
   esac
   report_result nightly
+  # The service treats ordinary failures (1) as handled. Recovery must stand out.
+  [ "$R_STATUS" != broken ] || return 5
   [ "$rc" = 1 ] && return 1
   return 0
 }
@@ -764,6 +883,10 @@ cmd_apply() {
       --ensure) ensure="${2:-}"; shift ;;
     esac; shift
   done
+  if [ "$mode" != manual ] && [ -e "$STATE/recovery-required" ]; then
+    bad "Automatic updates are paused until the system is repaired."
+    return 1
+  fi
   if [ -n "$ensure" ] && [ -r "$ensure" ]; then
     local p
     while read -r p; do
@@ -839,7 +962,7 @@ when_words() { # epoch -> "today 03:41" / "yesterday 03:41" / "3 days ago"
 
 cmd_status() {
   if [ "${1:-}" = --json ]; then
-    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([ -e "$STATE/PAUSED" ] && echo 1 || echo 0)" \
+    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([[ -e "$STATE/PAUSED" || -e "$STATE/recovery-required" ]] && echo 1 || echo 0)" \
     PRIME_FC="$(sget failcount)" PRIME_PE="$(sget pending)" python3 - "$STATE/last-run.json" <<'PY'
 import json, os, sys
 e = os.environ
@@ -855,15 +978,16 @@ PY
     return
   fi
   step "Prime updates"
+  [ ! -e "$STATE/recovery-required" ] || warn "Automatic updates paused. Do not restart until the system is repaired."
   say "  setting:      $(policy_words)"
   say "  last update:  $(when_words "$(sget last-success)")"
   [ -e "$STATE/PAUSED" ] && say "  paused until: $(date -d "@$(sget PAUSED)" '+%a %d %b %H:%M' 2>/dev/null)"
-  local f; f="$(sget_int failcount 0)"; [ "$f" -gt 0 ] && warn "the last $f automatic run(s) did not finish"
+  local f; f="$(sget failcount || echo 0)"; [ "$f" -gt 0 ] && warn "the last $f automatic run(s) did not finish"
   if [ -r "$STATE/last-run.json" ]; then
     say "  last result:  $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["status"], "—", d["summary"] or "%d update(s)" % d["updates"])' "$STATE/last-run.json" 2>/dev/null)"
   fi
   systemctl is-enabled prime-system-update.timer >/dev/null 2>&1 && ok "nightly service is on" \
-    || { [ "$POLICY" = off ] && dim "nightly service is off" || warn "nightly service is not enabled (sudo systemctl enable --now prime-system-update.timer)"; }
+    || { [ "$POLICY" = off ] && dim "nightly service is off" || warn "Automatic checks are off. Review Settings → Updates."; }
 }
 
 cmd_gates() {
@@ -879,9 +1003,7 @@ cmd_gates() {
 cmd_check() {
   step "What's waiting"
   local repo sec fp aur
-  repo="$(count_repo)" || repo="?"
-  sec="$(count_security)" || sec=""
-  fp="$(count_flatpak)"; aur="$(count_aur)"
+  repo="$(count_repo)"; sec="$(count_security)"; fp="$(count_flatpak)"; aur="$(count_aur)"
   say "  system:        ${repo:-0} update(s)${sec:+ — $sec with security fixes}"
   say "  App Store:     ${fp:-0} update(s)"
   [ -n "$MAIN_USER" ] && say "  AUR:           ${aur:-0} update(s) (installed only when you run Update everything)"
@@ -890,26 +1012,36 @@ cmd_check() {
 cmd_snapshots() {
   if [ "${1:-}" = --tsv ]; then snapshots_tsv; return; fi
   step "Can an update be undone?"
-  local lvl msg fix
-  while IFS=$'\t' read -r lvl msg fix; do
+  local lvl msg fix id
+  while IFS=$'\t' read -r lvl msg fix id; do
     case "$lvl" in ok) ok "$msg" ;; warn) warn "$msg" ;; *) bad "$msg" ;; esac
-    [ -n "$fix" ] && dim "fix: $fix"
+    [ -n "$fix" ] && dim "${id:+the button: }$fix${id:+ (the health check, Super+H)}"
   done < <(snapshots_tsv)
 }
 
 cmd_undo() {
-  local bl snap date=""
+  local bl snap
   bl="$(bootloader)"; snap="$(last_prime_snapshot)"
-  [ -r "$STATE/last-run.json" ] && date="$(python3 -c 'import json,sys,time; d=json.load(open(sys.argv[1])); print(time.strftime("%A %d %B at %H:%M", time.localtime(d["time"])))' "$STATE/last-run.json" 2>/dev/null)"
   step "Undo the last update"
   if booted_from_snapshot; then
     say "  You are running from a snapshot right now — the computer as it was before an update."
     say "  If everything works, make it permanent:"
     case "$bl" in
-      limine) say "    open a terminal and run:  ${Bo}sudo limine-snapper-restore${N}   and follow the questions" ;;
+      limine) say "    Ask for help keeping this version before restarting." ;;
       *)      say "    open ${Bo}Btrfs Assistant${N} → Snapper → pick the same snapshot → Restore, then restart" ;;
     esac
     say "  If you changed your mind, just restart and pick the normal entry at the top of the boot menu."
+    return 0
+  fi
+  if [ -e "$STATE/recovery-required" ]; then
+    warn "Do not restart yet. The last system update needs repair."
+    if [[ "$snap" =~ ^[1-9][0-9]*$ ]]; then
+      say "  Look for Prime: before update #$snap in Settings → Updates → System snapshots."
+    else
+      say "  Prime has no recorded recovery snapshot for this update."
+    fi
+    say "  Try Settings → Updates → Update everything once to repair the system."
+    say "  If repair fails, keep this screen open and ask for help before restarting."
     return 0
   fi
   if [ "$(root_fs)" != btrfs ] || ! has_snapper_root; then
@@ -918,16 +1050,19 @@ cmd_undo() {
     say "    Settings → About & Help → Restore desktop settings"
     return 0
   fi
-  say "  Your files (Documents, Pictures, …) are never touched by this — only the system."
-  [ -n "$snap" ] && say "  The last safety snapshot is ${Bo}#$snap${N}${date:+, taken before the update on $date}."
+  if ! [[ "$snap" =~ ^[1-9][0-9]*$ ]]; then
+    warn "No recovery snapshot is recorded. Check Settings → Updates → System snapshots before restarting."
+    return 0
+  fi
+  say "  Save your work. Check Settings → Updates → System snapshots for Prime: before update #$snap."
+  say "  If it is missing, stop here and ask for help."
   say
   case "$bl" in
     limine)
       say "  1. Restart the computer."
       say "  2. In the boot menu, open ${Bo}Snapshots${N} and pick the one marked ${Bo}Prime: before update${N}${snap:+ (#$snap)}."
       say "  3. The computer starts as it was before the update. Check that it works."
-      say "  4. To keep it that way: Settings → Updates → Undo the last update again (it will offer to make it permanent),"
-      say "     or run:  sudo limine-snapper-restore" ;;
+      say "  4. Ask for help before making this version permanent." ;;
     grub)
       say "  1. Restart the computer."
       say "  2. In the boot menu, choose ${Bo}snapshots${N} and pick the one marked ${Bo}Prime: before update${N}${snap:+ (#$snap)}."
@@ -935,9 +1070,9 @@ cmd_undo() {
       say "  4. To keep it that way: open Btrfs Assistant → Snapper → select that snapshot → Restore → restart." ;;
     *)
       say "  This computer's boot menu can't start snapshots, so undo works from the desktop:"
-      say "  1. Open ${Bo}Btrfs Assistant${N} (install it with: sudo pacman -S btrfs-assistant)."
-      say "  2. Snapper tab → select ${Bo}Prime: before update${N}${snap:+ (#$snap)} → Restore."
-      say "  3. Restart the computer." ;;
+      say "  1. Open Settings → Updates → Undo the last update. If verification fails, stop and ask for help."
+      say "  2. Follow the instructions to restore the verified snapshot #$snap."
+      say "  3. Restart only when the app confirms the restore is complete." ;;
   esac
   say
   dim "Prefer a person to help? Show them this screen — it says exactly where the safe copy is."
@@ -947,9 +1082,12 @@ cmd_history() { tail -n "${1:-30}" "$STATE/history.log" 2>/dev/null || say "  (n
 
 case "${1:-status}" in
   status)        shift; cmd_status "$@" ;;
+  package-trust) package_trust ;;
+  bootloader)    bootloader ;;
   gates)         cmd_gates ;;
   check)         cmd_check ;;
   snapshots)     shift; cmd_snapshots "$@" ;;
+  verify-recovery)   verify_recovery "${2:-}" || exit 3 ;;
   undo)          cmd_undo ;;
   history|log)   shift; cmd_history "$@" ;;
   cycle)         cmd_cycle ;;

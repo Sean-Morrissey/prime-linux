@@ -18,7 +18,6 @@ bash install.sh            # --dry-run to see what it would do
 
 Log out, choose **Hyprland** on the login screen (after the first *Update everything* it is
 listed as **Prime**). Undo: `prime-uninstall`.
-(The repo is private today; the curl line works once it is public.)
 
 ## How it is put together
 
@@ -70,37 +69,14 @@ needed); `tests/install-in-container.sh` repeats it on a real install.
 | Rule | How it is met |
 |---|---|
 | No terminal | Prime's own tasks (health check, updates, About, add-ons, update list, undo an update, the AI answer) run in a **Prime window** (`prime-panel`): progress and results as rows that say *OK*, *Fixed*, *Needs you*, with buttons for the fix. A password is asked for in a Prime box (`prime-askpass`, used by `sudo -A`). Wi-Fi is a picker (`prime-wifi`), the processor/memory/graphics readouts open **Activity** (`prime-activity`). Menu rows use `kind: "panel"` (the old `"term"` means the same and never opens a terminal); `prime-float` remains only as a shim for old custom rows. |
-| One text size | Theme → **Text size** (Small / Default / Large / Larger, `prime-theme --set-text`) is the only font size. It sets the system font; the bar, notifications, Spotlight and Prime windows size text in `rem` from it, and `prime-theme` writes `fonts.rasi` (menus), the lock-screen, title-bar and terminal sizes from the same base. |
+| One text size | Theme → **Text size** (Small / Default / Large / Larger, `prime-theme --set-text`) is the only font size. It sets the system font; the bar, notifications, Prime Search and Prime windows size text in `rem` from it, and `prime-theme` writes `fonts.rasi` (menus), the lock-screen, title-bar and terminal sizes from the same base. |
 | Keyboard | `Super+Alt+B` lists every bar item and opens its menu (the same as right-clicking it); `Ctrl+Shift+Esc` opens Activity; every bind has a description (`Super+/`). |
-| Names | Every bar item has a worded tooltip; Prime windows and Spotlight give every row and control an accessible name. (rofi pickers have no screen-reader support — a known gap.) |
+| Names | Every bar item has a worded tooltip; Prime windows and Prime Search give every row and control an accessible name. (rofi pickers have no screen-reader support — a known gap.) |
 | Not colour alone | Muted sound says *Muted*; the lock screen says *Caps Lock is on* and *Wrong password*; title-bar buttons carry ✕ − +; Activity says *idle / light / busy*; update and notification tooltips say the state. |
 
 Previews of each surface: `layer/branding/previews/` (re-render with
 `layer/branding/src/preview-desktop.sh`; the lock screen and title bars are mocks
 from the same values, because only Hyprland can draw them).
-
-## Keeping it from breaking under you
-
-Prime's tests run when **Prime** changes. Most of the breaks people actually hit came
-from the other direction: CachyOS and Arch rolled forward, something the layer leans on
-changed, and nobody knew until the desktop misbehaved. Hyprland 0.57 replaced the whole
-config language that way; waybar's workspace clicks went silent the same way a layer up.
-Neither was a regression in Prime's code, so no amount of testing Prime's code would
-have found them.
-
-Two things watch for it now, one before it reaches anyone and one after:
-
-- **`os/arch/tested-against.txt`** says, for each component Prime drives through a config
-  or a command line, which version it was last checked against and when.
-  `.github/workflows/upstream-watch.yml` reads the live repos every Monday and writes any
-  gap into the job summary — so the warning lands in CI, not mid-task on somebody's
-  desktop. A drift is a prompt to go and look, then either move the line or write the
-  port. `tests/check-static.py` keeps the file honest: every component named must be one
-  Prime actually installs, with a major.minor version and the date somebody checked it.
-- **Check and fix** (`prime-doctor`) catches what still gets through, and says it out
-  loud rather than leaving it silent: settings the compositor dropped
-  (`prime-hypr-errors`), a desktop part that stopped, title bars that need rebuilding
-  after a Hyprland update, and which building blocks jumped a version since last time.
 
 ## A fresh install comes up as Prime
 

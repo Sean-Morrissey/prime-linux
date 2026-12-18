@@ -1,6 +1,6 @@
 # Prime Linux Phase 1 · 18 December 2026
 
-**Phase 1 remains open.** The physical desktop and ProBook each passed three deep sleeps on rc.2. The desktop now runs signed rc.3. Snapshot 278 is staged for a single test boot. Leave the original system as the persistent default. No push, public release or Phase 2.
+**Phase 1 remains open.** The physical desktop and ProBook each passed three deep sleeps on rc.2. The desktop now runs signed rc.3. The desktop completed a trial of snapshot 278 and returned to its original updated root. No push, public release or Phase 2.
 
 ## rc.2 candidate and change inventory
 
@@ -87,7 +87,7 @@ Three kernel successes, zero failures. Sean confirmed password entry each time. 
 
 ## rc.3 recovery follow-up
 
-Sean signed v2026.12.2-rc.3 at `e2bdf8b3593cf4e50c06d1a2802a9a4be343e7ef`. Private bundle SHA-256 `224bb22138bc4b92e1ede6bddb90f15a8067f40f8f25be4027987db0f5f512ee`. The existing release key verified the exact tag. Object and ancestry checks passed. [All paths since rc.2](from-rc2.txt) include the earlier report and six implementation or test files.
+Sean signed v2026.12.2-rc.3 at `e2bdf8b3593cf4e50c06d1a2802a9a4be343e7ef`. Private bundle SHA-256 `224bb22138bc4b92e1ede6bddb90f15a8067f40f8f25be4027987db0f5f512ee`. The existing release key verified the exact tag. Object and ancestry checks passed. [All paths since rc.2](from-rc2.txt) include the earlier report and six implementation or test files. [All 213 paths from v2026.12.1 to signed rc.3](rc3-from-desktop.txt) include 46 paths outside documentation.
 
 - `layer/system/updates/prime-recovery` checks the extra CachyOS Btrfs mounts, temporary filesystem and specific NTFS declaration against the live layout. Trial and Keep validate shared mounts. Package state remains on root.
 - `layer/system/updates/prime-system-update` and `layer/bin/prime-snapshots` explain confirmed kernel differences and withhold restore actions. The [kernel warning](kernel-mismatch.png) uses synthetic snapshot 42. The physical refusal on 274 was on rc.2.
@@ -109,8 +109,20 @@ Verified read-only baseline 277, a separate rc.2 bundle with a complete history,
 | nvtop | 3.4.0-1.1 | 4.0.0-1.1 |
 | python-filelock | 4.2.9-1 | 4.2.10-1 |
 
-Sean followed the dock, Settings search and Undo route to [review 278](rc3-desktop-review.png), then confirmed Try once. Verified a separate trial root and snapshot store, matching recovery receipt, update hold, matching images and one-shot EFI selection. The effective default is temporarily the trial. The persistent loader default is linux-cachyos.conf with no persistent EFI override.
+Sean followed the dock, Settings search and Undo route to [review 278](rc3-desktop-review.png), then confirmed Try once. Verified a separate trial root and snapshot store, matching recovery receipt, update hold, matching images and one-shot EFI selection. The initial effective default reflected the one-time override. The persistent loader default is linux-cachyos.conf with no persistent EFI override.
 
-## Remaining gate
+At 17:17:38 Detroit time a new boot selected the separate trial root and its own snapshot store. Secure Boot remained enabled. All three packages matched the older column, the database passed, and the shared home still ran signed rc.3. The recovery hold blocked automatic updates. Verified full connectivity, a live 1920 × 1080 display, title bars, dock and top bar, with no nonempty Hyprland configuration errors. Sean confirmed normal files, desktop and the Keep option. The original startup files still matched the archive. The one-time selection was consumed, the original system was again the default, and Btrfs reported zero device errors.
 
-Verify the trial boot and automatic return, then finish recovery on the original system. Avoid Keep on this desktop while the separate LTS loader entry still targets the original root. A one-time return cannot demonstrate a forward package upgrade. Permanent rollback and reapplication were proven separately on the ProBook and disposable guests. No changed-kernel rollback, physical unattended upgrade, exhaustive physical control audit, or stock ISO test has been demonstrated. The ProBook touchpad crash remains unresolved. Phase 2 stays on hold.
+At 17:22:47 a different boot returned to the original root. The selected and default entry both read linux-cachyos.conf. All three newer versions were installed again. The signed rc.3 checkout was clean, the two helpers matched and Secure Boot remained enabled. The database check, full network access, title bars, dock and bar passed. Sean confirmed Finish recovery. The trial marker and temporary boot entry disappeared. No one-shot selection or repair remained. The two trial subvolumes remain on disk by design. The boot archive comparison differed only at loader/random-seed after reboot. Both kernels, initramfs images and original loader entries matched. Backup checksums passed and snapshot 278 qualified again.
+
+### Unattended evidence
+
+The timer is enabled and active under automatic policy, with no pause, no recovery hold and zero failures. The last manual run at 17:12:31 on December 18 prevents a due check for 20 hours. The first normal eligible window is December 20 from 03:00 to 06:00 Detroit time, subject to power, idle and package availability. No additional watcher, clock adjustment or policy change was made.
+
+The December 16 desktop history reports a successful nightly run with snapshot 242. Package records show a completed transaction that minute. This predates these candidates. Between rc.2 and rc.3 the timer, service, default update configuration and scheduling code from cycle_gates through cmd_cycle are byte-identical. The clean VM exercised rc.2 scheduling. Live rc.3 unattended installation still needs its own observation.
+
+## Follow-up before a public release
+
+- Verify an actual unattended package upgrade on the physical candidate, including the next boot. Exercise installation from stock media and finish the physical control audit. The screenshot sets cover 22 candidate images and five isolated control captures.
+- Keep changed-kernel snapshots such as 274 blocked until matching boot images can be recovered. Avoid permanent Keep on this dual-kernel desktop until the alternate LTS entry follows the kept root. Trial and return proved the original system comes back. The ProBook and disposable VMs separately demonstrated permanent rollback and forward package reapplication.
+- Investigate the earlier ProBook touchpad crash. Retain the accepted 2D guest path. A single accelerated adapter remains unverified after wake.

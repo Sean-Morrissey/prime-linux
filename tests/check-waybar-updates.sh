@@ -100,3 +100,17 @@ stub "$L/bin/prime-titlebars" 'exit 1'
 "$L/bin/prime-update" >"$T/result"
 grep -q '^@summary Some steps need attention' "$T/result"
 echo '  PASS  title bar failure remains visible in the final summary'
+
+# The panel waits for EOF on the merged stdout/stderr pipe. Killing the
+# refresh shell can leave its sleeping child alive until the next interval.
+sed -n '/^cleanup() {/,/^trap cleanup EXIT/p; /while sleep 50; do/s/sleep 50/sleep 3/p' \
+    layer/bin/prime-update >"$T/refresh"
+grep -q 'KEEPALIVE=\$!' "$T/refresh"
+cat >>"$T/refresh" <<'END'
+sleep 0.2
+echo '@summary Complete'
+END
+# Exercise the pipe even when the updater itself has already exited.
+bash "$T/refresh" 2>&1 | /usr/bin/timeout 2 cat >"$T/result"
+grep -Fxq '@summary Complete' "$T/result"
+echo '  PASS  a sleeping privilege refresh cannot hold the result window open'

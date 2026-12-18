@@ -296,8 +296,8 @@ if [ "$ONLY_PRIME" = 0 ]; then
   ok "${free} GB free on the disk"
   note "Prime needs your password once, to change the system."
   sudo -v || stop "The password wasn't accepted." "Nothing was changed. Try again, or ask whoever set up this computer."
-  # keep sudo's permission alive for the AUR step after a long system update
-  ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) & KEEPALIVE=$!
+  # Keep the refresher off the panel output pipe. Its sleep can outlive this script.
+  ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) </dev/null >/dev/null 2>&1 & KEEPALIVE=$!
   if ! bash "$LAYER/system/install-system.sh" needs-update >/dev/null 2>&1; then
     note "updating Prime's update service and safety settings…"
     sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /'

@@ -163,6 +163,12 @@ mv "$W/state/snapshot-boot" "$W/previous"
 eng verify-recovery 42
 check "old snapshot without boot checks blocks recovery" 3 "$rc"
 
+world libinput
+echo 'libinput 1.33.0' > "$FAKE/pending"
+eng cycle
+has "running compositor still holds old libinput until a new session" '"restart": "soon"' "$W/state/last-run.json"
+hasnt "input driver refresh never reboots automatically" "systemctl reboot" "$FAKE/calls"
+
 for scenario in unsupported disabled fail_snap bad_snap; do
   world "$scenario"
   case "$scenario" in
@@ -205,6 +211,31 @@ section "3. update hours but someone is using the computer → waits"
 world busy; fact away_minutes=2; eng cycle
 check "nothing installed" 0 "$(installed)"
 has "says why" "someone is using the computer" "$W/out"
+
+world locking
+sed -i '/^away_minutes=/d' "$W/facts"
+fact "sessions=1 1000 test"
+fake pgrep 'exit 0'
+fake loginctl 'case "$1:${4:-}" in
+  list-sessions:*) printf "1\n2\n" ;;
+  *:Type) echo wayland ;;
+  *:Active) echo yes ;;
+  *:User) echo 1000 ;;
+  *:Name) echo test ;;
+  *:LockedHint) [ -f "$FAKE/locked-$2" ] && echo yes || echo no ;;
+  *) echo no ;;
+esac'
+eng cycle
+check "a running locker alone never marks a session locked" 0 "$(installed)"
+touch "$FAKE/locked-1"
+eng cycle
+check "a compositor-confirmed lock permits an overnight update" 1 "$(installed)"
+world second-session
+sed -i '/^away_minutes=/d; /^sessions=/d' "$W/facts"
+touch "$FAKE/locked-2"
+eng cycle
+check "a second session's lock leaves the active session alone" 0 "$(installed)"
+rm -f "$FB/pgrep" "$FB/loginctl"
 
 section "4. outside update hours, not overdue → waits"
 world day; HOUR=14; echo $((NOW - 3600)) > "$W/state/installed-at"; eng cycle

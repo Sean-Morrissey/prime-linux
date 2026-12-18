@@ -140,3 +140,65 @@ for SCENARIO in quiet denied unlocked mismatch; do
     fi
     echo "PASS split wake ($SCENARIO, ${AQ_DRM_DEVICES##*/})"
 done
+
+# Emit all three configurations into a disposable home. Capture D-Bus calls
+# without contacting logind or a desktop session.
+export HOME="$work/home" PRIME_NO_LIVE=1 PRIME_LAYER="$PWD/layer"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$work/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME/.config/hypr"
+layer/bin/prime-idle --write
+python3 -B - <<'PY'
+import runpy
+runpy.run_path("layer/bin/prime-settings")["_write_hypridle_conf"]({"idle_lock": 901})
+PY
+settings="$HOME/.config/hypr/hypridle.conf"
+for conf in layer/default/hypr/hypridle.conf "$HOME/.config/prime/hypridle.conf" "$settings"; do
+    grep -q 'on_lock_cmd = .*/prime-session-hint locked true$' "$conf"
+    grep -q 'on_unlock_cmd = .*/prime-session-hint locked false$' "$conf"
+    grep -q 'on-timeout = .*/prime-session-hint idle true$' "$conf"
+    grep -q 'on-resume  = .*/prime-session-hint idle false$' "$conf"
+    if grep -q '^ *lock_cmd = .*session-hint' "$conf"; then exit 1; fi
+    echo "PASS compositor lock hooks and idle hints in ${conf#"$HOME/"}"
+done
+cat >"$work/busctl" <<'SHIM'
+#!/bin/sh
+echo "$*" >> "$WORK/bus"
+exit "${BUS_RESULT:-0}"
+SHIM
+chmod +x "$work/busctl"
+for arg in locked:true locked:false idle:true idle:false; do
+    method=SetLockedHint
+    [[ $arg != idle:* ]] || method=SetIdleHint
+    layer/bin/prime-session-hint "${arg%:*}" "${arg#*:}"
+    test "$(tail -1 "$work/bus")" = "--system --timeout=2s call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session $method b ${arg#*:}"
+    echo "PASS report $arg to logind without requesting a lock or unlock"
+done
+if layer/bin/prime-session-hint unlock true || layer/bin/prime-session-hint locked maybe; then exit 1; fi
+test "$(wc -l < "$work/bus")" = 4
+if BUS_RESULT=1 layer/bin/prime-session-hint locked true; then exit 1; fi
+echo "PASS unsupported hint inputs rejected and bus failures reported"
+
+migration=layer/migrations/1797623103.sh
+cp "$settings" "$work/expected"
+sed -i -e '/on_\(un\)\?lock_cmd =/d' -e 's|= .*/prime-session-hint idle |= loginctl set-idle-hint |' "$settings"
+cp "$settings" "$work/old"
+bash "$migration"
+bash "$migration"
+cmp "$settings" "$work/expected"
+grep -Fxq '    timeout = 901' "$settings"
+echo "PASS existing Prime timers retain settings and gain lock hooks exactly once"
+for custom in override hook symlink; do
+    cp "$work/old" "$settings"
+    case "$custom" in
+        override) sed -i '1c# User-managed' "$settings" ;;
+        hook) sed -i '/lock_cmd =/a\    on_lock_cmd = custom' "$settings" ;;
+        symlink) ln -sfn "$work/old" "$settings" ;;
+    esac
+    cp "$settings" "$work/before"
+    bash "$migration"
+    cmp "$settings" "$work/before"
+    [[ $custom != symlink || -L $settings ]]
+    echo "PASS preserve $custom while migrating power timers"
+done

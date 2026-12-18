@@ -160,8 +160,8 @@ away_minutes() { # how long the person at the screen has been away; 9999 = nobod
   up="$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo 0)"
   while read -r s uid name; do
     m=0
-    if pgrep -u "$uid" -x hyprlock >/dev/null 2>&1 || \
-       [ "$(loginctl show-session "$s" -p LockedHint --value 2>/dev/null)" = yes ]; then
+    # A locker can still be starting, fail, or belong to another session.
+    if [ "$(loginctl show-session "$s" -p LockedHint --value 2>/dev/null)" = yes ]; then
       m=9998                                   # locked screen = away
     else
       hint="$(loginctl show-session "$s" -p IdleHint --value 2>/dev/null)"
@@ -728,7 +728,7 @@ health_after() { # health_after <failed units before> <stamp file>
   changed="$(changed_since "$stamp")"
   kernels="$(cat "$MODULES_DIR"/*/pkgbase 2>/dev/null | sort -u)"
   if [ -n "$kernels" ] && [ -n "$changed" ] && grep -Fxq -f <(printf '%s\n' "$kernels") <<<"$changed"; then R_REBOOT=yes
-  elif grep -Eqx 'systemd|glibc|mesa|nvidia[a-z0-9-]*|hyprland|linux-firmware[a-z-]*|amd-ucode|intel-ucode|dbus[a-z-]*|pipewire' <<<"$changed"; then R_REBOOT=soon
+  elif grep -Eqx 'systemd|glibc|mesa|nvidia[a-z0-9-]*|hyprland|libinput|linux-firmware[a-z-]*|amd-ucode|intel-ucode|dbus[a-z-]*|pipewire' <<<"$changed"; then R_REBOOT=soon
   fi
   case "$R_REBOOT" in
     yes)  warn "restart when convenient — a new system core (kernel) is installed" ;;
@@ -1045,7 +1045,11 @@ when_words() { # epoch -> "today 03:41" / "yesterday 03:41" / "3 days ago"
 
 cmd_status() {
   if [ "${1:-}" = --json ]; then
-    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([[ -e "$STATE/recovery-trial" || -e "$STATE/PAUSED" || -e "$STATE/recovery-required" ]] && echo 1 || echo 0)" \
+    local recovery=""
+    [ ! -e "$STATE/recovery-trial" ] || recovery=trial
+    [ ! -e "$STATE/recovery-required" ] || recovery=required
+    PRIME_RECOVERY="$recovery" PRIME_PA="$([[ -n "$recovery" || -e "$STATE/PAUSED" ]] && echo 1 || echo 0)" \
+    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" \
     PRIME_SNAPSHOT="$(last_prime_snapshot)" PRIME_CHECK_FAILED="$(sget check-failed)" PRIME_FC="$(sget failcount)" PRIME_PE="$(sget pending)" python3 - "$STATE/last-run.json" <<'PY'
 import json, os, sys
 e = os.environ
@@ -1053,7 +1057,7 @@ try: last = json.load(open(sys.argv[1]))
 except Exception: last = None
 pend = (e.get("PRIME_PE") or "").split()
 print(json.dumps({"policy": e["PRIME_P"], "window": e["PRIME_W"], "paused": e["PRIME_PA"] == "1",
-  "recovery_snapshot": e["PRIME_SNAPSHOT"] or None,
+  "recovery": e["PRIME_RECOVERY"] or None, "recovery_snapshot": e["PRIME_SNAPSHOT"] or None,
   "check_failed": int(e.get("PRIME_CHECK_FAILED") or 0),
   "last_success": int(e.get("PRIME_LS") or 0), "failures": int(e.get("PRIME_FC") or 0),
   "pending": {"system": int(pend[0]) if pend else None, "apps": int(pend[1]) if len(pend) > 1 else None,

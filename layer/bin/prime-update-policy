@@ -24,9 +24,9 @@ case "${1:-get}" in
   get) current ;;
   describe)
     case "$(current)" in
-      automatic) echo "Automatic: updates install during the night, with a safety snapshot first, and are checked afterwards." ;;
+      automatic) echo "Prime takes a safety snapshot before automatic system updates and checks the result afterwards." ;;
       ask)       echo "Ask me first: Prime tells you when updates are ready, and you click Install." ;;
-      security)  echo "Only security fixes: Prime updates when a security fix is waiting, and at least once a month." ;;
+      security)  echo "Prime runs a full update when security fixes are waiting or the maximum interval is reached." ;;
       off)       echo "Off: nothing updates by itself. Use Update everything now and then." ;;
     esac ;;
   set)

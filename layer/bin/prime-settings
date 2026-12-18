@@ -678,6 +678,8 @@ def _write_hypridle_conf(s):
         "# Prime Linux — idle timers managed from Settings → Power.",
         "general {",
         f"    lock_cmd = pidof hyprlock || {prime_bin}/prime-lock",
+        f"    on_lock_cmd = {prime_bin}/prime-session-hint locked true",
+        f"    on_unlock_cmd = {prime_bin}/prime-session-hint locked false",
         f"    before_sleep_cmd = {prime_bin}/prime-lock --now",
         "    inhibit_sleep = 3",
         f"    after_sleep_cmd = {prime_bin}/prime-wake",
@@ -685,8 +687,8 @@ def _write_hypridle_conf(s):
         "}",
         "listener {",
         "    timeout = 300",
-        "    on-timeout = loginctl set-idle-hint true",
-        "    on-resume  = loginctl set-idle-hint false",
+        f"    on-timeout = {prime_bin}/prime-session-hint idle true",
+        f"    on-resume  = {prime_bin}/prime-session-hint idle false",
         "}",
     ]
     if dim > 0:

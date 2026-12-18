@@ -45,8 +45,10 @@ TEXT_SIZES = [("Small", "small"), ("Default", "default"), ("Large", "large"), ("
 LOOKS = [("Standard", "standard"), ("Compact", "compact"), ("Sharp", "sharp"), ("Spacious", "spacious")]
 MODES = [("Dark", "dark"), ("Light", "light"), ("High contrast", "high-contrast")]
 CURSOR_SIZES = [("Normal (24)", "24"), ("Large (32)", "32"), ("Extra large (40)", "40")]
-POLICIES = [("Automatically, at night (recommended)", "automatic"), ("Ask me first", "ask"),
-            ("Only security fixes", "security"), ("Never by itself", "off")]
+UPDATE_ENGINE = "/usr/local/lib/prime-linux/prime-system-update"
+UPDATE_STATE = Path("/var/lib/prime-linux/updates")
+POLICIES = [("Automatic", "automatic"), ("Ask me first", "ask"),
+            ("When security fixes are due", "security"), ("Never by itself", "off")]
 POWER = [("Battery saver", "power-saver"), ("Balanced", "balanced"), ("Performance", "performance")]
 AUTONOMY = [("Ask me first", "suggest"), ("Change my own settings by itself", "auto-user"),
             ("Also look after the system by itself", "auto-all")]
@@ -626,7 +628,9 @@ DEEP_SETTINGS = [
     ("accessibility", "cursor size screen reader high contrast reduce motion magnifier"),
     ("power", "idle timers dim lock screen turn off display sleep"),
     ("keyboard", "shortcuts add shortcut remove shortcut"),
-    ("updates", "update window pause security"),
+    ("updates", "update window starts ends schedule pause automatic updates security"),
+    ("updates", "undo the last update recovery system snapshots rollback restore"),
+    ("updates", "install updates update everything what s waiting community apps aur"),
     ("security", "firewall remote sign-in permissions"),
 ]
 
@@ -739,7 +743,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.content = Adw.NavigationPage(title="", child=self.content_view)
             self.split.set_content(self.content)
             self.built = {}
+            self.connect("notify::is-active", self.refresh_updates)
             self.show("home")
+
+        def refresh_updates(self, *_args):
+            # The updater and recovery panels run separately. On return,
+            # reload their result unless a settings change is still in flight.
+            page = self.content_view.get_content()
+            if (self.is_active() and page is not None and page == self.built.get("updates")
+                    and page.get_sensitive() and page.update_state != update_state()):
+                self.show("updates")
 
         # Sidebar search
         def focus_search(self, *_args):
@@ -2296,20 +2309,40 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 pack_group(page, sec)
         return page
 
+    def update_state():
+        times = []
+        for marker in ("last-run.json", "recovery-trial", "recovery-required", "PAUSED"):
+            try:
+                times.append((UPDATE_STATE / marker).stat().st_mtime_ns)
+            except OSError:
+                times.append(None)
+        return times
+
     def p_updates(win):
         page = Adw.PreferencesPage()
+        page.update_state = update_state()
         g = group(page, "System updates")
-        engine = "/usr/local/lib/prime-linux/prime-system-update"
+        engine = UPDATE_ENGINE
         summary = sh("prime-update-policy", "describe")
-        win_start, win_end, paused = 3, 6, False
+        ready = False
+        recovery = None
         if os.access(engine, os.X_OK):
             info(g, "Update policy", summary or "Unavailable", "software-update-available-symbolic")
             try:
                 status = json.loads(sh(engine, "status", "--json"))
-                w_parts = str(status.get("window", "3-6")).split("-")
-                if len(w_parts) == 2 and w_parts[0].isdigit() and w_parts[1].isdigit():
-                    win_start, win_end = int(w_parts[0]), int(w_parts[1])
-                paused = bool(status.get("paused", False))
+                win_start, win_end = map(int, status.get("window", "").split("-"))
+                if not (0 <= win_start < 24 and 0 <= win_end < 24 and isinstance(status.get("paused"), bool)):
+                    raise ValueError("Invalid schedule")
+                paused = status["paused"]
+                recovery = status.get("recovery")
+                if "recovery" not in status:  # The previous service only exposed a combined pause flag.
+                    recovery = next((kind for kind in ("required", "trial")
+                                     if (UPDATE_STATE / f"recovery-{kind}").exists()), None)
+                ready = True
+                if recovery == "required":
+                    info(g, "Updates paused for repair", "Do not restart. Try Update everything once. If it fails, ask for help.")
+                elif recovery == "trial":
+                    info(g, "Updates paused for recovery", "Open Undo the last update to finish recovery.")
                 last = status.get("last_run")
                 if status.get("last_success"):
                     when = datetime.fromtimestamp(status["last_success"]).strftime("%b %d, %Y · %H:%M")
@@ -2323,37 +2356,51 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     if status.get("recovery_snapshot"):
                         info(g, "Recovery snapshot", f"#{status['recovery_snapshot']}")
                     boot = re.search(r"^btime (\d+)$", read("/proc/stat"), re.MULTILINE)
-                    if boot and last.get("restart") in ("yes", "soon") and last.get("time", 0) > int(boot.group(1)):
+                    if not recovery and boot and last.get("restart") in ("yes", "soon") and last.get("time", 0) > int(boot.group(1)):
                         info(g, "Restart recommended", "Restart when convenient to finish applying the latest update.", "system-reboot-symbolic")
             except (ValueError, TypeError, AttributeError, OSError, OverflowError):
                 info(g, "Update history", "Unavailable. Use What’s waiting to check the updater.")
         else:
             info(g, "Automatic updater", "Open Update everything to set up the update service.", "software-update-available-symbolic")
-        choice(win, g, "Install updates", "Automatic system updates require a safety snapshot. System updates never restart the computer automatically.",
-               POLICIES, sh("prime-update-policy", "get"),
-               lambda p: done(ok("prime-update-policy", "set", p, timeout=120), "Saved", "Not changed (the password was cancelled?)"))
 
-        gw = group(page, "Schedule & pause", "Choose when automatic updates may run, or pause them temporarily")
-        hours = [(f"{h:02d}:00", str(h)) for h in range(24)]
+        def change(args, message):
+            # A password prompt may take time. Read the result back even on
+            # cancellation so the controls always reflect the saved settings.
+            page.set_sensitive(False)
 
-        def _set_upd(*args):
-            if not os.access(engine, os.X_OK):
-                return False, "Update service isn't set up yet"
-            return act("pkexec", engine, *args, timeout=120)
+            def reload_page(_success):
+                if win.content_view.get_content() == page:
+                    win.show("updates")
 
-        choice(win, gw, "Update window starts", "Earliest hour automatic updates may start", hours, str(win_start),
-               lambda h: done(_set_upd("set", f"WINDOW_START={h}")[0], f"Update window starts at {int(h):02d}:00",
-                              "Not changed (administrator password cancelled?)"))
-        choice(win, gw, "Update window ends", "Latest hour automatic updates may start", hours, str(win_end),
-               lambda h: done(_set_upd("set", f"WINDOW_END={h}")[0], f"Update window ends at {int(h):02d}:00",
-                              "Not changed (administrator password cancelled?)"))
-        switch(win, gw, "Pause automatic updates for 7 days", "Manual updates still work any time", paused,
-               lambda on: (background(win, lambda: _set_upd("pause", "7") if on else _set_upd("resume"),
-                                      "Automatic updates paused for 7 days" if on else "Automatic updates resumed",
-                                      "Couldn't change update pause"), (True, ""))[1])
+            background(win, lambda: act(*args, timeout=120), message,
+                       "Update settings unchanged", refresh=False, on_complete=reload_page)
+            return True, ""
+
+        if ready and not recovery:
+            choice(win, g, "Install updates", "Automatic system updates require a safety snapshot. Prime never restarts the computer automatically.",
+                   POLICIES, sh("prime-update-policy", "get"),
+                   lambda p: change(["prime-update-policy", "set", p], "Update policy saved"))
+
+            gw = group(page, "Schedule & pause", "The update window can span midnight.")
+            hours = [(f"{h:02d}:00", str(h)) for h in range(24)]
+
+            def set_hour(key, hour, other):
+                if int(hour) == other:
+                    GLib.idle_add(lambda: win.show("updates") and False)
+                    return False, "Choose different start and end times."
+                return change(["pkexec", engine, "set", f"{key}={hour}"], "Update window saved")
+
+            choice(win, gw, "Update window starts", "Earliest hour automatic updates may start", hours, str(win_start),
+                   lambda h: set_hour("WINDOW_START", h, win_end))
+            choice(win, gw, "Update window ends", "Automatic updates must start before this hour", hours, str(win_end),
+                   lambda h: set_hour("WINDOW_END", h, win_start))
+            switch(win, gw, "Pause automatic updates for 7 days", "Manual updates still work any time", paused,
+                   lambda on: change(["pkexec", engine, "pause", "7"] if on else ["pkexec", engine, "resume"],
+                                     "Automatic updates paused for 7 days" if on else "Seven-day pause removed"))
 
         g2 = group(page, "Now")
-        opener(g2, "Update everything", "Check and apply updates for the system, apps and Prime layer", ["prime-update"], "Update")
+        if recovery != "trial":
+            opener(g2, "Update everything", "Check and apply updates for the system, apps and Prime layer", ["prime-update"], "Update")
         opener(g2, "What's waiting", "Nothing changes until you choose to", ["prime-update", "--check"], "Show")
         opener(g2, "Undo the last update", "Review the recovery steps for this computer", ["prime-update", "--undo"], "Undo")
         opener(g2, "System snapshots", "Every saved state of the system, newest first", ["prime-snapshots"], "Show")

@@ -42,12 +42,15 @@ lq() {
 }
 
 # hyprctl eval prints "ok" or the error; make that an exit status.
-lua_eval() {
+hypr_eval() {
   local out
-  out="$(hyprctl eval "if not prime then error('Prime is not loaded: ~/.config/hypr/hyprland.lua should load layer/default/hypr/prime.lua') end; $1" 2>&1)"
-  [ "$out" = ok ] && return 0
+  out="$(hyprctl eval "$1" 2>&1)" && [ "$out" = ok ] && return 0
   echo "prime-hypr: $out" >&2
   return 1
+}
+
+lua_eval() {
+  hypr_eval "if not prime then error('Prime is not loaded: ~/.config/hypr/hyprland.lua should load layer/default/hypr/prime.lua') end; $1"
 }
 
 cmd="${1:-}"; shift || true
@@ -55,6 +58,12 @@ case "$cmd" in
   dispatch)
     [ $# -ge 1 ] || { echo "usage: prime-hypr dispatch NAME [ARGS…]" >&2; exit 2; }
     if ! is_lua; then exec hyprctl dispatch "$@"; fi
+    # Safe Mode loads recoverycfg.lua without Prime. The power menu must
+    # still be able to sign out using Hyprland's own session dispatcher.
+    if [ "$#" -eq 1 ] && [ "$1" = exit ]; then
+      hypr_eval 'hl.dispatch(hl.dsp.exit())'
+      exit $?
+    fi
     name="$1"; shift
     [ "${1:-}" = "--" ] && shift                 # hyprctl dispatch exec -- CMD
     lua_eval "prime.dispatch($(lq "$name"), $(lq "$*"))"

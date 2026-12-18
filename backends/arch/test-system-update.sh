@@ -126,6 +126,17 @@ cp -r "$W/modules" "$W/state/test-saved-modules"
 eng verify-recovery 42
 check "unchanged startup files allow review" 0 "$rc"
 has "verified snapshot time" "2026-12-16 10:30" "$W/out"
+mkdir "$W/modules/6.18.68-lts" "$W/state/test-saved-modules/6.18.67-lts"
+echo lts-current > "$W/modules/6.18.68-lts/vmlinuz"
+echo lts-saved > "$W/state/test-saved-modules/6.18.67-lts/vmlinuz"
+eng review-recovery 42
+check "changed secondary kernel still refuses review" 3 "$rc"
+check "review explains secondary kernel mismatch" kernel-mismatch "$(cat "$W/out")"
+eng stage-recovery 42
+check "secondary kernel mismatch blocks staging" 3 "$rc"
+hasnt "stage emits no review token" kernel-mismatch "$W/out"
+mv "$W/modules/6.18.68-lts" "$W/current-lts"
+mv "$W/state/test-saved-modules/6.18.67-lts" "$W/saved-lts"
 echo other > "$W/modules/7.0-cachyos/vmlinuz"
 eng verify-recovery 42
 check "different kernel image blocks restore" 3 "$rc"
@@ -137,6 +148,9 @@ mv "$W/modules/6" "$W/modules/7.0-cachyos"
 mv "$W/modules/7.0-cachyos/vmlinuz" "$W/img"
 eng verify-recovery 42
 check "empty kernel inventory blocks restore" 3 "$rc"
+eng review-recovery 42
+check "missing kernel inventory blocks review" 3 "$rc"
+hasnt "no mismatch diagnosis for missing kernel inventory" kernel-mismatch "$W/out"
 mv "$W/img" "$W/modules/7.0-cachyos/vmlinuz"
 sed -i 's/before update/other/' "$FAKE/saved.json"
 eng verify-recovery 42
@@ -445,6 +459,7 @@ hasnt "bad reference never tells the user to restart" "1. Restart" "$W/out"
 fake sudo '
 [ ! -e "$FAKE/denied" ] || exit 1
 if [ "${3:-}" = review-recovery ]; then
+  if [ -e "$FAKE/kernel-changed" ]; then echo kernel-mismatch; exit 3; fi
   [ "$4" = 27 ] && [ ! -e "$FAKE/boot-changed" ] || exit 3
   cat "$FAKE/result"
 else
@@ -488,7 +503,14 @@ rm "$FAKE/denied"
 touch "$FAKE/boot-changed"
 review
 hasnt "changed startup files block restore shortcut" "@action" "$W/out"
+has "unexplained refusal from earlier engines retains generic warning" "Couldn’t verify the saved system" "$W/out"
 rm "$FAKE/boot-changed"
+touch "$FAKE/kernel-changed"
+review
+has "panel identifies the snapshot with changed kernels" "@bad Snapshot #27 has different Linux kernels" "$W/out"
+has "panel tells the user to leave the running system in place" "Keep your current system" "$W/out"
+hasnt "kernel mismatch offers no trial or manual restore" "@action" "$W/out"
+rm "$FAKE/kernel-changed"
 review /@/.snapshots/27/snapshot
 hasnt "already running a snapshot" "@action" "$W/out"
 echo 28 > "$W/state/snapshot-last"

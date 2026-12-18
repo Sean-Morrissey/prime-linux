@@ -13,6 +13,8 @@ STATE = Path('/var/lib/prime-linux/updates')
 MARK = STATE / 'recovery-trial'
 ENTRIES = Path('/boot/loader/entries')
 ROOT = r'@(?:prime-[0-9a-f]{12})?'
+SHARED = {'/root': '@root', '/srv': '@srv', '/var/cache': '@cache',
+          '/var/tmp': '@tmp', '/var/log': '@log'}
 
 
 def require(ok):
@@ -33,19 +35,52 @@ def selected():
     return entry
 
 
-def rewrite(fstab, config, uuid, old, new):
-    # Reject ambiguous selectors rather than attempting to rewrite arbitrary boot options.
-    require(re.fullmatch(ROOT, old) and re.fullmatch(ROOT, new))
-    require(re.fullmatch('[a-f0-9-]{36}', uuid))
-    device = 'UUID=' + uuid
-    lines = fstab.splitlines()
+def shared_mount(fields, uuid):
+    # Shared data must stay outside the rollback. Never generalize this to /var
+    # or /var/lib, where the package database and updater receipts live.
+    source, target, kind, options, dump, check = fields
+    require(dump == check == '0')
+    if target in SHARED:
+        root = '/' + SHARED[target]
+        require(kind == 'btrfs' and source == 'UUID=' + uuid)
+        require(options == f'subvol={root},defaults,noatime,compress=zstd:1')
+        columns, expected = 'FSTYPE,UUID,FSROOT', [kind, uuid, root]
+    elif target == '/tmp':
+        require(source == kind == 'tmpfs' and options == 'defaults,noatime,mode=1777')
+        columns, expected = 'FSTYPE,SOURCE,FSROOT', [kind, source, '/']
+    else:
+        require(target == '/mnt/windows' and kind == 'ntfs3')
+        require(re.fullmatch(r'/dev/nvme[0-9]+n[1-9][0-9]*p[1-9][0-9]*', source))
+        require(options == 'rw,uid=1000,gid=1000,nofail')
+        columns, expected = 'FSTYPE,SOURCE,FSROOT', [kind, source, '/']
+    # A missing, stacked or redirected mount is not the layout we reviewed.
+    require(run('findmnt', '-rn', '-o', columns, '-M', target).split() == expected)
+
+
+def checked_mounts(lines, uuid):
     mounts = {}
     for i, line in enumerate(lines):
         fields = line.partition('#')[0].split()
         if not fields:
             continue
         require(len(fields) == 6 and fields[1] not in mounts)
-        mounts[fields[1]] = fields
+        mounts[fields[1]] = (i, fields)
+        if fields[1] not in ('/', '/boot', '/home', '/.snapshots'):
+            shared_mount(fields, uuid)
+    require({'/', '/home', '/boot'} <= mounts.keys())
+    home = mounts['/home'][1]
+    require(mounts['/boot'][1][2] == 'vfat' and home[0] == 'UUID=' + uuid
+            and home[2] == 'btrfs' and 'subvol=/@home' in home[3].split(','))
+    return mounts
+
+
+def rewrite(fstab, config, uuid, old, new):
+    # Reject ambiguous selectors rather than attempting to rewrite arbitrary boot options.
+    require(re.fullmatch(ROOT, old) and re.fullmatch(ROOT, new))
+    require(re.fullmatch('[a-f0-9-]{36}', uuid))
+    device = 'UUID=' + uuid
+    lines = fstab.splitlines()
+    for i, fields in checked_mounts(lines, uuid).values():
         if fields[1] == '/':
             require(fields[0] == device and fields[2] == 'btrfs')
             opts = fields[3].split(',')
@@ -58,9 +93,6 @@ def rewrite(fstab, config, uuid, old, new):
             require(old != '@' and fields == [device, '/.snapshots', 'btrfs',
                                                'subvol=/' + old + '-store', '0', '0'])
             lines[i] = ''
-    require(set(mounts) in ({'/', '/home', '/boot'}, {'/', '/home', '/boot', '/.snapshots'}))
-    require(mounts['/boot'][2] == 'vfat' and mounts['/home'][0] == device
-            and mounts['/home'][2] == 'btrfs' and 'subvol=/@home' in mounts['/home'][3].split(','))
     lines.append(f'{device}\t/.snapshots\tbtrfs\tsubvol=/{new}-store\t0 0')
     result = []
     keys = []
@@ -84,6 +116,12 @@ def rewrite(fstab, config, uuid, old, new):
     return '\n'.join(lines) + '\n', '\n'.join(result) + '\n'
 
 
+def root_uuid():
+    for path in ('/var/lib/pacman', str(STATE)):
+        require(run('findmnt', '-nro', 'TARGET', '-T', path) == '/')
+    return run('findmnt', '-no', 'UUID', '-M', '/')
+
+
 def layout(number):
     require(re.fullmatch('[1-9][0-9]*', number) and not MARK.exists())
     entry = selected()
@@ -97,7 +135,7 @@ def layout(number):
     require(not list(Path('/sys/firmware/efi/efivars').glob('LoaderEntryOneShot-*')))
     require(run('findmnt', '-no', 'FSROOT', '-M', '/home') == '/@home')
     require(run('findmnt', '-no', 'FSTYPE', '-M', '/boot') == 'vfat')
-    uuid = run('findmnt', '-no', 'UUID', '-M', '/')
+    uuid = root_uuid()
     require(run('findmnt', '-no', 'UUID', '-M', '/home') == uuid)
     old = run('findmnt', '-no', 'FSROOT', '-M', '/').removeprefix('/')
     snap = Path('/.snapshots') / number / 'snapshot'
@@ -165,6 +203,7 @@ def finish(action, digest):
     require((ENTRIES / name).read_text() == config)
     if action == 'keep':
         require(entry['id'] == name and run('findmnt', '-no', 'FSROOT', '-M', '/') == '/' + new)
+        checked_mounts(Path('/etc/fstab').read_text().splitlines(), root_uuid())
         require(run('findmnt', '-no', 'FSROOT', '-M', '/.snapshots') == '/' + new + '-store')
         require(run('findmnt', '-no', 'UUID', '-M', '/.snapshots') == run('findmnt', '-no', 'UUID', '-M', '/'))
         require(Path('/usr/lib/modules', os.uname().release, 'vmlinuz').is_file())

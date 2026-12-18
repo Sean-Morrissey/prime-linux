@@ -17,7 +17,9 @@ case "$2" in set|pause|resume) exec "$@" ;; *) exit 98 ;; esac'
 stub checkupdates 'exit 2'
 stub findmnt 'if [[ "$*" = *FSROOT* ]]; then echo /@trial; else echo "btrfs rw,subvol=/@"; fi'
 stub sudo 'case "$*" in
-    "-A /usr/local/lib/prime-linux/prime-system-update review-recovery 42") echo "2026-12-18 09:00 trial" ;;
+    "-A /usr/local/lib/prime-linux/prime-system-update review-recovery 42")
+        if [[ -e "$HOME/kernel-changed" ]]; then echo kernel-mismatch; exit 3; fi
+        echo "2026-12-18 09:00 trial" ;;
     "-A snapper -c root --jsonout list") echo "{\"snapshots\":[{\"number\":42,\"date\":\"2026-12-18 09:00\",\"type\":\"pre\"}]}" ;;
     *) exit 98 ;;
 esac'
@@ -218,13 +220,15 @@ assert not errors
 # Run the real panel, consume the task protocol and intercept action dispatch.
 # Nothing launched by a result button can leave this process.
 panel = runpy.run_path("layer/bin/prime-panel")
-def check_panel(name, cmd, expected, button=None, action=None):
+def check_panel(name, cmd, expected, button=None, action=None, *, blocked=False):
     task = panel["Panel"](name, "", cmd)
     task.win.present()
     task.start()
     wait(lambda: not task.running)
     seen = " ".join(row.prime_name for row in task.row_list)
-    assert expected in seen and task.counts["bad"] == 0, seen
+    assert expected in seen and task.counts["bad"] == int(blocked), seen
+    if blocked:
+        assert "Keep your current system" in seen and task.actions.get_first_child() is None, seen
     if button:
         clicked = []
         with patch.dict(task.add_action.__globals__, detached=clicked.append):
@@ -238,6 +242,9 @@ def check_panel(name, cmd, expected, button=None, action=None):
 check_panel("What's waiting", ["prime-updates-count", "--list"], "sample-viewer", "Update everything", "prime-update")
 check_panel("System snapshots", ["prime-snapshots"], "#42")
 check_panel("Undo an update", ["prime-update", "--undo"], "snapshot #42", "Try once", "--stage 42")
+(Path.home() / "kernel-changed").touch()
+check_panel("Kernel mismatch", ["prime-update", "--undo"], "Snapshot #42 has different Linux kernels", blocked=True)
+(Path.home() / "kernel-changed").unlink()
 (state / "recovery-trial").write_text('["@trial"]')
 check_panel("Trial system", ["prime-snapshots", "--pending"], "Check your files", "Keep this system", "--keep")
 PY

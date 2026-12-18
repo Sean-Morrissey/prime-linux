@@ -63,6 +63,11 @@ if [ "${1:-}" = --review ]; then
         echo "@bad Couldn’t get permission. Close this window and try again with your password."
         exit 0
     fi
+    if [ "$result" = 3 ] && [ "$stamp" = kernel-mismatch ] && [[ "$id" =~ ^[1-9][0-9]*$ ]]; then
+        echo "@bad Snapshot #$id has different Linux kernels. Restoring it could prevent this computer from starting."
+        echo "@note Keep your current system. Close this window and ask for help if you still need to undo the update."
+        exit 0
+    fi
     mode="${stamp##* }"
     stamp="${stamp% trial}"
     if [ "$result" != 0 ] || ! [[ "$id" =~ ^[1-9][0-9]*$ && "$stamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]]; then

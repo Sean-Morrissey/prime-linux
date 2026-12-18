@@ -15,6 +15,7 @@
 #   prime-system-update check             what is waiting (repo, security, AUR, apps)
 #   prime-system-update snapshots [--tsv] can an update be undone from the boot menu?
 #   prime-system-update verify-recovery ID    compare startup files before graphical restore (root)
+#   prime-system-update review-recovery ID    report trial support or a refusal reason (root)
 #   prime-system-update undo              how to go back to before the last update
 #   prime-system-update history           what it has done, newest last
 #   prime-system-update cycle             the timer's entry point (root)
@@ -402,7 +403,13 @@ verify_recovery() {
   if [ "$TESTING" = 1 ]; then saved="$STATE/test-saved-modules"; fi
   live="$(kernel_digest "$MODULES_DIR")" || return 1
   previous="$(kernel_digest "$saved")" || return 1
-  [ -n "$live" ] && [ "$live" = "$previous" ] || return 1
+  [ -n "$live" ] && [ -n "$previous" ] || return 1
+  if [ "$live" != "$previous" ]; then
+    # Keep exit 3 for all refusals. Only a completed comparison can explain
+    # a mismatch to the review panel. A read error still gives no reason.
+    [ "${2:-}" = review ] && printf '%s\n' kernel-mismatch
+    return 1
+  fi
   current="$(boot_digest)" || return 1
   [[ "$current" =~ ^[0-9a-f]{64}$ ]] && [ "$(sget snapshot-boot)" = "$id $current" ] || return 1
   if [ "${2:-}" = stage ]; then

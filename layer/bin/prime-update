@@ -66,10 +66,10 @@ if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND
         --undo)  exec "$BIN/prime-panel" --title "Undo an update" -- "$0" "$@" ;;
         --check) exec "$BIN/prime-updates-count" --list ;;
         *)
-            # Restarting prime-session.target stops Waybar's entire control group.
+            # A session refresh stops the entire dock and bar control groups.
             # Keep the update window alive to finish and show the restart notice.
             panel=("$BIN/prime-panel")
-            if grep -qE '/prime-bar@[^/]+\.service(/|$)' /proc/self/cgroup 2>/dev/null; then
+            if grep -qE '/prime-(bar@[^/]+|dock)\.service(/|$)' /proc/self/cgroup 2>/dev/null; then
                 panel=(systemd-run --user --scope --quiet -- "${panel[@]}")
             fi
             exec "${panel[@]}" --title "Update everything" \
@@ -259,7 +259,7 @@ else
               exec env PRIME_UPDATE_PHASE2=1 "$0" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
           fi
       fi
-  elif grep -qiE 'username|authentication|could not read|403|repository not found|permission denied' <<<"$pull_err"; then
+  elif grep -qiE 'could not read username|authentication failed|returned error: 403|repository not found|permission denied \(publickey' <<<"$pull_err"; then
       warn "couldn't update Prime Linux itself: GitHub didn't let this computer in (the repository is private)."
       warn "Check that you have access. For help, open Settings → About & Help → Get help."
       action "Get help" "$BIN/prime-system-settings --page about"
@@ -267,7 +267,8 @@ else
           note "If you have repository access, sign in with gh auth login and retry."
       fi
   else
-      warn "couldn't update Prime Linux itself (offline, or files in $REPO were edited) — carrying on"
+      warn "Prime couldn’t reach its update source. Check your connection and try again."
+      action "Get help" "$BIN/prime-system-settings --page about"
   fi
 fi
 

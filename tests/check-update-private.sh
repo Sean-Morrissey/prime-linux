@@ -18,6 +18,9 @@ for a in "\$@"; do
   if [ "\$a" = pull ] || [ "\$a" = fetch ]; then
     # real git would prompt on the terminal here unless told not to
     [ "\${GIT_TERMINAL_PROMPT:-1}" = 0 ] || { sleep 90; exit 1; }
+    if [ "\${MISSING_BUNDLE:-}" = 1 ]; then
+        echo "fatal: Could not read from remote repository." >&2; exit 128
+    fi
     echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128
   fi
 done
@@ -31,5 +34,9 @@ took=$(( $(date +%s) - start ))
 ck "doesn't wait for a username (finished in ${took}s)" "[ $took -lt 60 ]"
 ck "says GitHub didn't let it in"                      "grep -q \"GitHub didn't let this computer in\" $T/out"
 ck "says how to sign in (gh auth login)"               "grep -q 'gh auth login' $T/out"
+env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE HOME="$T/home" PATH="$T/bin:$PATH" PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 MISSING_BUNDLE=1 PRIME_PANEL=1 \
+    timeout 120 bash layer/bin/prime-update --prime > "$T/missing" 2>&1 </dev/null
+ck "missing source gives help without guessing a private repository" \
+    "grep -q '^@action Get help' $T/missing && ! grep -qi 'private\|gh auth login' $T/missing"
 [ $fail = 0 ] || sed 's/^/      | /' "$T/out" | tail -20
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

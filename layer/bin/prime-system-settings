@@ -2883,6 +2883,16 @@ def main(argv: list) -> int:
         print(f"no such page: {page} (see --list-pages)", file=sys.stderr)
         return 2
     shots = argv[argv.index("--screenshots") + 1] if "--screenshots" in argv else ""
+    # The bar and dock restart during updates. Keep Settings and its
+    # child windows outside the service that launched them.
+    if not shots and "--selftest" not in argv:
+        try:
+            group = Path("/proc/self/cgroup").read_text()
+            if re.search(r"/prime-(?:bar@[^/]+|dock)\.service(?:/|$)", group):
+                os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "--",
+                                          sys.executable, os.path.realpath(__file__), *argv])
+        except OSError:
+            pass
     return gui(page=page, screenshots=shots, selftest="--selftest" in argv)
 
 

@@ -35,6 +35,22 @@ echo '0::/app.slice/prime-bar@top.service' >"$HOME/cgroup"
 grep -Fxq -- --scope "$T/launch"
 grep -Fxq "$L/bin/prime-panel" "$T/launch"
 echo '  PASS  update window outlives Waybar through a separate scope'
+echo '0::/app.slice/prime-dock.service' >"$HOME/cgroup"
+"$L/bin/prime-update" >"$T/launch"
+grep -Fxq -- --scope "$T/launch"
+grep -Fxq "$L/bin/prime-panel" "$T/launch"
+echo '  PASS  a direct dock update survives its service restart'
+ln -s "$PWD/layer/lib" "$L/lib"
+sed 's|/proc/self/cgroup|'"$HOME"'/cgroup|' layer/bin/prime-system-settings >"$L/bin/prime-system-settings"
+for service in prime-dock prime-bar@top; do
+    echo "0::/app.slice/$service.service" >"$HOME/cgroup"
+    python3 -B "$L/bin/prime-system-settings" --page updates >"$T/launch"
+    grep -Fxq -- --scope "$T/launch"
+    grep -Fxq -- "$L/bin/prime-system-settings" "$T/launch"
+    grep -Fxq -- --page "$T/launch"
+    grep -Fxq updates "$T/launch"
+    echo "  PASS  Settings opened from $service keeps its page in a separate scope"
+done
 echo '0::/app.slice/other.service' >"$HOME/cgroup"
 [ "$("$L/bin/prime-update")" = direct ]
 echo '  PASS  other launchers use the existing window path'

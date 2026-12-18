@@ -635,6 +635,8 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       return 1
     fi
   fi
+  # Counts measured before installation no longer describe the installed system.
+  rm -f "$STATE/pending"
   # App updates cannot invalidate a successful boot repair.
   if [ "$R_FLATPAK" = problem ]; then
     R_PROBLEMS+=("Some App Store apps could not update")

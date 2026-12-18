@@ -388,7 +388,7 @@ systemctl --user daemon-reload 2>/dev/null
 "$BIN/prime-addon" --relink >/dev/null 2>&1
 "$BIN/prime-theme" --apply >/dev/null 2>&1
 # Invalidate the old count before the new bar reads it.
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"{,.stale}
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     "$BIN/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "window title bars rebuilt for this version" \
         || warn "window title bars couldn't be rebuilt now (the next login retries)"

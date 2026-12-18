@@ -448,21 +448,45 @@ else
         ok "App Store: Flathub enabled"
     fi
     if [ -z "$dm" ] && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
+        login_service=sddm
         if ! pacman -Qq sddm >/dev/null 2>&1; then
             info "Installing a login screen (SDDM)"
-            run sudo pacman -S --needed --noconfirm sddm || die "No login screen was installed. Keep this session open. Resolve the package conflict or connection issue shown above and retry setup."
-            note "pkg sddm"
+            if run sudo pacman -S --needed --noconfirm sddm; then
+                note "pkg sddm"
+            elif [ ! -e /etc/prime/greeter.toml ] && [ ! -L /etc/prime/greeter.toml ] &&
+                 [ ! -e /etc/systemd/system/greetd.service.d/prime.conf ] && [ ! -L /etc/systemd/system/greetd.service.d/prime.conf ] &&
+                 [ ! -e /etc/greetd/config.toml ] && [ ! -L /etc/greetd/config.toml ] &&
+                 ! pacman -Qq greetd >/dev/null 2>&1 && ! pacman -Qq sddm >/dev/null 2>&1; then
+                # Some repo combinations cannot install SDDM's X server. Use a
+                # separate Wayland greeter config on a machine with no existing DM.
+                info "Trying a Wayland login screen instead (ReGreet)"
+                new_login_pkgs=()
+                for pkg in greetd greetd-regreet cage; do
+                    pacman -Qq "$pkg" >/dev/null 2>&1 || new_login_pkgs+=("$pkg")
+                done
+                run sudo pacman -S --needed --noconfirm greetd greetd-regreet cage \
+                    || die "No login screen was installed. Keep this session open and retry setup when the package issue is resolved."
+                for pkg in "${new_login_pkgs[@]}"; do note "pkg $pkg"; done
+                run sudo install -Dm644 "$LAYER/system/login/prime-greetd.toml" /etc/prime/greeter.toml
+                run sudo install -Dm644 "$LAYER/system/login/prime-greetd.conf" /etc/systemd/system/greetd.service.d/prime.conf
+                run sudo systemctl daemon-reload
+                note "sysfile /etc/prime/greeter.toml"
+                note "sysfile /etc/systemd/system/greetd.service.d/prime.conf"
+                login_service=greetd
+            else
+                die "Login setup needs attention. Your existing login configuration was preserved."
+            fi
         fi
-        run sudo systemctl enable sddm.service || die "The login screen could not be enabled. Keep this session open and retry setup."
-        note "service sddm.service"
-        ok "Login screen: SDDM (starts at the next boot)"
+        run sudo systemctl enable "$login_service.service" || die "The login screen could not be enabled. Keep this session open and retry setup."
+        note "service $login_service.service"
+        ok "Login screen: $login_service (starts at the next boot)"
     fi
     enable_svc bluetooth.service "Bluetooth"
     enable_svc cups.socket "Printing"
     if pacman -Qq power-profiles-daemon >/dev/null 2>&1; then enable_svc power-profiles-daemon.service "Power modes"; fi
     if [ "$DRY" = 0 ]; then
         cmp -s "$sess_src" "$sess" && command -v uwsm >/dev/null && command -v Hyprland >/dev/null \
-            && systemctl is-enabled --quiet "${dm:-sddm}.service" \
+            && systemctl is-enabled --quiet "${dm:-${login_service:-sddm}}.service" \
             || die "The Prime login option is not ready. Check the setup log and try again."
     fi
     if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then

@@ -168,6 +168,13 @@ if [ -z "$others" ]; then
     [ -f /usr/share/wayland-sessions/prime.desktop ] && run sudo rm -f /usr/share/wayland-sessions/prime.desktop \
         && say "Prime removed from the login screen"
     if [ -f "$MANIFEST" ]; then
+        # Keep any administrator edits or pre-existing greeter configuration.
+        for pair in "prime-greetd.toml /etc/prime/greeter.toml" "prime-greetd.conf /etc/systemd/system/greetd.service.d/prime.conf"; do
+            file="${pair#* }"
+            if grep -Fxq "sysfile $file" "$MANIFEST" && cmp -s "$PRIME_HOME/layer/system/login/${pair%% *}" "$file"; then
+                run sudo rm -f -- "$file"
+            fi
+        done
         while read -r _ svc; do
             run sudo systemctl disable "$svc" >/dev/null 2>&1 && say "Switched $svc back off (Prime had turned it on)"
         done < <(grep '^service ' "$MANIFEST" | sort -u)

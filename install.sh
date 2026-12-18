@@ -452,10 +452,13 @@ else
     fi
     if [ -z "$dm" ] && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
         login_service=sddm
+        seed_manager=""
         if ! pacman -Qq sddm >/dev/null 2>&1; then
             info "Installing a login screen (SDDM)"
             if run sudo pacman -S --needed --noconfirm sddm; then
                 note "pkg sddm"
+                seed_manager=sddm
+                seed_owner=sddm
             elif [ ! -e /etc/prime/greeter.toml ] && [ ! -L /etc/prime/greeter.toml ] &&
                  [ ! -e /etc/systemd/system/greetd.service.d/prime.conf ] && [ ! -L /etc/systemd/system/greetd.service.d/prime.conf ] &&
                  [ ! -e /etc/greetd/config.toml ] && [ ! -L /etc/greetd/config.toml ] &&
@@ -475,15 +478,16 @@ else
                 run sudo systemctl daemon-reload
                 note "sysfile /etc/prime/greeter.toml"
                 note "sysfile /etc/systemd/system/greetd.service.d/prime.conf"
-                # Only initialize a new greeter. Run as its owner and never
-                # replace a remembered selection or enable automatic login.
-                if ! run sudo -u greeter python3 -I - "$(id -un)" < "$LAYER/system/login/seed-regreet.py"; then
-                    warn "Select Prime in the session menu the first time you sign in."
-                fi
+                seed_manager=regreet
+                seed_owner=greeter
                 login_service=greetd
             else
                 die "Login setup needs attention. Your existing login configuration was preserved."
             fi
+        fi
+        # New login managers only. Never replace another user's saved session.
+        if [ -n "$seed_manager" ] && ! run sudo -u "$seed_owner" python3 -I - "$seed_manager" "$(id -un)" < "$LAYER/system/login/seed-session.py"; then
+            warn "Select Prime in the session menu the first time you sign in."
         fi
         run sudo systemctl enable "$login_service.service" || die "The login screen could not be enabled. Keep this session open and retry setup."
         note "service $login_service.service"

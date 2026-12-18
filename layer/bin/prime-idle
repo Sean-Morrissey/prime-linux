@@ -24,7 +24,8 @@ write() {
         echo "    lock_cmd = pidof hyprlock || $BIN/prime-lock"
         echo "    # going to sleep: straight to the password screen (no screen saver to wake into)"
         echo "    before_sleep_cmd = $BIN/prime-lock --now"
-        echo "    after_sleep_cmd = hyprctl dispatch dpms on"
+        echo "    inhibit_sleep = 3"
+        echo "    after_sleep_cmd = $BIN/prime-wake"
         echo "    ignore_dbus_inhibit = false"
         echo "}"
         echo "# away after 5 minutes: nightly updates can tell 'away' from 'watching a video'"
@@ -48,8 +49,8 @@ write() {
         if [ "$off" -gt 0 ]; then
             echo "listener {"
             echo "    timeout = $(( off * 60 ))"
-            echo "    on-timeout = $BIN/prime-screensaver --stop; sleep 1; hyprctl dispatch dpms off"
-            echo "    on-resume  = hyprctl dispatch dpms on && brightnessctl -r"
+            echo "    on-timeout = $BIN/prime-screensaver --stop; sleep 1; $BIN/prime-hypr dispatch dpms off"
+            echo "    on-resume  = $BIN/prime-hypr dispatch dpms on && brightnessctl -r"
             echo "}"
         fi
         if [ "$sleep" -gt 0 ]; then

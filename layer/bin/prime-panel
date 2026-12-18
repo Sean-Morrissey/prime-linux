@@ -234,7 +234,7 @@ class Panel:
         self.cmd, self.proc, self.running = cmd, None, False
         self.cancelled, self.kill_timer = False, 0
         # Do not send process-group signals to an installer or package transaction.
-        self.protected = (os.path.basename(cmd[0]) in {"prime-update", "install.sh"}
+        self.protected = (os.path.basename(cmd[0]) in {"prime-update", "install.sh", "prime-snapshots"}
                           and "--check" not in cmd and "--undo" not in cmd)
         self.offscreen, self.loop = offscreen, loop
         self.win, card = card_window(f"{title} — Prime")

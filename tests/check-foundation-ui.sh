@@ -54,7 +54,7 @@ pick('Close', (1, ''))
 choices = ['Update community apps']
 pick('Cancel', (1, ''))
 pick(choices[0], (0, '0'))
-for cmd, protected in [(['prime-update'], True), (['install.sh'], True),
+for cmd, protected in [(['prime-snapshots', '--stage', '6'], True), (['prime-snapshots', '--keep'], True), (['prime-update'], True), (['install.sh'], True),
                        (['prime-update', '--check'], False), (['prime-update', '--undo'], False)]:
     task = panel['Panel']('Test', '', cmd)
     assert task.protected is protected

@@ -328,7 +328,7 @@ last_prime_snapshot() {
 boot_digest() {
   local -a roots=("$BOOT_DIR")
   if [ "$BOOT_DIR" = /boot ] && [ -d /efi ]; then roots+=(/efi); fi
-  python3 -I - "${1:-digest}" "$STATE/boot-required.json" "${roots[@]}" <<'PYBOOT'
+  python3 -I - "${1:-digest}" "$STATE/boot-required.json" "${2:-}" "${roots[@]}" <<'PYBOOT'
 import hashlib, json, os, stat, sys
 
 def fail(error):
@@ -338,7 +338,7 @@ digest = hashlib.sha256()
 efi = kernel = initrd = unified = False
 mode, manifest = sys.argv[1:3]
 paths = set()
-for root in sys.argv[3:]:
+for root in sys.argv[4:]:
     for folder, dirs, files in os.walk(root, onerror=fail):
         dirs.sort()
         for filename in sorted(files):
@@ -347,6 +347,8 @@ for root in sys.argv[3:]:
                     or name.startswith(("vmlinuz", "initramfs", "initrd"))):
                 continue
             path = os.path.join(folder, filename)
+            if mode == 'trial' and path == sys.argv[3]:
+                continue  # The helper independently compares the exact trial entry with its receipt.
             paths.add(path)
             info = os.lstat(path)
             if not stat.S_ISREG(info.st_mode) or not info.st_size:
@@ -388,7 +390,7 @@ verify_recovery() {
   need_root
   [[ "$id" =~ ^[1-9][0-9]*$ ]] || return 1
   exec 9<"$STATE/apply.lock" || return 1
-  flock -sn 9 || return 1
+  flock -n 9 || return 1
   [ ! -e "$STATE/recovery-required" ] && [ ! -e "$PACMAN_LOCK" ] &&
     [ "$id" = "$(sget snapshot-last)" ] || return 1
   stamp="$(snapper -c root --jsonout list | jq -er --arg id "$id" '
@@ -403,7 +405,26 @@ verify_recovery() {
   [ -n "$live" ] && [ "$live" = "$previous" ] || return 1
   current="$(boot_digest)" || return 1
   [[ "$current" =~ ^[0-9a-f]{64}$ ]] && [ "$(sget snapshot-boot)" = "$id $current" ] || return 1
+  if [ "${2:-}" = stage ]; then
+    real_guard
+    [ "$TESTING" = 0 ] && /usr/local/lib/prime-linux/prime-recovery stage "$id" "$current" || return 1
+  elif [ "${2:-}" = review ] && [ "$TESTING" = 0 ] &&
+       /usr/local/lib/prime-linux/prime-recovery probe "$id" 2>/dev/null; then
+    stamp="$stamp trial"
+  fi
   printf '%s\n' "$stamp"
+}
+
+finish_recovery() {
+  need_root; real_guard
+  [ "$TESTING" = 0 ] && [ ! -e "$PACMAN_LOCK" ] && [ ! -e "$STATE/recovery-required" ] || return 1
+  exec 9<"$STATE/apply.lock" || return 1
+  flock -n 9 || return 1
+  local root digest
+  root="$(jq -er '.[0]' "$STATE/recovery-trial")" || return 1
+  [[ "$root" =~ ^@prime-[0-9a-f]{12}$ ]] || return 1
+  digest="$(boot_digest trial "/boot/loader/entries/${root#@}.conf")" || return 1
+  /usr/local/lib/prime-linux/prime-recovery "$1" "$digest"
 }
 
 take_snapshot() { # prints the snapshot number
@@ -808,6 +829,7 @@ count_aur() {
 # ── the nightly decision ─────────────────────────────────────────────────────
 # Prints why not, returns 1, when now is not the moment; returns 0 to go ahead.
 cycle_gates() {
+  [ ! -e "$STATE/recovery-trial" ] || { echo "finish recovery in Settings → Updates → Undo"; return 1; }
   [ ! -e "$STATE/recovery-required" ] || { echo "system repair needed"; return 1; }
   local g pw ba
   g="$(gaming)"; [ -n "$g" ] && { echo "a game or fullscreen window is open ($g)"; return 1; }
@@ -850,6 +872,7 @@ cmd_cycle() {
   need_root; real_guard; test_guard; ensure_state
   exec 9>"$STATE/apply.lock" || return 1
   flock -n 9 || { say "another Prime update is running"; return 0; }
+  [ ! -e "$STATE/recovery-trial" ] || { say "Waiting for a recovery decision in Settings → Updates → Undo."; return 2; }
   [ "$POLICY" = off ] && { say "automatic updates are off"; return 0; }
   if [ -e "$STATE/recovery-required" ]; then
     warn "Automatic updates are paused until the system is repaired. Open Settings → Updates."
@@ -933,6 +956,7 @@ cmd_apply() {
   need_root; real_guard; test_guard; ensure_state
   exec 9>"$STATE/apply.lock" || return 1
   flock -n 9 || { bad "Another Prime update is running. Try again when it finishes."; return 2; }
+  [ ! -e "$STATE/recovery-trial" ] || { bad "Finish recovery in Settings → Updates → Undo first."; return 2; }
   local mode=nightly ensure="" extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1019,7 +1043,7 @@ when_words() { # epoch -> "today 03:41" / "yesterday 03:41" / "3 days ago"
 
 cmd_status() {
   if [ "${1:-}" = --json ]; then
-    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([[ -e "$STATE/PAUSED" || -e "$STATE/recovery-required" ]] && echo 1 || echo 0)" \
+    PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([[ -e "$STATE/recovery-trial" || -e "$STATE/PAUSED" || -e "$STATE/recovery-required" ]] && echo 1 || echo 0)" \
     PRIME_SNAPSHOT="$(last_prime_snapshot)" PRIME_CHECK_FAILED="$(sget check-failed)" PRIME_FC="$(sget failcount)" PRIME_PE="$(sget pending)" python3 - "$STATE/last-run.json" <<'PY'
 import json, os, sys
 e = os.environ
@@ -1037,6 +1061,7 @@ PY
     return
   fi
   step "Prime updates"
+  [ ! -e "$STATE/recovery-trial" ] || warn "Updates paused. Finish recovery in Settings → Updates → Undo."
   [ ! -e "$STATE/recovery-required" ] || warn "Automatic updates paused. Do not restart until the system is repaired."
   say "  setting:      $(policy_words)"
   say "  last update:  $(when_words "$(sget last-success)")"
@@ -1152,6 +1177,10 @@ case "${1:-status}" in
   check)         cmd_check ;;
   snapshots)     shift; cmd_snapshots "$@" ;;
   verify-recovery)   verify_recovery "${2:-}" || exit 3 ;;
+  review-recovery)   verify_recovery "${2:-}" review || exit 3 ;;
+  stage-recovery)    verify_recovery "${2:-}" stage || exit 3 ;;
+  keep-recovery)     finish_recovery keep || exit 3 ;;
+  cancel-recovery)   finish_recovery cancel || exit 3 ;;
   undo)          cmd_undo ;;
   history|log)   shift; cmd_history "$@" ;;
   cycle)         cmd_cycle ;;

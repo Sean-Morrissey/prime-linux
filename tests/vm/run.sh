@@ -115,6 +115,11 @@ boot_disk() {   # boot_disk <log name> [extra qemu args…] — background, SSH 
     local gpu=(-device virtio-vga -display none)
     [ "${PRIME_VM_GL:-1}" = 1 ] && gpu=(-device virtio-vga-gl -display egl-headless)
     [ "${PRIME_VM_WINDOW:-0}" = 1 ] && gpu=(-device virtio-vga-gl -display gtk,gl=on)
+    # A separate VGA control for suspend tests. Always keep VirtIO coverage.
+    if [ "${PRIME_VM_VGA:-0}" = 1 ]; then
+        gpu=(-device VGA,xres=1280,yres=800 -display none)
+        [ "${PRIME_VM_WINDOW:-0}" = 1 ] && gpu=(-device VGA,xres=1280,yres=800 -display gtk)
+    fi
     qemu-system-x86_64 -name prime-vm -accel "$(accel)" -machine q35 -cpu host -m "$MEM" -smp "$CPUS" \
         -drive "if=pflash,format=raw,readonly=on,file=$(ovmf)" -drive "if=pflash,format=raw,file=$WORK/vars-prime.fd" \
         -drive "file=$DISK,if=virtio,format=qcow2" \

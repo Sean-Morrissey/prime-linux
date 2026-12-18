@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# prime:summary=wake the displays after sleep without disturbing the lock
+set -u
+BIN="$(dirname "$(readlink -f "$0")")"
+# The compositor socket and monitor list may return at different times.
+# Never toggle power, unlock or replace a running session to force a redraw.
+for delay in 0 0.3 0.7 1 2; do
+    sleep "$delay"
+    timeout 2 "$BIN/prime-hypr" dispatch dpms on >/dev/null 2>&1 || continue
+    timeout 2 hyprctl monitors -j 2>/dev/null |
+        jq -e 'map(select(.disabled != true)) | length > 0 and all(.dpmsStatus == true)' >/dev/null && exit 0
+done
+echo "Prime could not confirm display power after sleep." >&2
+exit 1

@@ -185,6 +185,20 @@ for weak in PackageOptional PackageTrustAll; do
   check "$weak blocks manual installation" 1 "$rc"
 done
 
+world trial-pause
+touch "$W/state/recovery-trial"
+eng status --json
+check "trial pause visible to Settings" true "$(jq -r .paused "$W/out")"
+eng gates
+has "gates explain the trial" "finish recovery" "$W/out"
+eng cycle
+check "the timer waits for a trial decision" 2 "$rc"
+eng apply --manual
+check "manual system updates wait for a trial decision" 2 "$rc"
+check "the trial runs no package transaction" 0 "$(installed)"
+eng stage-recovery 0
+check "zero cannot select a recovery snapshot" 3 "$rc"
+
 section "3. update hours but someone is using the computer → waits"
 world busy; fact away_minutes=2; eng cycle
 check "nothing installed" 0 "$(installed)"
@@ -386,7 +400,7 @@ hasnt "bad reference never tells the user to restart" "1. Restart" "$W/out"
 # The real panel uses administrator privileges. Supply its read-only list here.
 fake sudo '
 [ ! -e "$FAKE/denied" ] || exit 1
-if [ "${3:-}" = verify-recovery ]; then
+if [ "${3:-}" = review-recovery ]; then
   [ "$4" = 27 ] && [ ! -e "$FAKE/boot-changed" ] || exit 3
   cat "$FAKE/result"
 else
@@ -416,6 +430,12 @@ check "one authorization for review" 1 "$(grep -c "^sudo " "$FAKE/calls")"
 has "review shows the number and time" "#27 from 2026-12-16 10:30" "$W/out"
 has "offers the graphical review" $'@action Open Btrfs Assistant\tbtrfs-assistant' "$W/out"
 hasnt "review never opens the app automatically" "btrfs-assistant" "$FAKE/calls"
+echo "2026-12-16 10:30 trial" > "$FAKE/result"
+review
+has "supported layout offers a trial" "prime-snapshots --stage 27" "$W/out"
+hasnt "automated path avoids manual restore" "btrfs-assistant" "$W/out"
+hasnt "review cannot stage a trial by itself" "stage-recovery" "$FAKE/calls"
+echo "2026-12-16 10:30" > "$FAKE/result"
 touch "$FAKE/denied"
 review
 has "denied password gives a retry path" "try again with your password" "$W/out"
@@ -498,7 +518,7 @@ pol set sometimes >/dev/null; check "nonsense value → exit 2" 2 "$?"
 section "16. install-system.sh into a scratch root"
 R="$T/root"; bash "$LAYER/system/install-system.sh" install --root "$R" --user alex --policy ask > "$T/inst.out" 2>&1
 check "install exits 0" 0 "$?"
-for f in usr/local/lib/prime-linux/prime-system-update usr/local/lib/prime-linux/prime-security \
+for f in usr/local/lib/prime-linux/prime-recovery usr/local/lib/prime-linux/prime-system-update usr/local/lib/prime-linux/prime-security \
          etc/systemd/system/prime-system-update.service etc/systemd/system/prime-system-update.timer \
          etc/pacman.d/hooks/zz-prime-desktop-backup.hook usr/share/libalpm/scripts/prime-desktop-backup-all \
          etc/prime/updates.conf etc/sysctl.d/90-prime-security.conf; do

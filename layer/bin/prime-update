@@ -142,6 +142,14 @@ confirm() {   # confirm <question> <default y|n> — a Prime picker in the windo
 trap 'printf "\n  Stopped. The system part (if it had started) finishes by itself — nothing is left half-installed.\n"; exit 130' INT
 
 case "${1:-}" in
+  --prime|--set-aside|"")
+    if [ -e "$STATE/recovery-trial" ]; then
+      warn "Updates paused. Finish recovery in Settings → Updates → Undo."
+      exit 2
+    fi ;;
+esac
+
+case "${1:-}" in
   --check) exec "$ENGINE" check ;;
   --undo)
     if [ -n "${PRIME_PANEL:-}" ]; then
@@ -150,6 +158,9 @@ case "${1:-}" in
         warn "Do not restart. The last update needs repair."
         note "Try Settings → Updates → Update everything once. If it fails, ask for help before restarting."
         exit 0
+      fi
+      if [ -e "$state/recovery-trial" ]; then
+        exec "$BIN/prime-snapshots" --pending
       fi
       mount_info="$(findmnt -no FSTYPE,OPTIONS / 2>/dev/null)"
       case "$mount_info" in

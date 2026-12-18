@@ -1,0 +1,201 @@
+#!/usr/bin/python3 -I
+"""One-boot recovery for simple systemd-boot installations. Called under the updater lock."""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+STATE = Path('/var/lib/prime-linux/updates')
+MARK = STATE / 'recovery-trial'
+ENTRIES = Path('/boot/loader/entries')
+ROOT = r'@(?:prime-[0-9a-f]{12})?'
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('Unsupported or changed recovery layout')
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def selected():
+    entries = json.loads(run('bootctl', 'list', '--json=short'))
+    entry, = [e for e in entries if e.get('isSelected')]
+    require(entry['type'] == 'type1' and entry['source'] == 'esp')
+    require(re.fullmatch(r'[a-zA-Z0-9_-]+\.conf', entry['id']))
+    require(Path(entry['path']) == ENTRIES / entry['id'])
+    return entry
+
+
+def rewrite(fstab, config, uuid, old, new):
+    # Reject ambiguous selectors rather than attempting to rewrite arbitrary boot options.
+    require(re.fullmatch(ROOT, old) and re.fullmatch(ROOT, new))
+    require(re.fullmatch('[a-f0-9-]{36}', uuid))
+    device = 'UUID=' + uuid
+    lines = fstab.splitlines()
+    mounts = {}
+    for i, line in enumerate(lines):
+        fields = line.partition('#')[0].split()
+        if not fields:
+            continue
+        require(len(fields) == 6 and fields[1] not in mounts)
+        mounts[fields[1]] = fields
+        if fields[1] == '/':
+            require(fields[0] == device and fields[2] == 'btrfs')
+            opts = fields[3].split(',')
+            sub, = [x for x in opts if x.startswith('subvol')]
+            require(sub in ('subvol=/' + old, 'subvol=' + old))
+            opts[opts.index(sub)] = 'subvol=/' + new
+            fields[3] = ','.join(opts)
+            lines[i] = '\t'.join(fields)
+        elif fields[1] == '/.snapshots':
+            require(old != '@' and fields == [device, '/.snapshots', 'btrfs',
+                                               'subvol=/' + old + '-store', '0', '0'])
+            lines[i] = ''
+    require(set(mounts) in ({'/', '/home', '/boot'}, {'/', '/home', '/boot', '/.snapshots'}))
+    require(mounts['/boot'][2] == 'vfat' and mounts['/home'][0] == device
+            and mounts['/home'][2] == 'btrfs' and 'subvol=/@home' in mounts['/home'][3].split(','))
+    lines.append(f'{device}\t/.snapshots\tbtrfs\tsubvol=/{new}-store\t0 0')
+    result = []
+    keys = []
+    for line in config.splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        key, value = line.split(None, 1)
+        require(key in ('title', 'linux', 'initrd', 'options'))
+        keys.append(key)
+        if key == 'title':
+            value = 'Prime recovery ' + new[7:]
+        if key == 'options':
+            opts = value.split()
+            require([x for x in opts if x.startswith('root=')] == ['root=' + device])
+            flag, = [x for x in opts if x.startswith('rootflags=')]
+            require(flag in ('rootflags=subvol=' + old, 'rootflags=subvol=/' + old))
+            opts[opts.index(flag)] = 'rootflags=subvol=' + new
+            value = ' '.join(opts)
+        result.append(key + ' ' + value)
+    require(all(keys.count(k) == 1 for k in ('title', 'options', 'linux')) and 'initrd' in keys)
+    return '\n'.join(lines) + '\n', '\n'.join(result) + '\n'
+
+
+def layout(number):
+    require(re.fullmatch('[1-9][0-9]*', number) and not MARK.exists())
+    entry = selected()
+    require(entry.get('isDefault') and 'systemd-boot' in run('bootctl', 'status', '--no-pager'))
+    # A new menu entry must never become the default just by sorting first.
+    defaults = [line.split() for line in Path('/boot/loader/loader.conf').read_text().splitlines()
+                if line.strip().split()[:1] == ['default']]
+    require(defaults == [['default', entry['id']]] or
+            (entry['id'].startswith('prime-') and entry.get('isDefault') and
+             any(Path('/sys/firmware/efi/efivars').glob('LoaderEntryDefault-*'))))
+    require(not list(Path('/sys/firmware/efi/efivars').glob('LoaderEntryOneShot-*')))
+    require(run('findmnt', '-no', 'FSROOT', '-M', '/home') == '/@home')
+    require(run('findmnt', '-no', 'FSTYPE', '-M', '/boot') == 'vfat')
+    uuid = run('findmnt', '-no', 'UUID', '-M', '/')
+    require(run('findmnt', '-no', 'UUID', '-M', '/home') == uuid)
+    old = run('findmnt', '-no', 'FSROOT', '-M', '/').removeprefix('/')
+    snap = Path('/.snapshots') / number / 'snapshot'
+    require(run('btrfs', 'property', 'get', snap, 'ro') == 'ro=true')
+    for path in ('etc/fstab', 'usr/local/lib/prime-linux/prime-recovery',
+                 'usr/local/lib/prime-linux/prime-system-update', 'var/lib/prime-linux/updates'):
+        obj = snap / path
+        require(obj.resolve(strict=True) == obj and obj.stat().st_uid == 0 and not obj.stat().st_mode & 0o022)
+    require((snap / 'etc/fstab').read_bytes() == Path('/etc/fstab').read_bytes())
+    for helper in ('prime-recovery', 'prime-system-update'):
+        path = Path('/usr/local/lib/prime-linux') / helper
+        require((snap / path.relative_to('/')).read_bytes() == path.read_bytes())
+    new = '@prime-' + secrets.token_hex(6)
+    fstab, config = rewrite(Path('/etc/fstab').read_text(), Path(entry['path']).read_text(), uuid, old, new)
+    return snap, uuid, new, fstab, config, entry['id']
+
+
+def write_new(path, content):
+    with path.open('x') as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def stage(snap, uuid, new, fstab, config, original, digest):
+    require(re.fullmatch('[0-9a-f]{64}', digest))
+    name = new[1:] + '.conf'
+    record = json.dumps([new, original, config, digest]) + '\n'
+    # The new root gets its own history. Snapper cleanup must never prune the original.
+    # Never recursively clean a mount directory, even on unmount failure.
+    directory = tempfile.mkdtemp(dir='/run')
+    try:
+        run('mount', '-t', 'btrfs', '-o', 'subvolid=5', 'UUID=' + uuid, directory)
+        try:
+            dest = Path(directory) / new
+            store = Path(directory) / (new + '-store')
+            require(not os.path.lexists(dest) and not os.path.lexists(store))
+            run('btrfs', 'subvolume', 'snapshot', snap, dest)
+            run('btrfs', 'subvolume', 'create', store)
+            store.chmod(0o750)
+            # Nested subvolumes leave an empty inode 2, unsuitable as a mount point.
+            stub = dest / '.snapshots'
+            require(stub.is_dir() and not stub.is_symlink() and not any(stub.iterdir()))
+            if stub.stat().st_ino == 2:
+                stub.rmdir()
+                stub.mkdir(mode=0o750)
+            (dest / 'etc/fstab').write_text(fstab)
+            write_new(dest / MARK.relative_to('/'), record)
+        finally:
+            run('umount', directory)
+    finally:
+        os.rmdir(directory)
+    write_new(ENTRIES / name, config)
+    write_new(MARK, record)
+    os.sync()
+    run('bootctl', 'set-oneshot', name)
+
+
+def finish(action, digest):
+    new, original, config, expected = json.loads(MARK.read_text())
+    require(digest == expected and re.fullmatch('[0-9a-f]{64}', digest))
+    require(re.fullmatch('@prime-[0-9a-f]{12}', new))
+    name = new[1:] + '.conf'
+    entry = selected()
+    require((ENTRIES / name).read_text() == config)
+    if action == 'keep':
+        require(entry['id'] == name and run('findmnt', '-no', 'FSROOT', '-M', '/') == '/' + new)
+        require(run('findmnt', '-no', 'FSROOT', '-M', '/.snapshots') == '/' + new + '-store')
+        require(run('findmnt', '-no', 'UUID', '-M', '/.snapshots') == run('findmnt', '-no', 'UUID', '-M', '/'))
+        require(Path('/usr/lib/modules', os.uname().release, 'vmlinuz').is_file())
+        run('systemctl', 'is-active', 'NetworkManager', 'display-manager')
+        run('snapper', '-c', 'root', 'create', '--description', 'Prime recovery baseline')
+        run('bootctl', 'set-default', name)
+        # The previous root's snapshot numbers and last check no longer apply.
+        for item in ('snapshot-last', 'snapshot-boot', 'last-attempt', 'last-success', 'boot-required.json'):
+            (STATE / item).unlink(missing_ok=True)
+    else:
+        require(action == 'cancel' and entry['id'] == original)
+        require(not list(Path('/sys/firmware/efi/efivars').glob('LoaderEntryOneShot-*')))
+        require(entry.get('isDefault'))
+        (ENTRIES / name).unlink()
+    MARK.unlink()
+    os.sync()
+
+
+def main(action, argument, digest=''):
+    require(os.geteuid() == 0 and os.path.samefile('/proc/self/fd/9', STATE / 'apply.lock'))
+    if action in ('probe', 'stage'):
+        plan = layout(argument)
+        if action == 'stage':
+            stage(*plan, digest)
+    else:
+        finish(action, argument)
+
+
+if __name__ == '__main__':
+    try:
+        main(*sys.argv[1:])
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+        print(f'Recovery stopped: {error}', file=sys.stderr)
+        sys.exit(3)

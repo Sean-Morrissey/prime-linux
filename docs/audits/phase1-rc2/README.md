@@ -1,18 +1,18 @@
 # Prime Linux Phase 1 · 18 December 2026
 
-**Gate open.** The private candidate passed the VM matrix and the ProBook update, reboot and three sleep cycles. The physical desktop upgraded from v2026.12.1 and awaits its first reboot on rc.2. No push, public release or Phase 2.
+**Phase 1 remains open.** The physical desktop and ProBook each passed three deep sleeps on rc.2. The desktop now runs signed rc.3. Snapshot 278 is staged for a single test boot. Leave the original system as the persistent default. No push, public release or Phase 2.
 
-## Candidate and change inventory
+## rc.2 candidate and change inventory
 
 Sean signed v2026.12.2-rc.2 at `4a5e06390099d9888d6c6625656066a86412b692`. The private Git bundle has SHA-256 `99bf5b144b09ec2cb2cdf3095a1130f2bbe18cf137ea04aa8e600ea1290fffd0`. Verification used existing trust, ancestry checks and Git object validation.
 
 - [All 76 paths since rc.1](from-rc1.txt), including 19 outside documentation.
 - [All 191 paths since v2026.12.1](from-desktop.txt), including 46 outside documentation.
-- [18 VM screenshots and checksums](SHA256SUMS) accompany this report. Captures show the UI. Version, timing and lock observations below come from separate checks. No personal desktop or laptop screenshots are included.
+- [22 screenshot checksums](SHA256SUMS) accompany this report. Captures show the UI. Version, timing and lock observations below come from separate checks. Only the approved Prime recovery panel was captured on physical hardware.
 
 The candidate fixes empty community update results, avoids forcing a healthy title-bar rebuild, reports compositor lock events, migrates lock hooks and allows native logout when the Prime Lua table is absent. It clarifies recovery holds, schedule validation, search results and input restart guidance.
 
-## Tests on the candidate
+## Tests on rc.2
 
 573 checks passed in 18 suites, plus 260 syntax checks. The GUI harness used isolated state and Xvfb. DRI3 warnings did not fail the checks.
 
@@ -63,7 +63,7 @@ Snapshot 7 qualified for trial with fastfetch 2.72.0-1.1, compared with installe
 
 Three kernel successes and zero failures. An extra prompt without a counter increase was excluded. The same session returned with working network access. The earlier touchpad assertion remains unresolved. No tap settings changed. Physical rollback and forward recovery were exercised on rc.1, and the fresh VM exercised them on rc.2.
 
-## Physical desktop · pre-restart
+## Physical desktop · rc.2
 
 On December 18 the stable-managed desktop verified its installed v2026.12.1, the signed successor, ancestry and private mirror. The preflight verified read-only snapshot 273, the separate code and boot archives and the off-machine checksums. Two temporary database refreshes listed the same 44 package versions. Btrfs recorded zero read, write, flush, corruption or generation errors.
 
@@ -71,10 +71,46 @@ Sean approved Update everything at 16:19 Detroit time. The graphical upgrade sta
 
 Both boot images matched installed kernels and their initramfs module versions. The default and selected entry remained Linux CachyOS 7.3.9-2. No one-shot boot was queued.
 
-**Recovery blocked.** Review returned status 3. The running system has LTS 6.18.68-1 while snapshot 274 contains 6.18.67-1. The engine requires matching kernel sets. Independently, the trial helper does not accept the extra desktop mounts for root's home, service data, caches, logs, temporary files and Windows. Do not force a trial or advertise a verified rollback. A tested mechanism to keep snapshots paired with matching boot files and support the extra mount layout is needed. Removing Windows alone would not resolve it.
+**Recovery blocked.** Review returned status 3. The running system has LTS 6.18.68-1 while snapshot 274 contains 6.18.67-1. The engine requires matching kernel sets. Independently, the rc.2 trial helper does not accept the extra desktop mounts for root's home, service data, caches, logs, temporary files and Windows. Do not force a trial or advertise a verified rollback. The changed kernel still prevents trial on rc.3. Removing Windows alone would not resolve it.
 
-The signed migration respected a custom idle configuration. With explicit per-file approval, Codex saved the original and merged the signed lock, wake and idle hooks into the active desktop configuration, preserving all three original listener blocks byte-for-byte. An isolated headless Wayland test registered 300, 1740, 1800 and 1860 seconds. The test used a separate bus without logind. Real lock, sleep inhibition and wake remain to be verified after login.
+The signed migration respected a custom idle configuration. With explicit per-file approval, Codex saved the original and merged the signed lock, wake and idle hooks into the active desktop configuration, preserving all three original listener blocks byte-for-byte. An isolated headless Wayland test registered 300, 1740, 1800 and 1860 seconds. The test used a separate bus without logind. After login the signed hooks were active with a logind sleep inhibitor.
+
+The 16:31 reboot loaded the expected 7.3.9-2 kernel. Verified the signed checkout, 44 installed targets, database, graphics, title bars, top bar, dock, timer and full Ethernet access in 15.4 seconds. Desktop Wi-Fi was disconnected. An existing grub-btrfsd service failure and AMD Overdrive advisory remain separate observations. Sean locked from the power menu and authenticated back into the same session. The lock hint and single locker process appeared and cleared.
+
+| Deep sleep, Detroit time | Full Ethernet | Delay from wake |
+|---|---|---|
+| 16:38:43–16:38:57 | 16:39:05 | 8 s |
+| 16:39:33–16:39:56 | 16:40:03 | 7 s |
+| 16:40:25–16:40:59 | 16:41:06 | 7 s |
+
+Three kernel successes, zero failures. Sean confirmed password entry each time. The same compositor survived, with the lock hint and locker clearing after authentication. The temporary observer was stopped. Recovery review on 274 returned status 3 and Sean saw the generic refusal.
+
+## rc.3 recovery follow-up
+
+Sean signed v2026.12.2-rc.3 at `e2bdf8b3593cf4e50c06d1a2802a9a4be343e7ef`. Private bundle SHA-256 `224bb22138bc4b92e1ede6bddb90f15a8067f40f8f25be4027987db0f5f512ee`. The existing release key verified the exact tag. Object and ancestry checks passed. [All paths since rc.2](from-rc2.txt) include the earlier report and six implementation or test files.
+
+- `layer/system/updates/prime-recovery` checks the extra CachyOS Btrfs mounts, temporary filesystem and specific NTFS declaration against the live layout. Trial and Keep validate shared mounts. Package state remains on root.
+- `layer/system/updates/prime-system-update` and `layer/bin/prime-snapshots` explain confirmed kernel differences and withhold restore actions. The [kernel warning](kernel-mismatch.png) uses synthetic snapshot 42. The physical refusal on 274 was on rc.2.
+- `backends/arch/test-system-update.sh`, `tests/check-recovery.py` and `tests/check-update-ui.sh` add regression coverage. **588 checks passed in 18 suites, plus 260 syntax checks.** The rc.2 table applies with Arch at 256, recovery at 14 and Update UI at 35.
+
+### Isolated verification
+
+A disposable KVM overlay used the candidate helper bytes before signing, a single kernel, five extra Btrfs subvolumes, tmpfs and a synthetic NVMe NTFS volume. A manual libzip upgrade from 1.11.4-2 to 1.12.1-1 made snapshot 7. Trial boot restored the older version and blocked updates. Disconnecting the test NTFS mount made Keep refuse with status 3 and preserved the trial marker. Remounting allowed Keep. Reboot verified the kept default and new snapshot store. Reapplying the upgrade made snapshot 2. Another reboot confirmed the newer version, working services, database and network, preserved sentinels and an eligible snapshot 2. This fixture tested neither the physical Windows partition nor dual-kernel recovery.
+
+A separate disposable rc.2 VM installed the signed candidate through [Update everything](rc3-update.png). After [reboot to the greeter](rc3-greeter.png), verified the clean signed commit, installed helper bytes, libzip 1.12.1-1, eligible snapshot 7 containing 1.11.4-2, healthy database, active timer, display manager and network. This signed run stopped after recovery review.
+
+### Physical desktop
+
+Verified read-only baseline 277, a separate rc.2 bundle with a complete history, its signature, and an archive compared against the live boot files. These backups are on the desktop drive. Only earlier backups were copied off machine. The private mirror applied to the updater process alone. Launch at 17:12:11 and package receipt at 17:12:31 were 20 seconds apart. Sean reported completion without a warning or restart request. The signed checkout and both installed helpers matched. The active timer, network, title bars, boot archive comparison and database checks passed.
+
+| Package | Snapshot 278 | Installed |
+|---|---|---|
+| discord | 1:1.0.175-1 | 1:1.0.176-1 |
+| nvtop | 3.4.0-1.1 | 4.0.0-1.1 |
+| python-filelock | 4.2.9-1 | 4.2.10-1 |
+
+Sean followed the dock, Settings search and Undo route to [review 278](rc3-desktop-review.png), then confirmed Try once. Verified a separate trial root and snapshot store, matching recovery receipt, update hold, matching images and one-shot EFI selection. The effective default is temporarily the trial. The persistent loader default is linux-cachyos.conf with no persistent EFI override.
 
 ## Remaining gate
 
-Verify desktop reboot, session, network and graphics, password lock and wake, unattended update, safe rollback and forward recovery. Complete the physical control audit and collect approved screenshots. The installed timer and a manual success do not prove unattended execution. The earlier ProBook input crash remains unresolved. No guarantee of future hardware safety follows from this matrix.
+Verify the trial boot and automatic return, then finish recovery on the original system. Avoid Keep on this desktop while the separate LTS loader entry still targets the original root. A one-time return cannot demonstrate a forward package upgrade. Permanent rollback and reapplication were proven separately on the ProBook and disposable guests. No changed-kernel rollback, physical unattended upgrade, exhaustive physical control audit, or stock ISO test has been demonstrated. The ProBook touchpad crash remains unresolved. Phase 2 stays on hold.

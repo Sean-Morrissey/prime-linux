@@ -6,7 +6,8 @@ BIN="$(dirname "$(readlink -f "$0")")"
 monitors() { timeout 2 hyprctl monitors -j 2>/dev/null; }
 
 # QEMU can lose the scanout buffers even with DPMS on. Restrict the
-# workaround to a locked single VirtIO display with a fresh driver error.
+# workaround to a locked single VirtIO display. The split KVM profile
+# refreshes on every wake, even without access to the kernel journal.
 # A larger advertised mode avoids shrinking the workspace during recovery.
 refresh_virtio() (
     local screen=$1 original attempt features
@@ -20,8 +21,14 @@ refresh_virtio() (
             .width == 1280 and .height == 800 and (.refreshRate | type == "number") and
             (.availableModes | any(startswith("1440x900@")))) |
         "1280x800@\(.refreshRate)"' <<<"$screen") || return 0
+    local card=${drivers[0]#/sys/class/drm/}
+    card=${card%%-*}
     for attempt in 1 2 3 4; do
         pgrep -u "$UID" -x hyprlock >/dev/null || return 0
+        if [[ ${AQ_DRM_DEVICES:-} == /dev/dri/"$card" && ${LIBGL_ALWAYS_SOFTWARE:-} == 1 ]] &&
+                [[ $("$BIN/../system/login/prime-vm-display") == "AQ_DRM_DEVICES=/dev/dri/$card"$'\nLIBGL_ALWAYS_SOFTWARE=1' ]]; then
+            break
+        fi
         if timeout 2 journalctl -b -k -q --no-pager --since=-10s -n 1 \
                 -g 'virtio_gpu.*response 0x1203' 2>/dev/null | grep -q 'response 0x1203'; then
             break
@@ -51,6 +58,7 @@ refresh_virtio() (
         echo "Prime could not confirm the original virtual display mode." >&2
         return 1
     }
+    pgrep -u "$UID" -x hyprlock >/dev/null || return 0
     trap 'exit 1' HUP INT TERM
     trap 'restore || exit 1' EXIT
     set_mode 1440x900 || return 1

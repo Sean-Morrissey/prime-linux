@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# systemd user environment generator. Keep the lock and compositor on the
+# 2D scanout before the first frame. Card numbers may change across boots.
+set -u
+shopt -s nullglob
+[[ $(systemd-detect-virt 2>/dev/null) == kvm ]] || exit 0
+cards=()
+for path in /sys/class/drm/card[0-9]*; do
+    [[ ${path##*/} =~ ^card[0-9]+$ ]] && cards+=("$path")
+done
+(( ${#cards[@]} == 2 )) || exit 0
+display= render=
+for path in "${cards[@]}"; do
+    devices=("$path"/device/virtio*/features)
+    (( ${#devices[@]} == 1 )) || exit 0
+    [[ $(readlink -f "${devices[0]%/*}/driver") == /sys/bus/virtio/drivers/virtio_gpu ]] || exit 0
+    read -r flags < "${devices[0]}" || exit 0
+    [[ $flags =~ ^[01][01]+$ && -c /dev/dri/${path##*/} ]] || exit 0
+    if [[ $flags == 0* ]]; then
+        [[ -r $path-Virtual-1/status && $(<"$path-Virtual-1/status") == connected ]] || exit 0
+        display=/dev/dri/${path##*/}
+    else
+        nodes=("$path"/device/drm/renderD*)
+        (( ${#nodes[@]} == 1 )) || exit 0
+        render=/dev/dri/${nodes[0]##*/}
+        [[ -c $render ]] || exit 0
+    fi
+done
+[[ -n $display && -n $render ]] || exit 0
+if [[ ${1:-} == --render-node ]]; then
+    printf '%s\n' "$render"
+else
+    printf 'AQ_DRM_DEVICES=%s\nLIBGL_ALWAYS_SOFTWARE=1\n' "$display"
+fi

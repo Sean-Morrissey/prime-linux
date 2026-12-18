@@ -1,34 +1,16 @@
 #!/usr/bin/env bash
-# Disposable QEMU guest only. Print the two session assignments for this boot,
-# or run a command with the verified 2D console and separate VirGL render node.
+# Run the diagnostic against the same device selection used at login.
 set -eu
+selector="$(dirname "$(readlink -f "$0")")/../../layer/system/login/prime-vm-display"
 [[ $(systemd-detect-virt) == kvm ]] || { echo "Requires a KVM guest" >&2; exit 1; }
-shopt -s nullglob
-cards=(/sys/class/drm/card[0-9]*/device/virtio*/features)
-[[ ${#cards[@]} == 2 ]] || { echo "Expected two VirtIO GPUs" >&2; exit 1; }
-display= render=
-for feature in "${cards[@]}"; do
-    [[ $(readlink -f "${feature%/*}/driver") == /sys/bus/virtio/drivers/virtio_gpu ]] || exit 1
-    card=${feature#/sys/class/drm/}
-    card=${card%%/*}
-    [[ $card =~ ^card[0-9]+$ ]] || exit 1
-    read -r flags < "$feature"
-    case "$flags" in
-        0*)
-            [[ -z $display && -c /dev/dri/$card && -e /sys/class/drm/$card-Virtual-1 ]] || exit 1
-            display=/dev/dri/$card ;;
-        1*)
-            nodes=(/sys/class/drm/"$card"/device/drm/renderD*)
-            [[ -z $render && ${#nodes[@]} == 1 ]] || exit 1
-            render=/dev/dri/${nodes[0]##*/}
-            [[ -c $render ]] || exit 1 ;;
-        *) exit 1 ;;
-    esac
-done
-[[ -n $display && -n $render ]] || exit 1
+settings=$("$selector")
+[[ -n $settings ]] || { echo "Expected a split VirtIO display" >&2; exit 1; }
 if (( $# == 0 )); then
-    printf 'AQ_DRM_DEVICES=%s\nLIBGL_ALWAYS_SOFTWARE=1\n' "$display"
+    printf '%s\n' "$settings"
     exit 0
 fi
-export AQ_DRM_DEVICES=$display LIBGL_ALWAYS_SOFTWARE=1 PRIME_VM_RENDER_NODE=$render
+while IFS= read -r setting; do export "$setting"; done <<<"$settings"
+PRIME_VM_RENDER_NODE=$("$selector" --render-node)
+[[ -n $PRIME_VM_RENDER_NODE ]] || exit 1
+export PRIME_VM_RENDER_NODE
 exec "$@"

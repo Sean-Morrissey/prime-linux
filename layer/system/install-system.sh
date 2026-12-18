@@ -52,6 +52,7 @@ FILES=(
   "system/updates/prime-system-update.timer|/etc/systemd/system/prime-system-update.timer|644"
   "system/libalpm/prime-desktop-backup-all|/usr/share/libalpm/scripts/prime-desktop-backup-all|755"
   "system/zz-prime-desktop-backup.hook|/etc/pacman.d/hooks/zz-prime-desktop-backup.hook|644"
+  "system/login/prime-vm-display|/etc/systemd/user-environment-generators/70-prime-vm-display|755"
   "system/wayland-sessions/prime.desktop|/usr/share/wayland-sessions/prime.desktop|644"
 )
 MANIFEST="$ROOT/var/lib/prime-linux/system-files"

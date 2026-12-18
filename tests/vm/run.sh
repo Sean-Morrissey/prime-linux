@@ -14,7 +14,8 @@
 #
 # Needs: qemu-system-x86_64, OVMF (edk2-ovmf), bsdtar, curl, ssh. KVM if available.
 # Settings: PRIME_VM_KB=de (keyboard layout the "installer" picks; default us),
-#           PRIME_VM_MEM=8192, PRIME_VM_CPUS=4, PRIME_VM_GL=0 (no virgl → may not show Hyprland).
+#           PRIME_VM_MEM=8192, PRIME_VM_CPUS=4, PRIME_VM_GL=0 (2D only).
+# The default KVM profile pairs a 2D console with a separate VirGL device.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -113,8 +114,18 @@ cmd_base() {
 boot_disk() {   # boot_disk <log name> [extra qemu args…] — background, SSH on $PORT
     local log="$1"; shift
     local gpu=(-device virtio-vga -display none)
-    [ "${PRIME_VM_GL:-1}" = 1 ] && gpu=(-device virtio-vga-gl -display egl-headless)
-    [ "${PRIME_VM_WINDOW:-0}" = 1 ] && gpu=(-device virtio-vga-gl -display gtk,gl=on)
+    local disk=(-drive "file=$DISK,if=virtio,format=qcow2")
+    local nic=virtio-net-pci,netdev=n0
+    [ "${PRIME_VM_WINDOW:-0}" = 1 ] && gpu=(-device virtio-vga -display gtk)
+    if [ "${PRIME_VM_GL:-1}" = 1 ] && [ "${PRIME_VM_VGA:-0}" != 1 ] && [ "$(accel)" = kvm ]; then
+        # Pin the boot disk and keep network firmware out of UEFI boot selection.
+        disk=(-boot strict=on -drive "file=$DISK,if=none,id=sysdisk,format=qcow2"
+              -device virtio-blk-pci,drive=sysdisk,bootindex=1,addr=0x4)
+        nic=virtio-net-pci,netdev=n0,romfile=""
+        gpu=(-device virtio-vga -device virtio-gpu-gl-pci,addr=0x6)
+        if [ "${PRIME_VM_WINDOW:-0}" = 1 ]; then gpu+=(-display gtk,gl=on)
+        else gpu+=(-display egl-headless); fi
+    fi
     # A separate VGA control for suspend tests. Always keep VirtIO coverage.
     if [ "${PRIME_VM_VGA:-0}" = 1 ]; then
         gpu=(-device VGA,xres=1280,yres=800 -display none)
@@ -122,8 +133,8 @@ boot_disk() {   # boot_disk <log name> [extra qemu args…] — background, SSH 
     fi
     qemu-system-x86_64 -name prime-vm -accel "$(accel)" -machine q35 -cpu host -m "$MEM" -smp "$CPUS" \
         -drive "if=pflash,format=raw,readonly=on,file=$(ovmf)" -drive "if=pflash,format=raw,file=$WORK/vars-prime.fd" \
-        -drive "file=$DISK,if=virtio,format=qcow2" \
-        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22" -device virtio-net-pci,netdev=n0 \
+        "${disk[@]}" \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22" -device "$nic" \
         -device qemu-xhci -device usb-tablet "${gpu[@]}" \
         -serial "file:$WORK/serial-$log.log" "$@" &
     QPID=$!
@@ -183,7 +194,7 @@ cmd_prime() {
         ck 'prime-session.target active' 'systemctl --user is-active prime-session.target'
         ck 'volume popups (swayosd)'     'pgrep -x swayosd-server'
         ck 'notifications (swaync)'      'pgrep -x swaync'
-        if [ ${PRIME_VM_GL:-1} = 1 ]; then ck 'wallpaper (hyprpaper)' 'pgrep -x hyprpaper'
+        if [ ${PRIME_VM_GL:-1} = 1 ] && [ ${PRIME_VM_VGA:-0} != 1 ] && [ "$(accel)" = kvm ]; then ck 'wallpaper (hyprpaper)' 'pgrep -x hyprpaper'
         else echo '    · wallpaper (hyprpaper): not checked: it needs a GPU render node and this VM has none (software rendering)'; fi
         ck 'window title bars (built at first login)' 'for i in \$(seq 48); do hyprctl plugin list | grep -qi hyprbars && exit 0; sleep 5; done; exit 1'
         ck 'keyboard layout applied'     'hyprctl -j devices | jq -e \".keyboards[] | select(.main) | .layout\"'

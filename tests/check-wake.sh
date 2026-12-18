@@ -114,3 +114,29 @@ for SCENARIO in physical multiple scaled missing quiet denied unlocked virgl del
     esac
     echo "PASS VirtIO wake handling ($SCENARIO)"
 done
+
+# Reuse the quiet journal case. Only the selected split profile may refresh.
+mkdir -p "$work"/{bin,system/login}
+cp "$work"/{prime-wake,prime-hypr} "$work/bin/"
+sed -i 's|#/sys/class/drm/|#"$WORK"/|' "$work/bin/prime-wake"
+cat >"$work/system/login/prime-vm-display" <<'SH'
+#!/bin/sh
+printf 'AQ_DRM_DEVICES=/dev/dri/card1\nLIBGL_ALWAYS_SOFTWARE=1\n'
+SH
+chmod +x "$work/system/login/prime-vm-display"
+export LIBGL_ALWAYS_SOFTWARE=1 AQ_DRM_DEVICES
+for SCENARIO in quiet denied unlocked mismatch; do
+    : >"$work/calls"
+    echo 0 >"$work/mode"
+    AQ_DRM_DEVICES=/dev/dri/card1
+    if [[ $SCENARIO == mismatch ]]; then AQ_DRM_DEVICES=/dev/dri/card0; SCENARIO=quiet; fi
+    "$work/bin/prime-wake"
+    test "$(cat "$work/mode")" = 0
+    if [[ $SCENARIO == unlocked || $AQ_DRM_DEVICES != /dev/dri/card1 ]]; then
+        test "$(cat "$work/calls")" = 'dispatch dpms on'
+    else
+        test "$(wc -l <"$work/calls")" = 3
+        grep -Fxq 'keyword monitor Virtual-1,1280x800@74.994,0x0,1' "$work/calls"
+    fi
+    echo "PASS split wake ($SCENARIO, ${AQ_DRM_DEVICES##*/})"
+done

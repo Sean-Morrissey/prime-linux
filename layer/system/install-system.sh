@@ -43,6 +43,7 @@ LIB=/usr/local/lib/prime-linux
 # source (relative to layer/) → destination, mode
 FILES=(
   "system/updates/prime-system-update|$LIB/prime-system-update|755"
+  "system/security/prime-security-retry.service|/etc/systemd/system/prime-security-retry.service|644"
   "bin/prime-security|$LIB/prime-security|755"
   "bin/prime-file-history|$LIB/prime-file-history|755"
   "system/security/90-prime-security.conf|$LIB/90-prime-security.conf|644"
@@ -155,7 +156,19 @@ install_all() {
   # File History: automatic snapshots of the home disk (btrfs only; says so otherwise)
   if live; then "$LIB/prime-file-history" setup ${USER_NAME:+--user "$USER_NAME"} | sed 's/^  /    /'; fi
   if [ "$SECURITY" = 1 ]; then
-    PRIME_SEC_ROOT="$ROOT" PRIME_TEST_ALLOW_NONROOT="$([ -n "$ROOT" ] && echo 1 || echo 0)" "$ROOT$LIB/prime-security" apply | sed 's/^  /    /' | tail -n +2
+    local marker="$ROOT/var/lib/prime-linux/security-pending"
+    if PRIME_SEC_ROOT="$ROOT" PRIME_TEST_ALLOW_NONROOT="$([ -n "$ROOT" ] && echo 1 || echo 0)" "$ROOT$LIB/prime-security" apply | sed 's/^  /    /' | tail -n +2; then
+      rm -f "$marker"
+    elif live && [ ! -d "/usr/lib/modules/$(uname -r)" ] && command -v ufw >/dev/null; then
+      # The kernel was replaced during installation. Filter modules for the
+      # running version may no longer be available. Retry once at next boot.
+      systemctl enable prime-security-retry.service >/dev/null 2>&1 || return 1
+      touch "$marker" || return 1
+      say "Firewall setup is incomplete. Prime will retry once at the next boot."
+    else
+      say "Security setup failed. Open Check and fix before joining a public network."
+      return 1
+    fi
   fi
   return 0
 }
@@ -176,7 +189,10 @@ sed_set() { # fallback when the updater can't run here: same validation, plain e
 
 uninstall_all() {
   need_root
-  if live; then systemctl disable --now prime-system-update.timer >/dev/null 2>&1; fi
+  if live; then
+    systemctl disable --now prime-system-update.timer >/dev/null 2>&1
+    systemctl disable prime-security-retry.service >/dev/null 2>&1
+  fi
   local f
   if [ -r "$MANIFEST" ]; then while read -r f; do [ -n "$f" ] && rm -f "$ROOT$f"; done < "$MANIFEST"
   else for f in "${FILES[@]}"; do IFS='|' read -r _ f _ <<<"$f"; rm -f "$ROOT$f"; done; fi

@@ -429,10 +429,13 @@ else
     # firewall + safe defaults — root-owned copies in /usr/local/lib/prime-linux
     if run sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" --policy "${PRIME_UPDATE_POLICY:-auto}"; then
         note "system install-system.sh"
-        ok "Nightly updates (snapshot first, never reboots), backups before every update, firewall on"
+        if [ -e /var/lib/prime-linux/security-pending ]; then
+            warn "Firewall setup is pending. Stay on a trusted network until you restart and run Check and fix."
+        else
+            ok "System update and security setup finished"
+        fi
     else
-        [ "$GRAPHICAL" = 0 ] || die "Automatic updates and security setup need another attempt."
-        warn "Couldn't set up nightly updates and the firewall — run prime-update later to retry"
+        die "Automatic updates and security setup need another attempt. Keep this session open and retry setup."
     fi
     run "$LAYER/bin/prime-security" fix-permissions >/dev/null 2>&1 || true
     # the login screen's session list says "Prime" (it starts Hyprland through uwsm)

@@ -288,8 +288,10 @@ if [ "$ONLY_PRIME" = 0 ]; then
   ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) & KEEPALIVE=$!
   if ! bash "$LAYER/system/install-system.sh" needs-update >/dev/null 2>&1; then
     note "updating Prime's update service and safety settings…"
-    sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /' \
-      && ENGINE=/usr/local/lib/prime-linux/prime-system-update
+    sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /'
+    [ "${PIPESTATUS[0]}" = 0 ] || stop "Could not set up the updater." "Open Check and fix before trying again."
+    ENGINE=/usr/local/lib/prime-linux/prime-system-update
+    [ ! -e /var/lib/prime-linux/security-pending ] || warn "Firewall setup is pending. Use a trusted network and run Check and fix after restarting."
   fi
 
   # ── 3. the system ──────────────────────────────────────────────────────────

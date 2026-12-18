@@ -120,11 +120,11 @@ firewall_apply() {
     if [ -n "$(ssh_open_rules)" ]; then ssh_limit_to_lan; echo "  remote login (SSH): was open to every network — now your home network only"
     else ssh_limit_to_lan; fi
   fi
-  if ufw --force enable >/dev/null 2>&1; then
+  if ufw --force enable >/dev/null; then
     systemctl enable ufw.service >/dev/null 2>&1 || return 1
     echo "  firewall on: nothing gets in, except discovery from your own network (${#rules[@]} rule(s))"
   else
-    echo "  couldn't switch the firewall on here (no network control in this environment) — rules are saved"
+    echo "  couldn't turn on the firewall. Check the setup log and retry on a trusted network."
     systemctl enable ufw.service >/dev/null 2>&1 || true
     return 1
   fi

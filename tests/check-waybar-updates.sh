@@ -48,16 +48,39 @@ stub "$L/system/install-system.sh" 'exit 0'
 for tool in prime-missing-packages prime-addon prime-migrate prime-theme prime-titlebars; do
     stub "$L/bin/$tool" 'exit 0'
 done
-stub "$L/bin/prime-rofi" 'cat >/dev/null; exit 1'
+stub "$L/bin/prime-panel" 'exit 1'
 export PRIME_PANEL=1 PRIME_UPDATE_PHASE2=1
 "$L/bin/prime-update" >"$T/result"
 test -f "$HOME/refreshed"
 echo '  PASS  counter invalidated before session restart'
+grep -q $'^@row test\t1 -> 2' "$T/result"
+echo '  PASS  review shows the package and both versions'
 test ! -e "$HOME/attempt"
 grep -q '^@summary Community updates are still waiting.*Restart' "$T/result"
 echo '  PASS  cancelled approval leaves community apps alone and preserves restart advice'
-stub "$L/bin/prime-rofi" 'cat >/dev/null; echo Yes'
+stub "$L/bin/prime-panel" 'echo 0'
 "$L/bin/prime-update" >"$T/result"
 test -e "$HOME/attempt"
 grep -q "^@summary Some community apps couldn't update.*Restart" "$T/result"
 echo '  PASS  community failure remains visible in summary'
+
+stub "$T/bin/timeout" 'exit 124'
+echo '{"text":"17"}' > "$cache"
+"$L/bin/prime-updates-count" --refresh | jq -e '.text=="17" and .class=="yellow" and (.tooltip|contains("Couldn’t check"))' >/dev/null
+grep -Fxq '{"text":"17"}' "$cache"
+echo '  PASS  timeouts retain the last known count and flag it as stale'
+if "$L/bin/prime-updates-count" --list >"$T/result"; then exit 1; fi
+grep -q '^@summary Update check incomplete' "$T/result"
+! grep -q 'Everything is up to date' "$T/result"
+echo '  PASS  failed sources cannot claim an empty list'
+"$L/bin/prime-updates-count" | jq -e '.class=="yellow"' >/dev/null
+echo '  PASS  fast path still shows a failed recount'
+stub "$T/bin/timeout" 'shift; exec "$@"'
+stub "$T/bin/paru" 'exit 0'
+"$L/bin/prime-updates-count" --list | grep -q '^@summary Everything is up to date'
+test ! -e "$cache.stale"
+echo '  PASS  checkupdates exit 2 is a valid empty check'
+stub "$L/bin/prime-titlebars" 'exit 1'
+"$L/bin/prime-update" >"$T/result"
+grep -q '^@summary Some steps need attention' "$T/result"
+echo '  PASS  title bar failure remains visible in the final summary'

@@ -6,6 +6,8 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"; fail=0
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+export XDG_RUNTIME_DIR="$T/run" XDG_STATE_HOME="$T/state"
+mkdir -p "$XDG_RUNTIME_DIR"
 F="$T/bin"; mkdir -p "$F" "$T/home"
 cat > "$F/hyprpm" <<EOF
 #!/bin/sh
@@ -31,4 +33,10 @@ ck "after a Hyprland update the old build doesn't load: rebuilt at login" "grep 
 ck "… and it says why, in words"                                  "grep -q 'Hyprland was updated' '$T/notes' && grep -q 'Window title bars are ready' '$T/notes'"
 rm -f "$T/enabled" "$T/added" "$T/stale"; tb
 ck "first login: added, enabled, loaded"                          "grep -q '^add' '$T/calls' && grep -q '^enable hyprbars' '$T/calls' && [ -e '$T/loaded' ]"
+missing_manager() (
+    command() { if [ "$*" = "-v hyprpm" ]; then return 1; fi; builtin command "$@"; }
+    export -f command
+    ! tb && grep -q 'Title bars unavailable' "$T/notes"
+)
+ck "missing plugin manager is reported as a failure" missing_manager
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

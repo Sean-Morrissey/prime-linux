@@ -202,7 +202,7 @@
     },
     "bar.updates": {
       "label": "Updates",
-      "state": "jq -r '(.tooltip // .text) | split(\"\\n\")[0]' \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json\" 2>/dev/null || echo 'not counted yet'",
+      "state": "cache=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json\"; [ ! -s \"$cache.stale\" ] || cache=\"$cache.stale\"; jq -r '(.tooltip // .text) | split(\"\\n\")[0]' \"$cache\" 2>/dev/null || echo 'not counted yet'",
       "ask": "My update counter says: {state}. What should I do about it, and is a CachyOS update risky right now?",
       "items": [
         {
@@ -214,12 +214,20 @@
           "cmd": "~/.local/share/prime-linux/layer/bin/prime-updates-count --list"
         },
         {
+          "label": "Update settings",
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-updates-settings"
+        },
+        {
+          "label": "Undo the last update",
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-update --undo"
+        },
+        {
           "label": "󰏗  App Store",
           "cmd": "gnome-software"
         },
         {
           "label": "󰑓  Recount updates now",
-          "cmd": "~/.local/share/prime-linux/layer/bin/prime-updates-count --refresh"
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-updates-count --list"
         }
       ]
     },

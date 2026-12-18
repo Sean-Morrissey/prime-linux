@@ -7,30 +7,22 @@ set -u
 
 BIN="$(dirname "$(readlink -f "$0")")"
 
-pick() {  # pick <prompt> <hint> <item>...
-    local prompt="$1" hint="$2"; shift 2
-    printf '%s\n' "$@" | ROFI_HINT="$hint" "$BIN/prime-rofi" -dmenu -i -no-custom \
-        -click-to-exit -steal-focus -theme bar -p "$prompt"
-}
+choose() { "$BIN/prime-panel" --title "$1" --subtitle "$2" --choose "${@:3}"; }
 
-confirm() {  # confirm "Restart" → 0 if the user picked it again
-    local what="$1" ans
-    ans=$(pick "$what?" "Save your work first  ·  Enter confirms  ·  Esc cancels" \
-               "Cancel" "$what now")
-    [ "$ans" = "$what now" ]
-}
-
-# one icon per row, the everyday choices first; Esc is the way out, so no Cancel row
-LOCK="󰌾   Lock"; SLEEP="󰤄   Sleep"; RESTART="󰜉   Restart"; OFF="󰐥   Shut down"; OUT="󰍃   Log out"
-choice=$(pick "Power" \
-    "↑↓ move  ·  Enter pick  ·  Esc cancel  ·  restart, shut down and log out ask first" \
-    "$LOCK" "$SLEEP" "$RESTART" "$OFF" "$OUT") || exit 0
-
+choice=$(choose Power "Choose what happens to this session." Lock Sleep Restart "Shut down" "Log out") || exit 0
 case "$choice" in
-    "$LOCK")    loginctl lock-session ;;
-    "$SLEEP")   systemctl suspend ;;
-    "$RESTART") confirm "Restart"   && systemctl reboot ;;
-    "$OFF")     confirm "Shut down" && systemctl poweroff ;;
-    "$OUT")     confirm "Log out"   && "$BIN/prime-hypr" dispatch exit ;;
-    *)          exit 0 ;;
+    0) action=(loginctl lock-session) ;;
+    1) action=(systemctl suspend) ;;
+    2) label=Restart; action=(systemctl reboot) ;;
+    3) label="Shut down"; action=(systemctl poweroff) ;;
+    4) label="Log out"; action=("$BIN/prime-hypr" dispatch exit) ;;
+    *) exit 0 ;;
 esac
+if [ -n "${label:-}" ]; then
+    if [[ "$choice" = 2 || "$choice" = 3 ]] && [ -e /var/lib/prime-linux/updates/recovery-required ]; then
+        exec "$BIN/prime-update" --undo
+    fi
+    answer=$(choose "$label?" "Save your work before continuing." "$label now") || exit 0
+    [ "$answer" = 0 ] || exit 0
+fi
+"${action[@]}" || { notify-send -a Prime "Power" "This action could not finish. Check for an update in progress."; exit 1; }

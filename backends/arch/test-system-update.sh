@@ -39,6 +39,9 @@ case "$1" in
       [ -e "$FAKE/partial" ] && { echo half >> "$FAKE/installed"; rm -f "$FAKE/fail_install"; }
       echo "error: failed to commit transaction"; exit 1
     fi
+    if [ -s "$FAKE/remove" ]; then
+      mv "$PRIME_BOOT_DIR/$(cat "$FAKE/remove")" "$FAKE/removed" || exit 1
+    fi
     if [ -e "$FAKE/lose-initrd" ]; then
       : > "$PRIME_BOOT_DIR/initramfs-linux-cachyos.img"
     fi
@@ -284,6 +287,57 @@ for repair in fail empty; do
   eng cycle
   has "automatic updates resume after repair" 'pacman -Sy' "$FAKE/calls"
 done
+
+section "11a. A silent startup failure must never recommend a restart"
+for item in vmlinuz-linux-cachyos EFI/BOOT/BOOTX64.EFI EFI/Linux/cachyos.efi limine.conf; do
+  world "missing-${item##*/}"
+  mkdir -p "$W/boot/EFI/Linux"
+  echo unified > "$W/boot/EFI/Linux/cachyos.efi"
+  echo limine-mkinitcpio-hook >> "$FAKE/pkgs"
+  echo "$item" > "$FAKE/remove"
+  echo empty > "$FAKE/repair"
+  eng cycle
+  check "injected loss of $item" yes "$([ -s "$FAKE/removed" ] && echo yes)"
+  check "$item failure blocks reboot" broken "$(status_of)"
+  check "$item restart advice" no "$(jq -r .restart "$W/state/last-run.json")"
+  check "$item pauses automation" 42 "$(cat "$W/state/recovery-required" 2>/dev/null)"
+  eng apply --manual
+  check "still missing $item after retry" broken "$(status_of)"
+  mv "$FAKE/removed" "$W/boot/$item"
+  eng apply --manual
+  check "restored $item permits recovery" ok "$(status_of)"
+done
+world timeout
+sed -i -E '/^(flatpak_updates|repo_updates|aur_updates)=/d' "$W/facts"
+fake checkupdates 'exit 124'
+fake flatpak 'exit 124'
+echo '7 2 1' > "$W/state/pending"
+eng cycle
+check "no success stamp for timeouts" no "$([ -e "$W/state/last-success" ] && echo yes || echo no)"
+check "last known counts retained" "7 2 1" "$(cat "$W/state/pending")"
+eng check
+has "failed queries are visible" "unavailable" "$W/out"
+fake checkupdates 'exit 2'
+fake flatpak 'exit 0'
+NOW=$((NOW+3601))
+eng cycle
+check "no updates is a valid retry" "$NOW" "$(cat "$W/state/last-success" 2>/dev/null)"
+NOW=$((NOW-3601))
+
+world app-outage
+sed -i '/^flatpak_updates=/d' "$W/facts"
+fake flatpak 'exit 124'
+eng cycle
+check "official updates still install during app outage" 1 "$(installed)"
+check "app outage remains visible" attention "$(status_of)"
+echo 27 > "$W/state/recovery-required"
+eng status --json
+has "status exposes the restore target, not the latest snapshot" '"recovery_snapshot": "27"' "$W/out"
+eng apply --manual
+check "app outage does not trap a healthy boot in repair" no "$([ -e "$W/state/recovery-required" ] && echo yes || echo no)"
+fake flatpak 'exit 0'
+eng apply --manual
+check "successful manual retry clears failed check" no "$([ -e "$W/state/check-failed" ] && echo yes || echo no)"
 
 world manual-broken
 echo fail > "$FAKE/repair"

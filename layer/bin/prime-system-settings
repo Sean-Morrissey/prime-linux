@@ -2313,13 +2313,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 last = status.get("last_run")
                 if status.get("last_success"):
                     when = datetime.fromtimestamp(status["last_success"]).strftime("%b %d, %Y · %H:%M")
-                    info(g, "Last successful automatic run", when)
+                    info(g, "Last successful check or update", when)
+                if status.get("check_failed"):
+                    info(g, "Couldn’t check for updates", "Check your connection. Prime will retry during the next available update window.")
                 if last:
                     statuses = {"ok": "Completed", "failed": "Failed", "skipped": "Deferred",
                                 "broken": "Needs recovery", "attention": "Needs attention"}
-                    info(g, "Last attempt", last.get("summary") or statuses.get(last.get("status"), "See update details"))
-                    if last.get("snapshot"):
-                        info(g, "Recovery snapshot", f"#{last['snapshot']}")
+                    info(g, "Last automatic update" if last.get("mode") == "nightly" else "Last manual update", last.get("summary") or statuses.get(last.get("status"), "See update details"))
+                    if status.get("recovery_snapshot"):
+                        info(g, "Recovery snapshot", f"#{status['recovery_snapshot']}")
                     boot = re.search(r"^btime (\d+)$", read("/proc/stat"), re.MULTILINE)
                     if boot and last.get("restart") in ("yes", "soon") and last.get("time", 0) > int(boot.group(1)):
                         info(g, "Restart recommended", "Restart when convenient to finish applying the latest update.", "system-reboot-symbolic")

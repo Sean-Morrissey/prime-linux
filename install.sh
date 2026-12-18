@@ -450,18 +450,22 @@ else
     if [ -z "$dm" ] && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
         if ! pacman -Qq sddm >/dev/null 2>&1; then
             info "Installing a login screen (SDDM)"
-            run sudo pacman -S --needed --noconfirm sddm && note "pkg sddm"
+            run sudo pacman -S --needed --noconfirm sddm || die "No login screen was installed. Keep this session open. Resolve the package conflict or connection issue shown above and retry setup."
+            note "pkg sddm"
         fi
-        run sudo systemctl enable sddm.service && note "service sddm.service"
+        run sudo systemctl enable sddm.service || die "The login screen could not be enabled. Keep this session open and retry setup."
+        note "service sddm.service"
         ok "Login screen: SDDM (starts at the next boot)"
     fi
     enable_svc bluetooth.service "Bluetooth"
     enable_svc cups.socket "Printing"
     if pacman -Qq power-profiles-daemon >/dev/null 2>&1; then enable_svc power-profiles-daemon.service "Power modes"; fi
-    if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then
+    if [ "$DRY" = 0 ]; then
         cmp -s "$sess_src" "$sess" && command -v uwsm >/dev/null && command -v Hyprland >/dev/null \
             && systemctl is-enabled --quiet "${dm:-sddm}.service" \
             || die "The Prime login option is not ready. Check the setup log and try again."
+    fi
+    if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then
         systemctl is-enabled --quiet prime-system-update.timer && systemctl is-active --quiet prime-system-update.timer \
             || die "Automatic update checks could not start. Check the setup log and try again."
     fi

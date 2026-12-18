@@ -58,54 +58,10 @@ login_summary() {
   "$BIN/prime-notify" -i system-software-update -u "$urg" -t "$title" -b "$body" -a "$BIN/prime-system-settings --page updates"
 }
 
-pick() { # pick <prompt> <hint> <rows…> -> index of the chosen row
-  printf '%s\n' "${@:3}" | ROFI_HINT="$2" "$BIN/prime-rofi" -dmenu -i -no-custom -format i -p "$1" -theme spotlight
-}
-
-as_admin() { # the engine's settings verbs need the administrator password
-  [ -x "$ENGINE" ] || { notify-send -a Prime "Updates aren't set up yet" "Run Update everything once — it sets them up."; return 1; }
-  if [ -t 0 ]; then sudo "$ENGINE" "$@"; else pkexec "$ENGINE" "$@"; fi
-}
-
-menu() {
-  local pol mark rows i
-  pol="$("$BIN/prime-update-policy" get 2>/dev/null || echo automatic)"
-  mark() { [ "$pol" = "$1" ] && echo "●" || echo "○"; }
-  rows=(
-    "$(mark automatic)  Automatic (recommended) — installs at night, snapshot first, checks afterwards"
-    "$(mark ask)  Ask me first — tells you when updates are ready; you click Install"
-    "$(mark security)  Only security fixes — updates when a security fix is waiting (at least monthly)"
-    "$(mark off)  Off — never updates by itself (not recommended)"
-    "󰥔  Update hours…"
-    "󰏤  Pause automatic updates for a week"
-    "󰚰  Update everything now"
-    "󰕍  Undo the last update"
-  )
-  i="$(pick "󰚰 Updates" "$(status_line)" "${rows[@]}")" || exit 0
-  case "$i" in
-    0) "$BIN/prime-update-policy" set automatic ;;
-    1) "$BIN/prime-update-policy" set ask ;;
-    2) "$BIN/prime-update-policy" set security ;;
-    3) "$BIN/prime-update-policy" set off ;;
-    4) local h
-       h="$(pick "󰥔 Update hours" "when the computer is usually on but nobody is using it" \
-            "Night, 3:00–6:00 (recommended)" "Late night, 1:00–4:00" "Early morning, 5:00–8:00" \
-            "Lunchtime, 12:00–14:00" "Evening, 19:00–22:00")" || exit 0
-       case "$h" in 0) as_admin set WINDOW_START=3 WINDOW_END=6 ;; 1) as_admin set WINDOW_START=1 WINDOW_END=4 ;;
-                    2) as_admin set WINDOW_START=5 WINDOW_END=8 ;; 3) as_admin set WINDOW_START=12 WINDOW_END=14 ;;
-                    4) as_admin set WINDOW_START=19 WINDOW_END=22 ;; esac ;;
-    5) as_admin pause 7 >/dev/null && notify-send -a Prime "Automatic updates paused" "They start again by themselves in a week." ;;
-    6) exec "$BIN/prime-update" ;;
-    7) exec "$BIN/prime-update" --undo ;;
-    *) exit 0 ;;
-  esac
-  notify-send -a Prime "Updates" "$("$BIN/prime-update-policy" describe)" 2>/dev/null || true
-}
-
 case "${1:-}" in
   --status-line)   status_line ;;
   --login-summary) login_summary ;;
-  "")              menu ;;
+  "")              exec "$BIN/prime-system-settings" --page updates ;;
   -h|--help)       sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)               echo "unknown option: $1" >&2; exit 2 ;;
 esac

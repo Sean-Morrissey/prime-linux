@@ -19,7 +19,7 @@ LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
 REPO_URL="https://github.com/hyprwm/hyprland-plugins"
 note() { notify-send -a Prime -t "${3:-5000}" "$1" "${2:-}" >/dev/null 2>&1 || true; }
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || { echo "run this inside Hyprland" >&2; exit 1; }
-command -v hyprpm >/dev/null || exit 0
+command -v hyprpm >/dev/null || { note "Title bars unavailable" "Open Check and fix to restore the plugin manager."; exit 1; }
 
 enabled() { hyprpm list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -A3 -i 'hyprbars' | grep -qi 'enabled: *\(true\|yes\)'; }
 loaded()  { hyprctl plugin list 2>/dev/null | grep -qi hyprbars; }

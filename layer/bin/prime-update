@@ -64,7 +64,7 @@ TOTAL=5; n=0
 if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     case "${1:-}" in
         --undo)  exec "$BIN/prime-panel" --title "Undo an update" -- "$0" "$@" ;;
-        --check) exec "$BIN/prime-panel" --title "What's waiting to update" -- "$0" "$@" ;;
+        --check) exec "$BIN/prime-updates-count" --list ;;
         *)
             # Restarting prime-session.target stops Waybar's entire control group.
             # Keep the update window alive to finish and show the restart notice.
@@ -82,7 +82,7 @@ if [ -n "${PRIME_PANEL:-}" ]; then
     step() { n=$((n+1)); echo "@step $*"; }
     ok()   { echo "@ok $*"; }
     note() { echo "@note $*"; }
-    warn() { echo "@bad $*"; }
+    warn() { has_warning=1; echo "@bad $*"; }
     stop() { echo "@bad $1"; shift; for l in "$@"; do echo "@note $l"; done; echo "@summary Stopped — $(sed 's/[.]$//' <<<"${1:-see above}")."; exit 1; }
     sudo() { command sudo -A "$@"; }
     export PRIME_ASKPASS_REASON="Prime needs your password to install the system updates."
@@ -131,9 +131,10 @@ set_aside_and_update() {
 confirm() {   # confirm <question> <default y|n> — a Prime picker in the window, a prompt in a terminal
     local a
     if [ -n "${PRIME_PANEL:-}" ]; then
-        a="$(printf 'Yes\nNo\n' | "$BIN/prime-rofi" -dmenu -i -no-custom -p "$1" -theme spotlight 2>/dev/null)" || a=""
-        # Closing the picker or failing to open it never grants permission.
-        [ "$a" = Yes ]; return
+        a="$("$BIN/prime-panel" --title "Community updates" \
+            --subtitle "Only update community packages you trust. Review the list in the update window first." \
+            --choose "Update community apps")" || return 1
+        [ "$a" = 0 ]; return
     fi
     read -rp "    $1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " a
     a="${a:-$2}"; [[ "${a,,}" =~ ^y ]]
@@ -249,7 +250,11 @@ else
       fi
   elif grep -qiE 'username|authentication|could not read|403|repository not found|permission denied' <<<"$pull_err"; then
       warn "couldn't update Prime Linux itself: GitHub didn't let this computer in (the repository is private)."
-      warn "Sign in once in a terminal with:  gh auth login   — then run Update everything again. Carrying on."
+      warn "Check that you have access. For help, open Settings → About & Help → Get help."
+      action "Get help" "$BIN/prime-system-settings --page about"
+      if [ -z "${PRIME_PANEL:-}" ]; then
+          note "If you have repository access, sign in with gh auth login and retry."
+      fi
   else
       warn "couldn't update Prime Linux itself (offline, or files in $REPO were edited) — carrying on"
   fi
@@ -318,8 +323,17 @@ if [ "$ONLY_PRIME" = 0 ]; then
 
   # ── 4. AUR (never unattended) ──────────────────────────────────────────────
   step "Community apps"
-  if command -v paru >/dev/null && aur="$(paru -Qua 2>/dev/null)" && [ -n "$aur" ]; then
-    printf '%s\n' "$aur" | sed 's/^/      · /'
+  if command -v paru >/dev/null && ! aur="$(timeout 120 paru -Qua 2>/dev/null)"; then
+    community_note="Couldn’t check community apps. Try again when connected."
+    warn "$community_note"
+  elif [ -n "${aur:-}" ]; then
+    if [ -n "${PRIME_PANEL:-}" ]; then
+      while read -r name versions; do
+        [ -z "$name" ] || printf '@row %s\t%s\n' "$name" "$versions"
+      done <<<"$aur"
+    else
+      printf '%s\n' "$aur" | sed 's/^/      · /'
+    fi
     note "These come from the community collection: made by volunteers and not checked by CachyOS."
     if confirm "Update them too?" y; then
       # The Prime window (the bar's click) runs this with no keyboard attached:
@@ -380,21 +394,34 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         || warn "window title bars couldn't be rebuilt now (the next login retries)"
 fi
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    hyprctl reload >/dev/null
+    hyprctl reload >/dev/null || warn "Could not reload the desktop."
     systemctl --user stop prime-bar@side 2>/dev/null     # the dock replaced the side bar
     systemctl --user daemon-reload 2>/dev/null
-    systemctl --user restart prime-session.target 2>/dev/null
+    systemctl --user restart prime-session.target 2>/dev/null || warn "Could not refresh the desktop. Open Check and fix."
 fi
 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 jq -r '.seq // empty' "$STATE/last-run.json" 2>/dev/null > "${XDG_STATE_HOME:-$HOME/.local/state}/prime/updates-seen"
 
-case "$(jq -r '.restart // "no"' "$STATE/last-run.json" 2>/dev/null)" in
+restart="$(jq -r '.restart // "no"' "$STATE/last-run.json" 2>/dev/null)"
+last_time="$(jq -r '.time // 0' "$STATE/last-run.json" 2>/dev/null)"
+if [ -e "$STATE/recovery-required" ]; then
+    restart=blocked
+elif [ "${last_time:-0}" -gt 0 ] && [ "$last_time" -le "$(awk '/^btime /{print $2}' /proc/stat)" ]; then
+    restart=no
+fi
+case "$restart" in
+  blocked) after="Do not restart. Open Settings → Updates → Undo the last update." ;;
   yes)  after="Restart the computer when convenient — a new system core is installed." ;;
   soon) after="Restarting when convenient makes every part use the new versions." ;;
   *)    after="No restart needed." ;;
 esac
 if [ -n "${PRIME_PANEL:-}" ]; then
-    echo "@summary ${community_note:-All done.} $after"
+    summary="${community_note:-All done.}"
+    if [ "${has_warning:-0}" = 1 ] && [ -z "$community_note" ]; then
+        summary="Some steps need attention. Review the messages above."
+    fi
+    [ "$restart" != blocked ] || summary="Recovery required."
+    echo "@summary $summary $after"
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
     printf '\n%sDone.%s %s\n' "$B" "$R" "$after"

@@ -233,6 +233,9 @@ class Panel:
     def __init__(self, title: str, subtitle: str, cmd: list, offscreen: bool = False, loop=None):
         self.cmd, self.proc, self.running = cmd, None, False
         self.cancelled, self.kill_timer = False, 0
+        # Do not send process-group signals to an installer or package transaction.
+        self.protected = (os.path.basename(cmd[0]) in {"prime-update", "install.sh"}
+                          and "--check" not in cmd and "--undo" not in cmd)
         self.offscreen, self.loop = offscreen, loop
         self.win, card = card_window(f"{title} — Prime")
         self.win.set_default_size(self.WIDTH, self.HEIGHT)
@@ -381,7 +384,7 @@ class Panel:
             return
         self.running = True
         self.cancelled = False
-        self.stop_btn.set_visible(True)
+        self.stop_btn.set_visible(not self.protected)
         self.stop_btn.set_sensitive(True)
         self.stop_btn.set_label("Stop")
         self.close.set_sensitive(False)
@@ -391,7 +394,7 @@ class Panel:
         threading.Thread(target=self._pump, daemon=True).start()
 
     def stop_task(self):
-        if not self.running or self.proc is None or self.proc.poll() is not None:
+        if self.protected or not self.running or self.proc is None or self.proc.poll() is not None:
             return
         self.cancelled = True
         self.stop_btn.set_sensitive(False)
@@ -456,7 +459,8 @@ class Panel:
 
     def on_close_request(self, *_a) -> bool:
         if self.running:
-            self.status.set_text("Still working — press Stop to cancel, or wait for it to finish.")
+            self.status.set_text("Please keep this window open until installation finishes."
+                                 if self.protected else "Still working. Press Stop to cancel or wait for it to finish.")
             return True
         if self.loop:
             self.loop.quit()
@@ -464,7 +468,8 @@ class Panel:
 
     def quit(self):
         if self.running:
-            self.status.set_text("Still working — press Stop to cancel, or wait for it to finish.")
+            self.status.set_text("Please keep this window open until installation finishes."
+                                 if self.protected else "Still working. Press Stop to cancel or wait for it to finish.")
             return
         self.win.close()
         if self.loop:
@@ -487,6 +492,45 @@ def pump(seconds: float, until=lambda: False):
 
 
 # ── the password dialog (sudo calls this through prime-askpass) ───────────────
+
+def choose(title, subtitle, choices):
+    """Return the selected index. Closing, Escape and missing displays decline."""
+    if not has_display() or not choices:
+        return 1
+    loop = GLib.MainLoop()
+    win, card = card_window(title + " — Prime")
+    win.set_default_size(460, -1)
+    header(card, title, subtitle)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    body.set_name("header")
+    card.append(body)
+    result = []
+
+    def select(_button, index):
+        result.append(index)
+        loop.quit()
+
+    cancel = labelled(Gtk.Button(label="Cancel"), "Cancel")
+    cancel.connect("clicked", lambda *_: loop.quit())
+    for index, name in enumerate(choices):
+        button = labelled(Gtk.Button(label=name), name)
+        button.set_size_request(-1, 42)
+        if len(choices) == 1:
+            button.add_css_class("destructive-action" if name.endswith(" now") else "suggested-action")
+        button.connect("clicked", select, index)
+        body.append(button)
+    body.append(cancel)
+    on_escape(win, loop.quit)
+    win.connect("close-request", lambda *_: loop.quit())
+    win.present()
+    cancel.grab_focus()
+    loop.run()
+    win.destroy()
+    if not result:
+        return 1
+    print(result[0])
+    return 0
+
 
 def askpass(prompt: str) -> int:
     if not has_display():
@@ -646,9 +690,12 @@ def main() -> int:
     ap.add_argument("--title", default="Prime")
     ap.add_argument("--subtitle", default="")
     ap.add_argument("--askpass", nargs="?", const="", default=None)
+    ap.add_argument("--choose", nargs="+", metavar="LABEL")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--screenshot", metavar="PNG")
     a = ap.parse_args(argv)
+    if a.choose:
+        return choose(a.title, a.subtitle, a.choose)
     if a.askpass is not None:
         return askpass(a.askpass)
     if a.selftest:

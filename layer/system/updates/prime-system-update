@@ -328,15 +328,17 @@ last_prime_snapshot() {
 boot_digest() {
   local -a roots=("$BOOT_DIR")
   if [ "$BOOT_DIR" = /boot ] && [ -d /efi ]; then roots+=(/efi); fi
-  python3 -I - "${roots[@]}" <<'PYBOOT'
-import hashlib, os, stat, sys
+  python3 -I - "${1:-digest}" "$STATE/boot-required.json" "${roots[@]}" <<'PYBOOT'
+import hashlib, json, os, stat, sys
 
 def fail(error):
     raise error
 
 digest = hashlib.sha256()
 efi = kernel = initrd = unified = False
-for root in sys.argv[1:]:
+mode, manifest = sys.argv[1:3]
+paths = set()
+for root in sys.argv[3:]:
     for folder, dirs, files in os.walk(root, onerror=fail):
         dirs.sort()
         for filename in sorted(files):
@@ -345,6 +347,7 @@ for root in sys.argv[1:]:
                     or name.startswith(("vmlinuz", "initramfs", "initrd"))):
                 continue
             path = os.path.join(folder, filename)
+            paths.add(path)
             info = os.lstat(path)
             if not stat.S_ISREG(info.st_mode) or not info.st_size:
                 sys.exit(1)
@@ -357,6 +360,16 @@ for root in sys.argv[1:]:
             initrd |= name.startswith(("initramfs", "initrd"))
 if not (efi and (unified or (kernel and initrd))):
     sys.exit(1)
+# Upgrades may replace files. They must not silently remove a loader,
+# configuration or image, even when a different kernel or UKI survives.
+if mode == "save":
+    with open(manifest + ".tmp", "w") as out:
+        json.dump(sorted(paths), out)
+    os.replace(manifest + ".tmp", manifest)
+elif mode == "check" and os.path.exists(manifest):
+    with open(manifest) as stream:
+        if not set(json.load(stream)).issubset(paths):
+            sys.exit(1)
 print(digest.hexdigest())
 PYBOOT
 }
@@ -514,8 +527,14 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     warn "no snapshot possible on this disk — continuing with every other safety check"
   fi
 
-  local digest=unavailable
-  if [ -n "$R_SNAP" ] && ! digest="$(boot_digest)"; then
+  local digest=unavailable boot_mode=save
+  # Never replace the inventory of a broken transaction with its damaged state.
+  if [ -e "$STATE/recovery-required" ]; then
+    boot_mode=check
+  else
+    rm -f "$STATE/boot-required.json" || return 1
+  fi
+  if ! digest="$(boot_digest "$boot_mode")"; then
     if [ "$mode" = nightly ]; then
       R_STATUS=failed; R_SUMMARY="Couldn’t verify startup files. Automatic installation stopped. Open Settings → Updates for help."
       bad "$R_SUMMARY"; return 1
@@ -548,7 +567,8 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   else
     ok "$R_COUNT system update(s) to install"
     # An empty check must not replace the restore point for the last install.
-    if ! sput snapshot-boot "$R_SNAP $digest" || ! sput snapshot-last "$R_SNAP"; then
+    if [ ! -e "$STATE/recovery-required" ] &&
+       { ! sput snapshot-boot "$R_SNAP $digest" || ! sput snapshot-last "$R_SNAP"; }; then
       R_STATUS=failed; R_SUMMARY="Could not save recovery information. Installation stopped."
       bad "$R_SUMMARY"; return 1
     fi
@@ -615,11 +635,19 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       return 1
     fi
   fi
+  # App updates cannot invalidate a successful boot repair.
+  if [ "$R_FLATPAK" = problem ]; then
+    R_PROBLEMS+=("Some App Store apps could not update")
+    R_STATUS=attention
+  else
+    rm -f "$STATE/check-failed"
+  fi
   return 0
 }
 
 startup_files_present() {
   local pb img k kernels_ok=1
+  boot_digest check >/dev/null || return 1
   if ! pacman -Qq limine-mkinitcpio-hook >/dev/null 2>&1 && ls "$BOOT_DIR"/vmlinuz-* >/dev/null 2>&1; then
     for k in "$MODULES_DIR"/*/pkgbase; do
       [ -r "$k" ] || continue
@@ -749,19 +777,30 @@ report_result() { # after apply_update in nightly mode: tell the person, in plai
 
 # ── counting what's waiting (no changes: checkupdates uses its own database copy) ─
 lines() { grep -c . || true; }
-count_repo()     { fact_override repo_updates && return 0; command -v checkupdates >/dev/null || { echo 0; return; }; { timeout 120 checkupdates 2>/dev/null || true; } | lines; }
-count_security() { # packages with a known security fix waiting (arch-audit), "" when unknown
-  fact_override security_updates && return 0
-  command -v arch-audit >/dev/null || return 0
-  { timeout 60 arch-audit -u -q 2>/dev/null || true; } | lines
+# No output is only a zero count when the provider completed successfully.
+count_query() {
+  local rows rc=0
+  rows="$(timeout 120 "$@" 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then
+    [ "$1" = checkupdates ] && [ "$rc" = 2 ] && [ -z "$rows" ] || return 1
+  fi
+  printf '%s' "$rows" | lines
 }
-count_flatpak()  { fact_override flatpak_updates && return 0; command -v flatpak >/dev/null || { echo 0; return; }; { timeout 120 flatpak remote-ls --updates --system --columns=application 2>/dev/null || true; } | lines; }
+count_repo() { fact_override repo_updates || count_query checkupdates; }
+count_security() {
+  fact_override security_updates || count_query arch-audit -u -q
+}
+count_flatpak() {
+  fact_override flatpak_updates && return 0
+  command -v flatpak >/dev/null || { echo 0; return; }
+  count_query flatpak remote-ls --updates --system --columns=application
+}
 count_aur() {
   fact_override aur_updates && return 0
   [ -n "$MAIN_USER" ] && command -v paru >/dev/null || { echo 0; return; }
-  if [ "$(id -un)" = "$MAIN_USER" ]; then { timeout 120 paru -Qua 2>/dev/null || true; } | lines
-  elif is_root; then { timeout 120 runuser -u "$MAIN_USER" -- paru -Qua 2>/dev/null || true; } | lines
-  else echo 0; fi
+  if [ "$(id -un)" = "$MAIN_USER" ]; then count_query paru -Qua
+  elif is_root; then count_query runuser -u "$MAIN_USER" -- paru -Qua
+  else return 1; fi
 }
 
 # ── the nightly decision ─────────────────────────────────────────────────────
@@ -833,10 +872,26 @@ cmd_cycle() {
   local repo sec fp aur
   repo="$(count_repo)"; fp=0; [ "$FLATPAK" = yes ] && fp="$(count_flatpak)"
   aur=0; [ "$AUR_NOTIFY" = yes ] && aur="$(count_aur)"
-  sput pending "$repo $fp $aur"
+  if [ -z "$repo" ] || { [ "$repo" = 0 ] && [ -z "$fp" ]; }; then
+    hist "update sources unavailable, retaining the previous count and retrying in an hour"
+    sput last-attempt "$(( $(now) - 72000 + 3600 ))"
+    sput check-failed "$(now)"
+    return 2
+  fi
+  # Neither optional source should hold up official security updates.
+  [ -n "$aur" ] || hist "community updates unavailable"
+  if [ -n "$fp" ]; then
+    rm -f "$STATE/check-failed"
+    sput pending "$repo $fp $aur"
+  else
+    hist "App Store count unavailable, proceeding with system updates"
+    sput check-failed "$(now)"
+  fi
 
   if [ "${repo:-0}" = 0 ] && [ "${fp:-0}" = 0 ]; then
-    sput last-success "$(now)"; hist "checked: already up to date"
+    sput last-success "$(now)"
+    if [ -n "$aur" ]; then hist "checked: system and App Store are current"
+    else hist "checked: system and App Store are current, community check unavailable"; fi
     [ "${aur:-0}" -gt 0 ] && [ -z "$(sget aur-told)" ] && { notify_users low "AUR updates waiting" "$aur extra app(s) from the AUR have updates. Prime doesn't install these by itself — run Update everything when you have a minute."; sput aur-told 1; }
     return 0
   fi
@@ -963,13 +1018,15 @@ when_words() { # epoch -> "today 03:41" / "yesterday 03:41" / "3 days ago"
 cmd_status() {
   if [ "${1:-}" = --json ]; then
     PRIME_P="$POLICY" PRIME_W="$WINDOW_START-$WINDOW_END" PRIME_LS="$(sget last-success)" PRIME_PA="$([[ -e "$STATE/PAUSED" || -e "$STATE/recovery-required" ]] && echo 1 || echo 0)" \
-    PRIME_FC="$(sget failcount)" PRIME_PE="$(sget pending)" python3 - "$STATE/last-run.json" <<'PY'
+    PRIME_SNAPSHOT="$(last_prime_snapshot)" PRIME_CHECK_FAILED="$(sget check-failed)" PRIME_FC="$(sget failcount)" PRIME_PE="$(sget pending)" python3 - "$STATE/last-run.json" <<'PY'
 import json, os, sys
 e = os.environ
 try: last = json.load(open(sys.argv[1]))
 except Exception: last = None
 pend = (e.get("PRIME_PE") or "").split()
 print(json.dumps({"policy": e["PRIME_P"], "window": e["PRIME_W"], "paused": e["PRIME_PA"] == "1",
+  "recovery_snapshot": e["PRIME_SNAPSHOT"] or None,
+  "check_failed": int(e.get("PRIME_CHECK_FAILED") or 0),
   "last_success": int(e.get("PRIME_LS") or 0), "failures": int(e.get("PRIME_FC") or 0),
   "pending": {"system": int(pend[0]) if pend else None, "apps": int(pend[1]) if len(pend) > 1 else None,
               "aur": int(pend[2]) if len(pend) > 2 else None},
@@ -1004,9 +1061,14 @@ cmd_check() {
   step "What's waiting"
   local repo sec fp aur
   repo="$(count_repo)"; sec="$(count_security)"; fp="$(count_flatpak)"; aur="$(count_aur)"
-  say "  system:        ${repo:-0} update(s)${sec:+ — $sec with security fixes}"
-  say "  App Store:     ${fp:-0} update(s)"
-  [ -n "$MAIN_USER" ] && say "  AUR:           ${aur:-0} update(s) (installed only when you run Update everything)"
+  say "  System: ${repo:-unavailable}${sec:+ — $sec with security fixes}"
+  say "  App Store: ${fp:-unavailable}"
+  [ -z "$MAIN_USER" ] || say "  Community: ${aur:-unavailable} (requires approval)"
+  if [ -z "$repo" ] || [ -z "$fp" ] || [ -z "$aur" ]; then
+    warn "Some sources are unavailable. Check your connection and try again."
+    return 1
+  fi
+  return 0
 }
 
 cmd_snapshots() {

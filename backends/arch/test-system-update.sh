@@ -325,10 +325,12 @@ check "no updates is a valid retry" "$NOW" "$(cat "$W/state/last-success" 2>/dev
 NOW=$((NOW-3601))
 
 world app-outage
+echo "3 2 1" > "$W/state/pending"
 sed -i '/^flatpak_updates=/d' "$W/facts"
 fake flatpak 'exit 124'
 eng cycle
 check "official updates still install during app outage" 1 "$(installed)"
+check "stale pre-install counts retired" no "$([ -f "$W/state/pending" ] && echo yes || echo no)"
 check "app outage remains visible" attention "$(status_of)"
 echo 27 > "$W/state/recovery-required"
 eng status --json

@@ -15,6 +15,8 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" >"$1"; chmod +x "$1"; }
 stub "$T/bin/checkupdates" 'exit 2'
 stub "$T/bin/flatpak" 'exit 0'
 stub "$T/bin/paru" 'case $1 in -Q*) echo "test 1 -> 2";; -Sua) touch "$HOME/attempt"; exit 1;; esac'
+mkdir -p "$L/system/updates"
+cp layer/system/updates/prime-aur-query "$L/system/updates/"
 cp layer/bin/prime-updates-count "$L/bin"
 echo '{"text":"134"}' >"$cache"
 touch -d '2 minutes ago' "$cache"
@@ -79,6 +81,39 @@ stub "$L/bin/prime-panel" 'echo 0'
 test -e "$HOME/attempt"
 grep -q "^@summary Some community apps couldn't update.*Restart" "$T/result"
 echo '  PASS  community failure remains visible in summary'
+
+stub "$L/bin/prime-titlebars" 'test "$#" -eq 0 && touch "$HOME/checked-titlebars"'
+stub "$T/bin/paru" 'exit 1'
+stub "$T/bin/pacman" 'case "$1" in -Qq|-Qnq) echo native ;; *) exit 1 ;; esac'
+"$L/bin/prime-update" >"$T/result"
+test -e "$HOME/checked-titlebars"
+echo '  PASS  updater checks title bars without forcing a rebuild'
+grep -q '^@summary All done.*Restart' "$T/result"
+echo '  PASS  panel accepts silent status 1 on a verified native-only system'
+"$L/bin/prime-updates-count" --list >"$T/result"
+grep -q '^@summary Everything is up to date' "$T/result"
+echo '  PASS  native-only system has a complete empty list'
+
+incomplete_community() {
+    "$L/bin/prime-update" >"$T/result"
+    grep -q '^@summary Couldn’t check community apps' "$T/result"
+    if "$L/bin/prime-updates-count" --list >"$T/result"; then exit 1; fi
+    grep -q '^@summary Update check incomplete' "$T/result"
+    echo "  PASS  panel and counter flag $1"
+}
+stub "$T/bin/paru" 'echo failed >&2; exit 1'
+incomplete_community 'a community query diagnostic'
+stub "$T/bin/paru" 'echo "test 1 -> 2"; exit 1'
+incomplete_community 'partial community results'
+stub "$T/bin/paru" 'exit 124'
+incomplete_community 'community timeout'
+stub "$T/bin/paru" 'exit 1'
+stub "$T/bin/pacman" 'echo native; if [ "$1" = -Qq ]; then echo foreign; fi'
+incomplete_community 'unaccounted foreign packages'
+stub "$T/bin/pacman" 'exit 1'
+incomplete_community 'an unreadable package database'
+stub "$T/bin/pacman" 'exit 0'
+incomplete_community 'an empty package database'
 
 stub "$T/bin/timeout" 'exit 124'
 echo '{"text":"17"}' > "$cache"

@@ -84,6 +84,9 @@ else
     measure System official checkupdates
     for helper in paru yay; do
         command -v "$helper" >/dev/null || continue
+        if [ "$helper" = paru ]; then
+            helper="$(dirname "$(readlink -f "$0")")/../system/updates/prime-aur-query"
+        fi
         measure Community aur "$helper" -Qum
         break
     done

@@ -821,8 +821,10 @@ count_flatpak() {
 count_aur() {
   fact_override aur_updates && return 0
   [ -n "$MAIN_USER" ] && command -v paru >/dev/null || { echo 0; return; }
-  if [ "$(id -un)" = "$MAIN_USER" ]; then count_query paru -Qua
-  elif is_root; then count_query runuser -u "$MAIN_USER" -- paru -Qua
+  local query
+  query="$(dirname "$(readlink -f "$0")")/prime-aur-query"
+  if [ "$(id -un)" = "$MAIN_USER" ]; then count_query "$query" -Qua
+  elif is_root; then count_query runuser -u "$MAIN_USER" -- "$query" -Qua
   else return 1; fi
 }
 

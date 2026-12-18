@@ -50,7 +50,9 @@ case "$1" in
     : > "$FAKE/pending"; echo upgraded >> "$FAKE/installed"; exit 0 ;;
   -S)   exit 0 ;;
   -Q)   cat "$FAKE/installed"; exit 0 ;;
-  -Qq)  grep -qx "$2" "$FAKE/pkgs" 2>/dev/null; exit ;;
+  -Qq)  if [ "$#" = 1 ]; then cat "$FAKE/installed"; exit; fi
+        grep -qx "$2" "$FAKE/pkgs" 2>/dev/null; exit ;;
+  -Qnq) cat "$FAKE/installed"; exit ;;
   -Qqg) exit 1 ;;
   -Dk)  exit 0 ;;
 esac
@@ -338,6 +340,17 @@ eng cycle
 check "no updates is a valid retry" "$NOW" "$(cat "$W/state/last-success" 2>/dev/null)"
 NOW=$((NOW-3601))
 
+world empty-community
+sed -i '/^aur_updates=/d' "$W/facts"
+echo "MAIN_USER=$(id -un)" >> "$W/updates.conf"
+fake paru 'exit 1'
+eng check
+has "confirmed native-only system has zero community updates" "Community: 0" "$W/out"
+fake paru 'echo failed >&2; exit 1'
+eng check
+has "community diagnostic remains visible even on native-only systems" "Community: unavailable" "$W/out"
+fake paru 'cat "$FAKE/aur" 2>/dev/null'
+
 world app-outage
 echo "3 2 1" > "$W/state/pending"
 sed -i '/^flatpak_updates=/d' "$W/facts"
@@ -519,6 +532,7 @@ section "16. install-system.sh into a scratch root"
 R="$T/root"; bash "$LAYER/system/install-system.sh" install --root "$R" --user alex --policy ask > "$T/inst.out" 2>&1
 check "install exits 0" 0 "$?"
 for f in usr/local/lib/prime-linux/prime-recovery usr/local/lib/prime-linux/prime-system-update usr/local/lib/prime-linux/prime-security \
+         usr/local/lib/prime-linux/prime-aur-query \
          etc/systemd/system/prime-system-update.service etc/systemd/system/prime-system-update.timer \
          etc/pacman.d/hooks/zz-prime-desktop-backup.hook usr/share/libalpm/scripts/prime-desktop-backup-all \
          etc/prime/updates.conf etc/sysctl.d/90-prime-security.conf; do

@@ -337,7 +337,7 @@ if [ "$ONLY_PRIME" = 0 ]; then
 
   # ── 4. AUR (never unattended) ──────────────────────────────────────────────
   step "Community apps"
-  if command -v paru >/dev/null && ! aur="$(timeout 120 paru -Qua 2>/dev/null)"; then
+  if command -v paru >/dev/null && ! aur="$(timeout 120 "$LAYER/system/updates/prime-aur-query" -Qua 2>/dev/null)"; then
     community_note="Couldn’t check community apps. Try again when connected."
     warn "$community_note"
   elif [ -n "${aur:-}" ]; then
@@ -404,10 +404,9 @@ systemctl --user daemon-reload 2>/dev/null
 # Invalidate the old count before the new bar reads it.
 rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"{,.stale}
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    "$BIN/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "window title bars rebuilt for this version" \
-        || warn "window title bars couldn't be rebuilt now (the next login retries)"
-fi
-if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    note "Checking window title bars. If they need rebuilding, this can take about a minute."
+    "$BIN/prime-titlebars" >/dev/null 2>&1 && ok "window title bars are ready" \
+        || warn "window title bars aren't ready yet (the next login retries)"
     hyprctl reload >/dev/null || warn "Could not reload the desktop."
     systemctl --user stop prime-bar@side 2>/dev/null     # the dock replaced the side bar
     systemctl --user daemon-reload 2>/dev/null

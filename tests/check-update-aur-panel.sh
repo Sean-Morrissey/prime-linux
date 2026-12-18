@@ -31,7 +31,7 @@ chmod +x "$T/bin/paru"
 
 run() {   # run <PRIME_PANEL value>
     rm -f "$T/args" "$T/result"
-    env PATH="$T/bin:$PATH" PRIME_PANEL="$1" bash -c '
+    env LAYER="$PWD/layer" PATH="$T/bin:$PATH" PRIME_PANEL="$1" bash -c '
         step() { :; }; ok() { :; }; note() { :; }; warn() { echo "WARN $*"; }
         confirm() { return 0; }
         . "$0"' "$T/step.sh" > "$T/out" 2>&1 </dev/null

@@ -43,6 +43,7 @@ LIB=/usr/local/lib/prime-linux
 # source (relative to layer/) → destination, mode
 FILES=(
   "system/updates/prime-system-update|$LIB/prime-system-update|755"
+  "system/updates/prime-aur-query|$LIB/prime-aur-query|755"
   "system/updates/prime-recovery|$LIB/prime-recovery|755"
   "system/security/prime-security-retry.service|/etc/systemd/system/prime-security-retry.service|644"
   "bin/prime-security|$LIB/prime-security|755"

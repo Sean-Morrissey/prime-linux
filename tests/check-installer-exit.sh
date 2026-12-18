@@ -22,7 +22,7 @@ test -n "$login"
 for mode in primary alternate conflict disabled existing; do
     got=0
     output=$(bash -euc '
-        dm=""; LAYER=/test
+        dm=""; LAYER=layer
         [ "$1" != existing ] || dm=existing
         mode=$1
         info() { :; }
@@ -33,6 +33,7 @@ for mode in primary alternate conflict disabled existing; do
         pacman() { return 1; }
         run() {
             case "$*" in
+                *"-u greeter python3 "*) echo "seed session" ;;
                 *"pacman "*sddm) [ "$mode" = primary ] || [ "$mode" = disabled ] ;;
                 *"pacman "*cage) [ "$mode" != conflict ] ;;
                 *"systemctl enable "*) [ "$mode" != disabled ] ;;
@@ -41,6 +42,11 @@ for mode in primary alternate conflict disabled existing; do
         }
         eval "$2"
     ' _ "$mode" "$(sed 's|/etc/|/dev/null/|g' <<<"$login")") || got=$?
+    if [[ $mode == alternate ]]; then
+        [[ "$output" == *"seed session"* ]]
+    else
+        [[ "$output" != *"seed session"* ]]
+    fi
     case "$mode" in
         primary) [[ $got == 0 && "$output" == *"Login screen: sddm"* ]] ;;
         alternate) [[ $got == 0 && "$output" == *"Login screen: greetd"* ]] ;;

@@ -475,6 +475,11 @@ else
                 run sudo systemctl daemon-reload
                 note "sysfile /etc/prime/greeter.toml"
                 note "sysfile /etc/systemd/system/greetd.service.d/prime.conf"
+                # Only initialize a new greeter. Run as its owner and never
+                # replace a remembered selection or enable automatic login.
+                if ! run sudo -u greeter python3 -I - "$(id -un)" < "$LAYER/system/login/seed-regreet.py"; then
+                    warn "Select Prime in the session menu the first time you sign in."
+                fi
                 login_service=greetd
             else
                 die "Login setup needs attention. Your existing login configuration was preserved."

@@ -37,3 +37,80 @@ for file in layer/default/hypr/hypridle.conf layer/bin/prime-idle layer/bin/prim
     grep -q 'after_sleep_cmd = .*prime-wake' "$file"
     echo "PASS $file waits for lock and runs the wake helper"
 done
+
+# Replace sysfs in the test copy. Nothing below consults the host GPU, journal
+# or running processes.
+mkdir -p "$work/card1-Virtual-1/device/device/virtio0"
+ln -s /sys/bus/virtio/drivers/virtio_gpu "$work/card1-Virtual-1/device/device/virtio0/driver"
+sed -i 's|/sys/class/drm/|"$WORK"/|;s/readlink -f "\${drivers/readlink "\${drivers/' "$work/prime-wake"
+cat >"$work/pgrep" <<'SH'
+#!/bin/bash
+[[ $* == "-u $UID -x hyprlock" && $SCENARIO != unlocked ]]
+SH
+cat >"$work/journalctl" <<'SH'
+#!/bin/bash
+[[ $* == *"--since=-10s"* && $* == *"-b -k"* ]] || exit 1
+case "$SCENARIO" in
+    quiet) exit 0 ;;
+    denied) exit 1 ;;
+    delayed) if [[ ! -e $WORK/seen ]]; then touch "$WORK/seen"; exit 0; fi ;;
+esac
+echo 'virtio_gpu response 0x1203'
+SH
+cat >"$work/prime-hypr" <<'SH'
+#!/bin/bash
+echo "$*" >>"$WORK/calls"
+case "$*" in
+    'dispatch dpms on') exit 0 ;;
+    'keyword monitor Virtual-1,1440x900,0x0,1')
+        echo 1 >"$WORK/mode"
+        [[ $SCENARIO != interrupted ]] || exit 124 ;;
+    'keyword monitor Virtual-1,1280x800@74.994,0x0,1')
+        [[ $SCENARIO != stuck ]] || exit 1
+        echo 0 >"$WORK/mode" ;;
+    *) exit 1 ;;
+esac
+SH
+cat >"$work/hyprctl" <<'SH'
+#!/bin/bash
+[[ $* == 'monitors -j' ]] || exit 1
+jq -nc --arg scenario "$SCENARIO" --argjson large "$(cat "$WORK/mode")" '
+    [{name:"Virtual-1",model:"QEMU Monitor",width:1280,height:800,refreshRate:74.994,
+      scale:1,x:0,y:0,transform:0,dpmsStatus:true,availableModes:["1440x900@59.89Hz"]}]
+    | if $large == 1 then .[0] += {width:1440,height:900,refreshRate:59.89}
+      elif $scenario == "multiple" then . + .
+      elif $scenario == "scaled" then .[0].scale = 2
+      elif $scenario == "missing" then .[0].availableModes = []
+      elif $scenario == "physical" then .[0].name = "DP-1"
+      else . end'
+SH
+chmod +x "$work/"{pgrep,journalctl,prime-hypr,hyprctl}
+export SCENARIO
+for SCENARIO in physical multiple scaled missing quiet denied unlocked virgl delayed interrupted stuck; do
+    : >"$work/calls"
+    echo 0 >"$work/mode"
+    flags=01001
+    [[ $SCENARIO != virgl ]] || flags=11001
+    echo "$flags" >"$work/card1-Virtual-1/device/device/virtio0/features"
+    result=0
+    "$work/prime-wake" 2>"$work/error" || result=$?
+    case "$SCENARIO" in
+        delayed|interrupted)
+            if [[ $SCENARIO == interrupted ]]; then test "$result" = 1; else test "$result" = 0; fi
+            test "$(cat "$work/mode")" = 0
+            test "$(wc -l <"$work/calls")" = 3
+            grep -Fxq 'keyword monitor Virtual-1,1280x800@74.994,0x0,1' "$work/calls" ;;
+        virgl)
+            test "$result" = 1
+            test "$(cat "$work/calls")" = 'dispatch dpms on'
+            grep -q '2D VirtIO' "$work/error" ;;
+        stuck)
+            test "$result" = 1
+            test "$(wc -l <"$work/calls")" = 5
+            grep -q 'original virtual display mode' "$work/error" ;;
+        *)
+            test "$result" = 0
+            test "$(cat "$work/calls")" = 'dispatch dpms on' ;;
+    esac
+    echo "PASS VirtIO wake handling ($SCENARIO)"
+done

@@ -2,13 +2,76 @@
 # prime:summary=wake the displays after sleep without disturbing the lock
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
+
+monitors() { timeout 2 hyprctl monitors -j 2>/dev/null; }
+
+# QEMU can lose the scanout buffers even with DPMS on. Restrict the
+# workaround to a locked single VirtIO display with a fresh driver error.
+# A larger advertised mode avoids shrinking the workspace during recovery.
+refresh_virtio() (
+    local screen=$1 original attempt features
+    [[ $screen == *Virtual-1* ]] || return 0
+    local drivers=(/sys/class/drm/card*-Virtual-1/device/device/virtio*/driver)
+    [[ ${#drivers[@]} == 1 && $(readlink -f "${drivers[0]}") == /sys/bus/virtio/drivers/virtio_gpu ]] || return 0
+    original=$(jq -er '
+        select(length == 1) | .[0] |
+        select(.name == "Virtual-1" and .model == "QEMU Monitor" and
+            .x == 0 and .y == 0 and .transform == 0 and .scale == 1 and
+            .width == 1280 and .height == 800 and (.refreshRate | type == "number") and
+            (.availableModes | any(startswith("1440x900@")))) |
+        "1280x800@\(.refreshRate)"' <<<"$screen") || return 0
+    for attempt in 1 2 3 4; do
+        pgrep -u "$UID" -x hyprlock >/dev/null || return 0
+        if timeout 2 journalctl -b -k -q --no-pager --since=-10s -n 1 \
+                -g 'virtio_gpu.*response 0x1203' 2>/dev/null | grep -q 'response 0x1203'; then
+            break
+        fi
+        [[ $attempt != 4 ]] || return 0
+        sleep 0.4
+    done
+
+    # Feature 0 is VIRTIO_GPU_F_VIRGL. Rebuilding the scanout alone
+    # cannot restore a lost 3D context. Leave that session untouched.
+    read -r features <"${drivers[0]%/driver}/features" || return 1
+    if [[ ! $features =~ ^0[01]+$ ]]; then
+        echo "Prime could not verify 2D VirtIO display recovery after a driver error." >&2
+        return 1
+    fi
+
+    set_mode() { timeout 3 "$BIN/prime-hypr" keyword monitor "Virtual-1,$1,0x0,1"; }
+    # Even a timed-out request might have reached the compositor.
+    restore() {
+        for attempt in 1 2 3; do
+            set_mode "$original" || continue
+            sleep 0.2
+            monitors | jq -e --arg mode "$original" '
+                length == 1 and (.[0] | .name == "Virtual-1" and .dpmsStatus == true and
+                "\(.width)x\(.height)@\(.refreshRate)" == $mode)' >/dev/null && return 0
+        done
+        echo "Prime could not confirm the original virtual display mode." >&2
+        return 1
+    }
+    trap 'exit 1' HUP INT TERM
+    trap 'restore || exit 1' EXIT
+    set_mode 1440x900 || return 1
+    for attempt in 1 2 3; do
+        sleep 0.2
+        monitors | jq -e '.[0] | .width == 1440 and .height == 900' >/dev/null && return 0
+    done
+    return 1
+)
+
 # The compositor socket and monitor list may return at different times.
-# Never toggle power, unlock or replace a running session to force a redraw.
+# Never unlock or replace a running session to force a redraw.
 for delay in 0 0.3 0.7 1 2; do
     sleep "$delay"
     timeout 2 "$BIN/prime-hypr" dispatch dpms on >/dev/null 2>&1 || continue
-    timeout 2 hyprctl monitors -j 2>/dev/null |
-        jq -e 'map(select(.disabled != true)) | length > 0 and all(.dpmsStatus == true)' >/dev/null && exit 0
+    screen=$(monitors) || continue
+    if jq -e 'map(select(.disabled != true)) | length > 0 and all(.dpmsStatus == true)' \
+            <<<"$screen" >/dev/null 2>&1; then
+        refresh_virtio "$screen"
+        exit $?
+    fi
 done
 echo "Prime could not confirm display power after sleep." >&2
 exit 1

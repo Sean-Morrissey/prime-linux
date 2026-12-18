@@ -1,6 +1,6 @@
 # Prime Linux Phase 1 · 18 December 2026
 
-**Gate open.** The private candidate passed the VM matrix and the ProBook update, reboot and three sleep cycles. The physical desktop still runs v2026.12.1. No push, public release or Phase 2.
+**Gate open.** The private candidate passed the VM matrix and the ProBook update, reboot and three sleep cycles. The physical desktop upgraded from v2026.12.1 and awaits its first reboot on rc.2. No push, public release or Phase 2.
 
 ## Candidate and change inventory
 
@@ -63,6 +63,18 @@ Snapshot 7 qualified for trial with fastfetch 2.72.0-1.1, compared with installe
 
 Three kernel successes and zero failures. An extra prompt without a counter increase was excluded. The same session returned with working network access. The earlier touchpad assertion remains unresolved. No tap settings changed. Physical rollback and forward recovery were exercised on rc.1, and the fresh VM exercised them on rc.2.
 
+## Physical desktop · pre-restart
+
+On December 18 the stable-managed desktop verified its installed v2026.12.1, the signed successor, ancestry and private mirror. The preflight verified read-only snapshot 273, the separate code and boot archives and the off-machine checksums. Two temporary database refreshes listed the same 44 package versions. Btrfs recorded zero read, write, flush, corruption or generation errors.
+
+Sean approved Update everything at 16:19 Detroit time. The graphical upgrade started at 16:19:55. The package result was recorded at 16:20:56. Sean confirmed completion, a restart request and no displayed errors. This was a **manual** upgrade. All 44 installed versions matched their targets and all 44 previous versions matched read-only snapshot 274. The database check passed, a signed rc.2 was active, service files matched, no migrations or repairs were pending and the timer was active. Wired connectivity, title-bar plugin, bar and dock passed pre-restart checks.
+
+Both boot images matched installed kernels and their initramfs module versions. The default and selected entry remained Linux CachyOS 7.3.9-2. No one-shot boot was queued.
+
+**Recovery blocked.** Review returned status 3. The running system has LTS 6.18.68-1 while snapshot 274 contains 6.18.67-1. The engine requires matching kernel sets. Independently, the trial helper does not accept the extra desktop mounts for root's home, service data, caches, logs, temporary files and Windows. Do not force a trial or advertise a verified rollback. A tested mechanism to keep snapshots paired with matching boot files and support the extra mount layout is needed. Removing Windows alone would not resolve it.
+
+The signed migration respected a custom idle configuration. With explicit per-file approval, Codex saved the original and merged the signed lock, wake and idle hooks into the active desktop configuration, preserving all three original listener blocks byte-for-byte. An isolated headless Wayland test registered 300, 1740, 1800 and 1860 seconds. The test used a separate bus without logind. Real lock, sleep inhibition and wake remain to be verified after login.
+
 ## Remaining gate
 
-The desktop has a verified read-only root snapshot 273, separate Prime and boot archives and a staged private candidate. The two archives passed checksum verification on the ProBook. Its root snapshot excludes home. Before disruption, verify the separate user backup and rescue path. Outstanding checks include desktop unattended upgrade from the signed prior release, boot, network, graphics, sleep and lock, supported recovery and forward update, and approved physical evidence. Recheck pending packages immediately beforehand. The first list included an LTS kernel and input updates. Check recovery eligibility again after kernel changes. No unconditional guarantee of future hardware safety follows from this matrix.
+Verify desktop reboot, session, network and graphics, password lock and wake, unattended update, safe rollback and forward recovery. Complete the physical control audit and collect approved screenshots. The installed timer and a manual success do not prove unattended execution. The earlier ProBook input crash remains unresolved. No guarantee of future hardware safety follows from this matrix.

@@ -59,7 +59,7 @@ Sean signed private `v2026.12.2-rc.4` at `f0cace05eca47b14bd1f2d5ab331c24fa8bd3b
 | Devices | Mouse & Touchpad (`mouse`) | Pointer speed, Tap to click, Natural scrolling |
 | Devices | Keyboard (`keyboard`) | Repeat delay, Repeat speed, Every keyboard shortcut |
 | Devices | Camera & Microphone (`camera`) | — |
-| Devices | Power & Battery (`power`) | Dim screen after, Lock screen after, Sleep after, Turn off display after, Keep awake, Power mode |
+| Devices | Power & Battery (`power`) | Lock screen after, Sleep after, Turn off display after, Keep awake, Power mode |
 | Personalization | Appearance (`appearance`) | Frosted blur, Corner rounding, Animations, Window layout |
 | Personalization | Dock (`dock`) | Show the dock, Position, Size |
 | Personalization | Notifications (`notifications`) | Do not disturb, Open the notification centre |
@@ -150,7 +150,7 @@ The following block runs all 34 gate and supplemental commands on the checkout u
       run_prime_suite "$suite"
       count=$((count + 1))
     done < "$manifest"
-    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=33 ;; *) expected=20 ;; esac
+    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=34 ;; *) expected=20 ;; esac
     if (( count != expected )); then echo "Incomplete group $group"; failed=1; fi
   done
   exit "$failed"
@@ -161,7 +161,7 @@ For the focused Settings loop, replace the entire `for group … done` section a
 
 ```bash
   run_prime_suite tests/check-update-ui.sh "$logs/screens"
-  for suite in tests/check-{settings-app,settings-wifi,settings-bluetooth,settings-sound,settings-display,settings-notifications,settings-accounts,settings-apps,settings-datetime,lock-clock,settings-region,backup,settings-storage,foundation-ui,menus,static,syntax}.sh \
+  for suite in tests/check-{settings-app,settings-wifi,settings-bluetooth,settings-sound,settings-display,settings-notifications,settings-accounts,settings-apps,settings-datetime,lock-clock,settings-region,backup,settings-storage,settings-power,foundation-ui,menus,static,syntax}.sh \
                tests/check-row-text.py \
                tests/check-spotlight-providers.py; do
     run_prime_suite "$suite"

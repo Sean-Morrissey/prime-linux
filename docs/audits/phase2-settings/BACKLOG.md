@@ -34,6 +34,11 @@ sunset/location scheduling.
 | D19 | When backups run | **Every hour while the drive is plugged in, on by default** once a drive is chosen (timer checks every 15 min, idle I/O priority). Keeps every backup from the last day, one a day for a month, one a week after; the oldest go when the drive is full | Mac defaults |
 | D20 | Page name | "Storage" becomes **Storage & Backup**. File History (snapshots on the same disk) stays on the page, worded as "not a backup"; system snapshots link to Updates | One place for "where is my stuff safe" |
 | D21 | Encrypted backups, network drives | Not offered | Scope cut (first-10-users) |
+| D22 | Timers on battery vs plugged in | **One set of timers** for both | Scope cut; Battery saver and the lid choice already differ by power source |
+| D23 | Keep awake | An **idle inhibitor** for the session (`systemd-inhibit --what=idle`, ends at sign-out), not stopping the idle daemon. Timers pause; **Sleep and closing the lid still lock first** | The old way stopped hypridle, so a laptop slept unlocked with Keep awake on |
+| D24 | Closing the lid | Laptops only: **Sleep / Lock the screen / Keep running**, separately on battery and plugged in; logind's own setting via the root helper `prime-lid` (password). With a second screen it keeps running (logind default, left alone). Default: sleep both ways | Windows-style choice, applies at the login screen too |
+| D25 | Dimming | Shown only with a built-in screen (backlight). Never after the lock: a dim later than the lock happens a minute before it, and the row says so | A desktop monitor can't be dimmed; dimming a locked screen is pointless |
+| D26 | Power modes | Only the modes the machine offers (Performance needs CPU support); "Power saver" on a desktop, "Battery saver" with a battery. Group named **Energy** | No choice that fails; words that fit the machine |
 
 ## Clean-up
 
@@ -118,3 +123,8 @@ The existing paired device stays untouched throughout.
 - [ ] Plug in any USB stick. Backup drive › Choose…: it is listed with its free space (exFAT/FAT ones say "keeps one copy"). Pick it.
 - [ ] Back up now: the bar fills, you can keep working. When it is done, Open a backup › the newest one opens in Files.
 - [ ] Pull the stick out mid-backup once: the page says it isn't plugged in, and nothing breaks. Plug it back in, Back up now finishes. Then Stop using this drive (the backups stay on the stick).
+
+### J. Sleep, wake and the lid on real hardware (10 min) — `--page power`
+- [ ] Desktop: power menu › Sleep. Wake it with the keyboard: the lock screen is up, the password unlocks, Wi-Fi/Ethernet is back by itself.
+- [ ] Keep awake on, then Sleep again: it still wakes to the lock screen. Switch Keep awake off.
+- [ ] ProBook (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.

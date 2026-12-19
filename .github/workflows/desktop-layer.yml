@@ -128,6 +128,8 @@ jobs:
         run: bash tests/check-backup.sh
       - name: Settings Storage & Backup (disks, choosing a drive, back up, stop, unplugged, open a backup, file history)
         run: bash tests/check-settings-storage.sh
+      - name: Settings Power & Battery (power modes, keep awake as an idle inhibitor, idle timers, lid on battery and plugged in, desktop vs laptop)
+        run: bash tests/check-settings-power.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

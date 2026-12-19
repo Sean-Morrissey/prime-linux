@@ -64,10 +64,16 @@ write() {
     } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
 }
 
+# The file login starts hypridle with (autostart.conf), which Settings › Power &
+# Battery writes. Only without it does this script's own file stand in.
+conf() { local c="$HOME/.config/hypr/hypridle.conf"; if [ -f "$c" ]; then echo "$c"; else write; echo "$OUT"; fi; }
+
 case "${1:-}" in
     --write)   write ;;
-    --restart) write; pkill -x hypridle; sleep 0.3
-               setsid hypridle -c "$OUT" >/dev/null 2>&1 < /dev/null & ;;
-    "")        write; exec hypridle -c "$OUT" ;;
+    --restart) c="$(conf)"; pkill -x hypridle
+               for _ in $(seq 30); do pgrep -x hypridle >/dev/null || break; sleep 0.1; done
+               mkdir -p "$HOME/.local/state/prime"
+               setsid hypridle -c "$c" >"$HOME/.local/state/prime/hypridle.log" 2>&1 < /dev/null & ;;
+    "")        exec hypridle -c "$(conf)" ;;
     *)         sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

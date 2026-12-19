@@ -522,7 +522,7 @@ def volumes() -> list:
 
 
 def battery() -> dict:
-    root = "/sys/class/power_supply"
+    root = os.environ.get("PRIME_POWER_SUPPLY", "/sys/class/power_supply")
     for b in sorted(os.listdir(root)) if os.path.isdir(root) else []:
         if read(f"{root}/{b}/type") == "Battery" and read(f"{root}/{b}/scope") != "Device":
             cap = read(f"{root}/{b}/capacity")
@@ -530,6 +530,58 @@ def battery() -> dict:
             health = f"{round(int(full) * 100 / int(design))}%" if full.isdigit() and design.isdigit() and int(design) else ""
             return {"percent": cap, "status": read(f"{root}/{b}/status"), "health": health}
     return {}
+
+
+# where to look, read each time so tests can swap a desktop for a laptop
+LID_DIR = lambda: os.environ.get("PRIME_LID_DIR", "/proc/acpi/button/lid")                 # noqa: E731
+BACKLIGHT_DIR = lambda: os.environ.get("PRIME_BACKLIGHT_DIR", "/sys/class/backlight")       # noqa: E731
+LID_TOOL = lambda: os.environ.get("PRIME_LID_TOOL", "/usr/local/lib/prime-linux/prime-lid")  # noqa: E731
+LOGIN1 = "org.freedesktop.login1"
+LID_CHOICES = [("Sleep", "sleep"), ("Lock the screen", "lock"), ("Keep running", "nothing")]
+LID_FROM_LOGIND = {"suspend": "sleep", "lock": "lock", "ignore": "nothing"}
+BATTERY_STATUS = {"Charging": "charging", "Discharging": "on battery", "Full": "fully charged",
+                  "Not charging": "plugged in, not charging"}
+
+
+def has_lid() -> bool:
+    try:
+        return bool(os.listdir(LID_DIR()))
+    except OSError:
+        return False
+
+
+def has_backlight() -> bool:
+    """A built-in screen whose brightness the computer controls (laptops, some all-in-ones)."""
+    try:
+        return bool(os.listdir(BACKLIGHT_DIR()))
+    except OSError:
+        return False
+
+
+def lid_actions():
+    """(on battery, plugged in) as sleep/lock/nothing — logind's own setting, read back.
+    None when logind can't be asked."""
+    from gi.repository import Gio, GLib
+    kind = Gio.BusType.SESSION if os.environ.get("PRIME_LOGIN1_BUS") == "session" else Gio.BusType.SYSTEM
+    try:
+        bus = Gio.bus_get_sync(kind, None)
+        got = []
+        for prop in ("HandleLidSwitch", "HandleLidSwitchExternalPower"):
+            r = bus.call_sync(LOGIN1, "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "Get",
+                              GLib.Variant("(ss)", (LOGIN1 + ".Manager", prop)), GLib.VariantType("(v)"),
+                              Gio.DBusCallFlags.NONE, 5000, None)
+            got.append(r.unpack()[0])
+    except GLib.Error:
+        return None
+    bat, ac = got
+    # logind: plugged in does what on-battery does unless it is set on its own
+    return LID_FROM_LOGIND.get(bat, bat), LID_FROM_LOGIND.get(ac or bat, ac or bat)
+
+
+def power_profiles() -> list:
+    """The power modes this computer really offers (Performance needs a supported CPU)."""
+    names = re.findall(r"^[ *]*([a-z-]+):\s*$", sh("powerprofilesctl", "list"), re.M)
+    return [(lab, v) for lab, v in POWER if v in names] or POWER
 
 
 # ── screens (hyprctl), saved in ~/.config/hypr/monitors.conf ──────────────────
@@ -1212,7 +1264,7 @@ PAGES = [
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
     ("dock", "Dock", "go-bottom-symbolic", "dock taskbar launcher pinned apps hide autohide size position bottom left right"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
-    ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop idle timers dim lock screen turn off display"),
+    ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop idle timers dim lock screen turn off display lid close closing the lid"),
     ("camera", "Camera & Microphone", "camera-web-symbolic", "camera webcam microphone mic test check call video meeting zoom teams meet discord"),
     ("mouse", "Mouse & Touchpad", "input-mouse-symbolic", "pointer speed acceleration scrolling natural tap click left handed trackpad touchpad"),
     ("keyboard", "Keyboard", "input-keyboard-symbolic", "layout language repeat shortcuts keys typing add shortcut remove shortcut"),
@@ -1291,8 +1343,8 @@ ROW_TARGETS = {
                       "Quiet hours start": (), "Quiet hours end": (),
                       "Open the notification centre": ("notification history",),
                       "Send a test notification": ("test notification",)},
-    "power": {"Dim screen after": (), "Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
-              "Turn off display after": (), "Keep awake": (), "Power mode": ()},
+    "power": {"Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
+              "Turn off display after": ("screen off", "dim"), "Keep awake": (), "Power mode": ()},
     "keyboard": {"Repeat delay": (), "Repeat speed": (), "Every keyboard shortcut": ("shortcuts",)},
     "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (), "Natural scrolling": ()},
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
@@ -3630,18 +3682,50 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                             subtitle="Focus and quiet hours off; each app keeps its own choice")
         return page
 
+    def set_lid(win, battery_, plugged):
+        """prime-lid through pkexec (an administrator's password), off the main thread.
+        The rows are read back from logind afterwards, so they show what is really set."""
+        if not os.access(LID_TOOL(), os.X_OK):
+            win.toast("Changing this needs the latest Prime system update — install it, then try again")
+            GLib.idle_add(lambda: win.show("power") and False)
+            return
+
+        def work():
+            try:
+                rc = _run(["pkexec", LID_TOOL(), "set", battery_, plugged], 120)[0]
+            except (OSError, subprocess.TimeoutExpired):
+                rc = -1
+            GLib.idle_add(finish, rc)
+
+        def finish(rc):
+            if lid_actions() == (battery_, plugged):
+                win.toast("Closing the lid: " + dict((v, k) for k, v in LID_CHOICES)[battery_].lower()
+                          + " on battery, " + dict((v, k) for k, v in LID_CHOICES)[plugged].lower() + " when plugged in")
+            else:
+                win.toast({126: "Nothing changed — the password prompt was closed",
+                           127: "Nothing changed — an administrator's password is needed"}
+                          .get(rc, "That didn't work — nothing changed"))
+                win.show("power")
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
     def p_power(win):
         page = Adw.PreferencesPage()
         bat = battery()
         if bat:
             g = group(page, "Battery")
-            info(g, "Charge", f"{bat['percent']}% · {bat['status'].lower()}", "battery-good-symbolic")
+            state_ = BATTERY_STATUS.get(bat["status"], bat["status"].lower())
+            info(g, "Charge", f"{bat['percent']}% · {state_}", "battery-good-symbolic")
             if bat.get("health"):
                 info(g, "Battery health", f"holds {bat['health']} of what it did when new")
-        g2 = group(page, "Power mode")
+        g2 = group(page, "Energy")
         cur = sh("prime-power-profile", "current")
         if cur:
-            choice(win, g2, "Power mode", "Battery saver lasts longer; Performance is fastest", POWER, cur,
+            saver = "Battery saver" if bat else "Power saver"
+            modes = [(saver if v == "power-saver" else lab, v) for lab, v in power_profiles()]
+            fast = any(v == "performance" for _, v in modes)
+            choice(win, g2, "Power mode", ("Battery saver lasts longer" if bat else "Power saver uses less electricity")
+                   + ("; Performance is fastest" if fast else ""), modes, cur,
                    lambda p: done(ok("prime-power-profile", p), "Power mode changed"))
         else:
             if has("powerprofilesctl"):
@@ -3650,24 +3734,51 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             else:
                 missing(g2, "Power modes")
         idle = sh("prime-toggle", "status", "idle") == "on"
-        switch(win, g2, "Keep awake", "No dimming, locking or screen-off until you log out", idle,
+        switch(win, g2, "Keep awake", "Pauses the timers below until you sign out", idle,
                lambda on: done(ok("prime-toggle", "idle", "on" if on else "off"),
                                "Keep awake is " + ("on" if on else "off")))
-        g3 = group(page, "Screen & sleep timers", "Idle timers after you step away")
+        g3 = group(page, "Screen & sleep timers", "When you step away. Going to sleep always locks the screen first")
         st = managed()
 
         def nearest_min(sec_val, default_min):
             m = round(int(sec_val) / 60) if str(sec_val).isdigit() else default_min
             return min((v for _, v in MINUTE_CHOICES), key=lambda v: abs(v - m))
 
-        choice(win, g3, "Dim screen after", "Lowers brightness to save power", MINUTE_CHOICES,
-               nearest_min(st.get("idle_dim", 540), 10), lambda m: tb("idle_dim", m * 60))
+        if has_backlight():         # a desktop monitor's brightness isn't the computer's to lower
+            def dim_note():
+                d, lk = int(managed().get("idle_dim", 540)), int(managed().get("idle_lock", 600))
+                return "A minute before it locks, as the lock comes first" if 0 < lk <= d else "Lowers brightness to save power"
+            dim_row = choice(win, g3, "Dim screen after", dim_note(), MINUTE_CHOICES,
+                             nearest_min(st.get("idle_dim", 540), 10),
+                             lambda m: (tb("idle_dim", m * 60), dim_row.set_subtitle(dim_note()))[0])
+
+        def lock_changed(m):
+            r = tb("idle_lock", m * 60)
+            if has_backlight():
+                dim_row.set_subtitle(dim_note())
+            return r
         choice(win, g3, "Lock screen after", "Shows the screen saver and asks for your password", MINUTE_CHOICES,
-               nearest_min(st.get("idle_lock", 600), 10), lambda m: tb("idle_lock", m * 60))
+               nearest_min(st.get("idle_lock", 600), 10), lock_changed)
         choice(win, g3, "Turn off display after", "Puts the screen to sleep", MINUTE_CHOICES,
                nearest_min(st.get("idle_screen_off", 1200), 20), lambda m: tb("idle_screen_off", m * 60))
         choice(win, g3, "Sleep after", "Puts the whole computer to sleep", MINUTE_CHOICES,
                nearest_min(st.get("idle_suspend", 0), 0), lambda m: tb("idle_suspend", m * 60))
+
+        if has_lid():
+            gl = group(page, "When the lid is closed", "With a second screen connected it keeps running either way")
+            now = lid_actions()
+            if now is None:
+                info(gl, "Unavailable", "The login service isn't answering")
+            else:
+                pick = {"battery": now[0], "plugged": now[1]}
+
+                def changed(which, v):
+                    want = dict(pick, **{which: v})
+                    set_lid(win, want["battery"], want["plugged"])
+                    pick.update(want)
+                    return True, ""
+                choice(win, gl, "On battery", "", LID_CHOICES, now[0], lambda v: changed("battery", v))
+                choice(win, gl, "When plugged in", "", LID_CHOICES, now[1], lambda v: changed("plugged", v))
 
         g4 = group(page, "Lock and sleep")
         opener(g4, "Lock, sleep, restart or shut down", "", ["prime-power-menu"])

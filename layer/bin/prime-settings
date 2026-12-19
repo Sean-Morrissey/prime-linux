@@ -674,6 +674,8 @@ def _write_hypridle_conf(s):
     lock = int(s.get("idle_lock", 600))
     off = int(s.get("idle_screen_off", 1200))
     susp = int(s.get("idle_suspend", 0))
+    if lock > 0 and dim >= lock:        # dim is the warning before the lock, never after it
+        dim = max(lock - 60, lock // 2)
     prime_bin = os.path.join(LAYER, "bin")
     lines = [
         "# Prime Linux — idle timers managed from Settings → Power.",
@@ -725,8 +727,17 @@ def _write_hypridle_conf(s):
     _atomic_write_text(conf, "\n".join(lines) + "\n")
     if live() and shutil.which("hypridle"):
         run(["pkill", "-x", "hypridle"])
-        subprocess.Popen(["hypridle", "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        # start the new one only once the old one has gone (it holds D-Bus names)
+        for _ in range(30):
+            if run(["pgrep", "-x", "hypridle"]).returncode != 0:
+                break
+            time.sleep(0.1)
+        # its output in a log, so a lock that doesn't happen can be looked into
+        log_dir = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "prime")
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, "hypridle.log"), "w") as log:
+            subprocess.Popen(["hypridle", "-c", conf], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             start_new_session=True)
 
 
 NOTIFY_KEYS = ("focus", "dnd_schedule", "dnd_from", "dnd_to")

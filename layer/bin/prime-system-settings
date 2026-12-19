@@ -1433,8 +1433,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         d.present(win)
 
     def choice(win, g, title, subtitle, options, current, on_change):
+        # use_markup is explicit here because libadwaita's default differs by
+        # row class: ActionRow, SwitchRow and ExpanderRow parse markup, but
+        # ComboRow does not. Escaped text in a row that does not parse markup
+        # shows the escapes themselves ("the screen&apos;s speakers"), so any
+        # row given escaped text must be told to parse it.
         r = Adw.ComboRow(title=GLib.markup_escape_text(title),
-                         subtitle=GLib.markup_escape_text(subtitle or ""), use_markup=False)
+                         subtitle=GLib.markup_escape_text(subtitle or ""), use_markup=True)
         r.set_model(Gtk.StringList.new([lab for lab, _ in options]))
         values = [v for _, v in options]
         if current in values:

@@ -106,6 +106,8 @@ jobs:
         run: bash tests/check-settings-bluetooth.sh
       - name: Settings Sound (output test, level meters, mute, capture stops on exit, no source)
         run: bash tests/check-settings-sound.sh
+      - name: Settings row text (apostrophes and ampersands show as written on every page)
+        run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py
       - name: Desktop text scaling

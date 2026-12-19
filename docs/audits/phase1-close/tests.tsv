@@ -77,3 +77,4 @@ phase2-gate	tests/check-settings-wifi.sh	28
 phase2-gate	tests/check-settings-bluetooth.sh	22
 phase2-gate	tests/check-settings-sound.sh	12
 phase2-gate	tests/check-row-text.py	30
+phase2-gate	tests/check-settings-display.sh	27

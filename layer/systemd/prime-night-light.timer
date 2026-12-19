@@ -1,0 +1,9 @@
+[Unit]
+Description=Prime night light — comes on and goes off at the hours you chose
+PartOf=prime-session.target
+
+[Timer]
+# every ten minutes (a change missed while asleep is caught up at wake)
+OnCalendar=*-*-* *:00/10:00
+AccuracySec=30s
+Persistent=true

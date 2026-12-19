@@ -6,15 +6,32 @@ Items accepted for later. Not blocking the Phase 2 gate unless marked otherwise.
 
 - **Bar quick panels (after Phase 2).** Sean noted on 18 Dec 2026 that the bar's Wi-Fi icon (and now the Bluetooth icon) opening the full Settings window is clunky next to a Mac-style quick pop-up. Wanted: a small panel from the bar with the on/off switch, nearby or paired items and one-click connect, plus "Wi-Fi settings…" / "Bluetooth settings…" for everything else. It is accepted as-is for Phase 2.
 - **Undecided launchers** (from the [control inventory](controls-2026-12-18.md)), to be settled later: App Store (`gnome-software`, storefront is Phase 5), "Edit the window & keyboard settings file" (`gnome-text-editor`) and "Open the notification centre" (`swaync-client`).
+- **Night light by sunset and sunrise.** The schedule added in task 5 uses whole hours. Following the
+  real sunset would need the computer's location, which is a privacy decision of its own, so it is not
+  offered yet.
 - **Blueman package.** Settings no longer opens Blueman, but `blueman` is still in `os/arch/packages.txt` and the ISO list. Its tray applet may be the default pairing agent for incoming requests. Removing it, and whether Settings should become the default agent, is a separate decision.
 
 ## Clean-up
 
-- **Apostrophes show as `&apos;` in row subtitles.** The shared `choice()` helper (and others) escape text with `GLib.markup_escape_text` and then set `use_markup=False`, so the escape is rendered literally. Visible wherever a subtitle contains an apostrophe, for example Sound's "the screen&apos;s speakers". Found during task 4; pre-existing, not introduced by Phase 2. The fix is to stop escaping where markup is already off, which touches a helper used by most pages, so it wants its own change with a full regression run.
-
 - **ShellCheck 0.12:** 23 warnings in 11 files that predate Phase 2. The worst is `layer/system/updates/prime-system-update` with 8. Twelve come from the checks new in 0.12 (SC2336/SC2337). `tests/check-shellcheck.sh` fails until they are fixed or justified.
 
 ## Deferred hardware checks
+
+### A real second monitor (Sean present, non-blocking)
+
+Deferred from task 5: everything in the [Displays report](display-2026-12-18.md) was proven against a
+fixture with two virtual screens, because rearranging Sean's live screen was out of bounds. With a
+real second monitor plugged in:
+
+1. It appears in Displays with its own name, resolution and refresh rate.
+2. Set Position to each of the four sides: the mouse crosses the edge where the picture says it should.
+3. Rotate it 90°: the picture turns, and the main screen does not overlap it.
+4. Change its resolution and press **Go back**: the old mode returns immediately.
+5. Change its resolution and wait: the countdown returns the old mode on its own.
+6. Change its resolution and **pull the cable during the countdown**: the layout reverts at once and
+   `monitors.conf` has not been written.
+7. Sign out and back in: the arrangement is the one that was kept.
+
 
 ### ProBook Wi-Fi (when unpacked, non-blocking)
 

@@ -527,10 +527,11 @@ def render_block(state):
     if "vrr" in s:
         out += ["misc {", f"    vrr = {int(s['vrr'])}", "}"]
 
-    nl = s.get("night_light", "off")
-    if nl != "off":
-        temp = int(s.get("night_light_temp", nl if str(nl).isdigit() else 4500))
-        out.append(f"exec-once = hyprsunset -t {temp}")
+    # On a schedule this only decides how the session starts; the timer takes
+    # over from there, so logging in at noon does not come up warm.
+    nl_warm = night_light_warm(s)
+    if nl_warm is not None:
+        out.append(f"exec-once = hyprsunset -t {nl_warm}")
 
     for sc in state["shortcuts"]:
         if sc.get("replace"):
@@ -728,24 +729,59 @@ def _write_hypridle_conf(s):
                          start_new_session=True)
 
 
-def apply_night_light(value, temp=None):
+NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO = 20, 7
+
+
+def night_light_due(settings, hour=None):
+    """Is a scheduled night light meant to be warm at this hour?
+
+    The window may run past midnight: from 20 to 7 means 20:00 this evening
+    until 07:00 tomorrow. Equal hours mean the whole day, so the schedule
+    behaves like 'always on' rather than silently never coming on.
+    """
+    try:
+        start = int(settings.get("night_light_from", NIGHT_LIGHT_FROM)) % 24
+        end = int(settings.get("night_light_to", NIGHT_LIGHT_TO)) % 24
+    except (TypeError, ValueError):
+        start, end = NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO
+    h = _dt.datetime.now().hour if hour is None else int(hour) % 24
+    if start == end:
+        return True
+    return start <= h < end if start < end else (h >= start or h < end)
+
+
+def night_light_warm(settings):
+    """What night light should be doing right now: a temperature, or None for off."""
+    value = settings.get("night_light", "off")
+    if value == "off":
+        return None
+    if value == "schedule" and not night_light_due(settings):
+        return None
+    temp = settings.get("night_light_temp")
+    return int(temp if temp is not None else (value if str(value).isdigit() else 4500))
+
+
+def apply_night_light(value, temp=None, settings=None):
+    s = dict(settings or {})
+    s.setdefault("night_light", value)
+    if temp is not None:
+        s.setdefault("night_light_temp", temp)
+    warm = night_light_warm(s)
     nl_dir = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "prime")
     nl_file = os.path.join(nl_dir, "nightlight")
-    if value == "off":
+    if warm is None:
         try:
             if os.path.exists(nl_file):
                 os.unlink(nl_file)
         except OSError:
             pass
     else:
-        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
-        _atomic_write_text(nl_file, f"{t}\n")
+        _atomic_write_text(nl_file, f"{warm}\n")
     if not live():
         return
     run(["pkill", "-x", "hyprsunset"])
-    if value != "off":
-        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
-        subprocess.Popen(["hyprsunset", "-t", str(t)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    if warm is not None:
+        subprocess.Popen(["hyprsunset", "-t", str(warm)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
@@ -794,7 +830,7 @@ def apply_state(state):
     if "keyboard_layout" in s:
         _write_keyboard_conf(s["keyboard_layout"])
     _write_hypridle_conf(s)
-    apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"))
+    apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"), s)
     sync_layout(state)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
@@ -1135,19 +1171,35 @@ def t_change_setting(a):
             val = "off"
         elif v in ("on", "true", "yes"):
             val = int(load_state()["settings"].get("night_light_temp", 4500))
+        elif v in ("schedule", "scheduled", "evening", "auto"):
+            val = "schedule"
         elif v.rstrip("k").isdigit() and 2500 <= int(v.rstrip("k")) <= 6000:
             val = int(v.rstrip("k"))
         else:
-            raise Refuse("night light is off, on, or a colour temperature from 2500 (warm) to 6000")
+            raise Refuse("night light is off, on, schedule, or a colour temperature from 2500 (warm) to 6000")
         if val != "off" and not shutil.which("hyprsunset"):
             raise Refuse("night light needs the 'hyprsunset' app, which isn't installed yet")
-        summary = "turn night light off" if val == "off" else f"turn night light on (warmth {val}K)"
+        if val == "off":
+            summary = "turn night light off"
+        elif val == "schedule":
+            st_ = load_state()["settings"]
+            summary = (f"put night light on a schedule ({int(st_.get('night_light_from', NIGHT_LIGHT_FROM)):02d}:00 "
+                       f"to {int(st_.get('night_light_to', NIGHT_LIGHT_TO)):02d}:00)")
+        else:
+            summary = f"turn night light on (warmth {val}K)"
     elif name == "night_light_temp":
         v = str(raw).strip().lower().rstrip("k")
         if not v.isdigit() or not 2500 <= int(v) <= 6000:
             raise Refuse("night_light_temp is a warmth number from 2500 to 6000")
         val = int(v)
         summary = f"set night light warmth to {val}K"
+    elif name in ("night_light_from", "night_light_to"):
+        v = str(raw).strip().split(":")[0]
+        if not v.isdigit() or not 0 <= int(v) <= 23:
+            raise Refuse(f"{name} is an hour of the day from 0 to 23")
+        val = int(v)
+        edge = "starts" if name.endswith("from") else "ends"
+        summary = f"set the night light schedule so it {edge} at {val:02d}:00"
     elif name in ("gaps", "gaps_in", "gaps_out", "rounding", "border_size", "blur_size"):
         bounds = {"gaps": (0, 40), "gaps_in": (0, 24), "gaps_out": (0, 32),
                   "rounding": (0, 30), "border_size": (0, 4), "blur_size": (2, 16)}
@@ -1180,7 +1232,9 @@ def t_change_setting(a):
         if name == "reduce_motion":
             st["settings"]["animations"] = "off" if val == "on" else "on"
             st["settings"]["blur"] = "off" if val == "on" else "on"
-        elif name == "night_light_temp" and st["settings"].get("night_light", "off") != "off":
+        elif name == "night_light_temp" and str(st["settings"].get("night_light", "off")).isdigit():
+            # Night light "on" is stored as its temperature, so changing the
+            # warmth has to move with it. A schedule keeps its own value.
             st["settings"]["night_light"] = val
         elif name == "night_light" and isinstance(val, int):
             st["settings"]["night_light_temp"] = val
@@ -1526,7 +1580,8 @@ _SECTION_KEYS = {
     "dock": tuple(DOCK_OPTIONS),
     "appearance": ("appearance_mode", "look", "gaps", "gaps_in", "gaps_out", "rounding", "border_size",
                    "blur", "blur_size", "animations", "reduce_motion", "window_layout", "focus_follows_mouse"),
-    "display": ("night_light", "night_light_temp", "after_screenshot", "vrr", "allow_tearing"),
+    "display": ("night_light", "night_light_temp", "night_light_from", "night_light_to",
+                "after_screenshot", "vrr", "allow_tearing"),
     "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll",
               "tap_to_click", "touchpad_while_typing"),
     "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
@@ -1710,6 +1765,27 @@ def main(argv):
     cmd = argv[0]
     if cmd == "--tap-guard":
         print("blocked" if tap_guard() else "available")
+        return 0
+    if cmd == "--night-light-tick":
+        # prime-night-light.timer, every ten minutes: brings a scheduled night
+        # light on and off without the user having to touch anything.
+        s = load_state()["settings"]
+        if s.get("night_light", "off") != "schedule":
+            return 0
+        want = night_light_warm(s)
+        # Only act on a change. Restarting hyprsunset every ten minutes would
+        # flicker the screen for no reason.
+        nl_file = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
+                               "prime", "nightlight")
+        try:
+            with open(nl_file) as f:
+                now_warm = int(f.read().strip())
+        except (OSError, ValueError):
+            now_warm = None
+        running = run(["pgrep", "-x", "hyprsunset"]).returncode == 0 if live() else now_warm is not None
+        settled = want == now_warm and running == (want is not None)
+        if not settled:
+            apply_night_light("schedule", s.get("night_light_temp"), s)
         return 0
     if cmd == "list":
         tools = load_tools()

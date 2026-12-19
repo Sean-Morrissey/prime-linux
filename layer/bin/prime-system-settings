@@ -294,12 +294,61 @@ def current_mode(mon: dict) -> str:
     return f"{mon.get('width')}x{mon.get('height')}@{float(mon.get('refreshRate', 60)):.2f}"
 
 
-def monitor_line(name: str, mode: str, x: int, y: int, scale: float, vrr: int | None = None) -> str:
-    """One Hyprland monitor rule: name, mode, position, scale[, vrr]."""
+# How a screen can be turned. The number is Hyprland's transform value.
+ROTATIONS = (("Normal", 0), ("90° to the right", 1), ("Upside down", 2), ("90° to the left", 3))
+
+# Where a second screen sits next to the main one. The labels stand on their own
+# because the row's subtitle already names the screen they are relative to; adding
+# it to the value as well only makes the value too long to read in the row.
+PLACES = (("To the right", "right"), ("To the left", "left"),
+          ("Above", "above"), ("Below", "below"))
+
+
+def monitor_line(name: str, mode: str, x: int, y: int, scale: float, vrr: int | None = None,
+                 transform: int | None = None) -> str:
+    """One Hyprland monitor rule: name, mode, position, scale[, vrr][, transform]."""
     line = f"{name}, {mode}, {int(x)}x{int(y)}, {scale:g}"
     if vrr is not None:
         line += f", vrr, {int(vrr)}"
+    if transform:
+        line += f", transform, {int(transform)}"
     return line
+
+
+def rotated_size(mon: dict, transform: int) -> tuple:
+    """A screen's width and height on the desktop after it is turned, in layout pixels."""
+    scale = float(mon.get("scale", 1.0) or 1.0) or 1.0
+    w, h = int(mon.get("width", 0)), int(mon.get("height", 0))
+    if transform % 2:                        # 90° either way swaps the sides
+        w, h = h, w
+    return round(w / scale), round(h / scale)
+
+
+def place_at(anchor: dict, anchor_transform: int, mon: dict, transform: int, where: str) -> tuple:
+    """Top-left corner for a screen placed beside the main one, with their near edges touching."""
+    ax, ay = int(anchor.get("x", 0)), int(anchor.get("y", 0))
+    aw, ah = rotated_size(anchor, anchor_transform)
+    mw, mh = rotated_size(mon, transform)
+    if where == "left":
+        return ax - mw, ay
+    if where == "right":
+        return ax + aw, ay
+    if where == "above":
+        return ax, ay - mh
+    if where == "below":
+        return ax, ay + ah
+    return int(mon.get("x", 0)), int(mon.get("y", 0))
+
+
+def placement_of(anchor: dict, mon: dict) -> str:
+    """Which side of the main screen this one is currently on."""
+    ax, ay = int(anchor.get("x", 0)), int(anchor.get("y", 0))
+    mx, my = int(mon.get("x", 0)), int(mon.get("y", 0))
+    if mx == ax and my == ay:
+        return ""
+    if abs(mx - ax) >= abs(my - ay):
+        return "right" if mx > ax else "left"
+    return "below" if my > ay else "above"
 
 
 def save_monitor(name: str, line: str, path: str = MONITORS_CONF) -> None:
@@ -915,8 +964,16 @@ ROW_TARGETS = {
         "What's waiting": ("pending updates", "community apps", "aur"),
         "Update everything": ("update now",),
     },
-    "display": {"Night light": ("night shift",), "Night light warmth": ("temperature",),
-                "Brightness": (), "After a screenshot": ()},
+    # "Night light starts"/"ends" are only on the page while a schedule is set,
+    # so the words people search for live on the Night light row, which is
+    # always there and is where a schedule is turned on.
+    "display": {"Night light": ("night shift", "blue light", "warm colours",
+                                "night light schedule", "sunset", "sunrise"),
+                "Night light warmth": ("temperature",),
+                "Night light starts": (), "Night light ends": (),
+                "Brightness": (), "After a screenshot": (),
+                "Rotation": ("rotate", "rotate screen", "portrait", "turn the screen"),
+                "Position": ("arrange screens", "arrangement", "move screen", "second screen")},
     "accessibility": {"Reduce motion": ("reduced motion",), "Screen reader": ("orca",),
                       "High contrast": (), "Pointer size": ("cursor size",), "Text size": ()},
     "sound": {"Volume": ("output volume",), "Mute": (), "Microphone level": ("input volume",),
@@ -2524,22 +2581,35 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g3, "Advanced mixer", "Rare settings such as balance per device — opens the system's own tool, which looks different and uses more technical words", ["pavucontrol"])
         return page
 
-    def keep_or_revert(win, name, new_line, old_line):
-        """Apply a display mode immediately and revert after 15 seconds unless confirmed."""
+    def keep_or_revert(win, name, new_line, old_line, extra=()):
+        """Apply display settings now and put them back after 15 seconds unless confirmed.
+
+        extra carries other screens that move as a result, as (name, new, old), so a
+        two-screen change is applied and undone as one thing."""
+        changes = [(name, new_line, old_line), *extra]
         if os.environ.get("PRIME_SETTINGS_DRY"):
-            print("MONITOR", new_line, flush=True)
+            for _n, nl, _o in changes:
+                print("MONITOR", nl, flush=True)
             return True, ""
         hypr_cmd = "prime-hypr" if has("prime-hypr") else HYPRCTL
-        if hypr_cmd == "prime-hypr":
-            applied = ok("prime-hypr", "keyword", "monitor", new_line)
-        else:
-            applied = ok(HYPRCTL, "keyword", "monitor", new_line)
-        if not applied:
-            return False, "The screen didn't accept that — nothing changed"
+
+        def apply(line):
+            return ok(hypr_cmd, "keyword", "monitor", line) if hypr_cmd == "prime-hypr" \
+                else ok(HYPRCTL, "keyword", "monitor", line)
+
+        done_lines = []
+        for _n, nl, ol in changes:
+            if apply(nl):
+                done_lines.append(ol)
+            else:
+                for back in reversed(done_lines):     # put back whatever already moved
+                    apply(back)
+                return False, "The screen didn't accept that — nothing changed"
         state = {"left": 15, "done": False}
         Dialog = getattr(Adw, "AlertDialog", None)
         if Dialog is None:
-            save_monitor(name, new_line)
+            for n_, nl, _o in changes:
+                save_monitor(n_, nl)
             return True, "Display settings saved"
         d = Dialog(heading="Keep these display settings?", body="Going back in 15 seconds…")
         d.add_response("revert", "Go back")
@@ -2553,18 +2623,26 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return
             state["done"] = True
             if keep:
-                save_monitor(name, new_line)
+                for n_, nl, _o in changes:
+                    save_monitor(n_, nl)
                 win.toast("Saved — it stays like this")
             else:
-                if hypr_cmd == "prime-hypr":
-                    ok("prime-hypr", "keyword", "monitor", old_line)
-                else:
-                    ok(HYPRCTL, "keyword", "monitor", old_line)
+                for _n, _nl, ol in reversed(changes):
+                    apply(ol)
                 win.toast("Back to how it was")
             GLib.timeout_add(300, lambda: win.refresh() and False)
 
         def countdown():
             if state["done"]:
+                return False
+            # If a screen is unplugged while we are waiting, nobody can press Keep
+            # on it. Put everything back straight away rather than leaving the
+            # desktop on a layout that no longer fits the screens that remain.
+            live_names = {m.get("name") for m in monitors()}
+            if live_names and not all(n_ in live_names for n_, _nl, _o in changes):
+                finish(False)
+                (d.force_close if hasattr(d, "force_close") else d.close)()
+                win.toast("A screen was unplugged — back to how it was")
                 return False
             state["left"] -= 1
             if state["left"] <= 0:
@@ -2593,7 +2671,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             cur_mode = current_mode(mo)
             cur_scale = float(mo.get("scale", 1.0) or 1.0)
             cur_vrr = int(mo.get("vrr") or 0)
-            old_line = monitor_line(mon_name, cur_mode, mx, my, cur_scale, cur_vrr)
+            cur_rot = int(mo.get("transform") or 0)
+            old_line = monitor_line(mon_name, cur_mode, mx, my, cur_scale, cur_vrr, cur_rot)
 
             exp = Adw.ExpanderRow(
                 title=GLib.markup_escape_text(desc),
@@ -2605,11 +2684,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             exp.add_prefix(Gtk.Image.new_from_icon_name("video-display-symbolic"))
             exp.set_expanded(len(mons) == 1)
 
-            state_m = {"mode": cur_mode, "scale": cur_scale, "vrr": cur_vrr}
+            state_m = {"mode": cur_mode, "scale": cur_scale, "vrr": cur_vrr, "rot": cur_rot,
+                       "x": mx, "y": my}
 
-            def apply_mon(mon_name=mon_name, mx=mx, my=my, old_line=old_line, state_m=state_m):
-                nl = monitor_line(mon_name, state_m["mode"], mx, my, state_m["scale"], state_m["vrr"])
-                return keep_or_revert(win, mon_name, nl, old_line)
+            def apply_mon(mon_name=mon_name, old_line=old_line, state_m=state_m, extra=()):
+                nl = monitor_line(mon_name, state_m["mode"], state_m["x"], state_m["y"],
+                                  state_m["scale"], state_m["vrr"], state_m["rot"])
+                return keep_or_revert(win, mon_name, nl, old_line, extra=extra)
 
             modes = modes_of(mo)
             if modes:
@@ -2642,10 +2723,60 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                        (state_m.__setitem__("vrr", v_vals[r.get_selected()]), apply_mon())
                        if 0 <= r.get_selected() < len(v_vals) and v_vals[r.get_selected()] != state_m["vrr"] else None)
             exp.add_row(vr)
+
+            rr = Adw.ComboRow(title="Rotation", subtitle="Turn the picture, for a screen stood on its side",
+                              use_markup=False)
+            rr.set_model(Gtk.StringList.new([lab for lab, _ in ROTATIONS]))
+            r_vals = [v for _, v in ROTATIONS]
+            rr.set_selected(r_vals.index(cur_rot) if cur_rot in r_vals else 0)
+
+            def rotate(row, _p, r_vals=r_vals, state_m=state_m, apply_mon=apply_mon, mo=mo, mon_name=mon_name):
+                i = row.get_selected()
+                if not (0 <= i < len(r_vals)) or r_vals[i] == state_m["rot"]:
+                    return
+                state_m["rot"] = r_vals[i]
+                # Turning a screen changes its size on the desktop, so anything
+                # sitting beside it has to move or it would overlap.
+                extra = []
+                main = mons[0]
+                if len(mons) > 1 and mon_name != (main.get("name") or ""):
+                    side = placement_of(main, mo)
+                    if side:
+                        nx, ny = place_at(main, int(main.get("transform") or 0), mo, state_m["rot"], side)
+                        state_m["x"], state_m["y"] = nx, ny
+                apply_mon(extra=tuple(extra))
+            rr.connect("notify::selected", rotate)
+            exp.add_row(rr)
+
+            if len(mons) > 1 and mon_name != (mons[0].get("name") or ""):
+                main = mons[0]
+                main_desc = (main.get("description") or main.get("name") or "the main screen").split(" 0x")[0]
+                pr = Adw.ComboRow(title="Position",
+                                  subtitle=f"Where this screen sits next to {main_desc}", use_markup=False)
+                pr.set_model(Gtk.StringList.new([lab for lab, _ in PLACES]))
+                p_vals = [v for _, v in PLACES]
+                here = placement_of(main, mo)
+                pr.set_selected(p_vals.index(here) if here in p_vals else 0)
+
+                def move(row, _p, p_vals=p_vals, state_m=state_m, apply_mon=apply_mon, mo=mo, main=main):
+                    i = row.get_selected()
+                    if not (0 <= i < len(p_vals)) or p_vals[i] == placement_of(main, mo):
+                        return
+                    nx, ny = place_at(main, int(main.get("transform") or 0), mo, state_m["rot"], p_vals[i])
+                    state_m["x"], state_m["y"] = nx, ny
+                    apply_mon()
+                pr.connect("notify::selected", move)
+                exp.add_row(pr)
             g.add(exp)
         if not mons:
             info(g, "Screens", "Shown here while you're on the Prime desktop")
-        opener(g, "Arrange screens", "Side-by-side positions and rotation for multiple screens", ["nwg-displays"], "Arrange")
+        if len(mons) > 1:
+            main_name = (mons[0].get("description") or mons[0].get("name") or "the first screen").split(" 0x")[0]
+            info(g, "Main screen", f"{main_name} — the bar, dock and new windows open here")
+        if has("nwg-displays"):
+            opener(g, "Advanced screen arrangement",
+                   "Drag screens into any position, in a more technical tool",
+                   ["nwg-displays"], "Open")
         g2 = group(page, "Comfort")
         if has("brightnessctl") and sh("brightnessctl", "-m", "-c", "backlight", "info"):
             cur = sh("brightnessctl", "-m", "-c", "backlight", "info").split(",")
@@ -2654,19 +2785,41 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                    lambda x: done(ok("brightnessctl", "-c", "backlight", "set", f"{x:.0f}%"), ""),
                    fmt=lambda x: f"{x:.0f}%")
         st = managed()
-        switch(win, g2, "Night light", "Warmer colours in the evening, easier on the eyes",
-               st.get("night_light", "off") != "off", lambda on: tb("night_light", "on" if on else "off"))
-        slider(win, g2, "Night light warmth", "Lower is warmer amber; higher is closer to daylight",
+        nl = st.get("night_light", "off")
+        nl_mode = "off" if nl == "off" else ("schedule" if nl == "schedule" else "on")
+
+        def set_night_light(v):
+            res = tb("night_light", v)
+            # The hour rows only belong on the page while there is a schedule,
+            # so rebuild rather than leave rows that do nothing.
+            GLib.idle_add(lambda: bool(win.show("display")) and False)
+            return res
+
+        choice(win, g2, "Night light",
+               "Warmer colours are easier on the eyes at night",
+               [("Off", "off"), ("On", "on"), ("On a schedule", "schedule")], nl_mode, set_night_light)
+        if nl_mode == "schedule":
+            hours = [(f"{h:02d}:00", str(h)) for h in range(24)]
+            nl_from = int(st.get("night_light_from", 20))
+            nl_to = int(st.get("night_light_to", 7))
+            choice(win, g2, "Night light starts", "Evening — the schedule may run past midnight",
+                   hours, str(nl_from), lambda h: tb("night_light_from", h))
+            choice(win, g2, "Night light ends", "Morning — colours go back to normal",
+                   hours, str(nl_to), lambda h: tb("night_light_to", h))
+        slider(win, g2, "Night light warmth", "Lower is warmer amber, higher is daylight",
                2500, 6000, 100, float(st.get("night_light_temp", 4500)),
                lambda x: tb("night_light_temp", int(round(x))), fmt=lambda x: f"{x:.0f} K")
         g3 = group(page, "Screenshots", "Print Screen or Super+Shift+S: the picture is saved in Pictures › Screenshots "
                    "and copied, straight away")
-        after = [("Show what I can do next (Edit, Show, Delete…)", "buttons"), ("Just save and copy it", "save")]
+        # The buttons are named in the subtitle rather than inside the value,
+        # which has only one line and would cut the list off mid-word.
+        after = [("Show what I can do next", "buttons"), ("Just save and copy it", "save")]
+        offers = "Edit, Show and Delete"
         if "ai" in enabled_addons():
             after.insert(1, ("Ask Prime about it", "ask"))
-            after[0] = ("Show what I can do next (Edit, Ask Prime…)", "buttons")
-        choice(win, g3, "After a screenshot", "", after, st.get("after_screenshot", "buttons"),
-               lambda v: tb("after_screenshot", v))
+            offers = "Edit, Show, Delete and Ask Prime"
+        choice(win, g3, "After a screenshot", f"The buttons offer {offers}",
+               after, st.get("after_screenshot", "buttons"), lambda v: tb("after_screenshot", v))
         opener(g3, "Take a screenshot now", "Drag over the part you want", ["prime-snip", "area"], "Take")
         g4 = group(page, "Recording and colours")
         opener(g4, "Record part of the screen", "Super+Shift+R; press it again to stop", ["prime-record", "area"], "Record")

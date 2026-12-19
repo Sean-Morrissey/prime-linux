@@ -24,6 +24,9 @@ sunset/location scheduling.
 | D9 | Standard accounts on Users & Accounts | Controls stay usable; polkit asks for an administrator's password (macOS-style), rather than greying everything out | Lets a family member's account fix things with a parent present |
 | D10 | Removing a person | Ask each time: keep their files or delete them | Mac asks too; no silent data loss |
 | D11 | Uninstalling apps | Not on the Apps page; it belongs to the app-store sweep | One place to install and remove |
+| D12 | The lock screen's clock | Follows **24-hour time** like the bar. 12-hour shows **1:23**, no leading zero or AM/PM, like a Mac lock screen (it used to be 24-hour while the bar was 12-hour) | One clock style everywhere; the big lock clock reads cleaner without AM/PM |
+| D13 | Setting the time zone by location | Not offered; the zone is picked by city or country | Needs location, deferred like D3 |
+| D14 | Date & Time reset | No reset button on the page — its only Prime setting is the 24-hour switch, which is its own undo. "Reset everything" and `reset_settings datetime` still cover it | No button that does what one switch does |
 
 ## Clean-up
 
@@ -36,6 +39,11 @@ sunset/location scheduling.
   these two addons want the same `timeout 3`.
 - **"Reset to defaults" button repeats its row title** on every page (shared helper). The button
   could just say "Reset". Cosmetic; do it in the visual premium pass.
+
+- **Automatic time off + `systemd-time-wait-sync`.** If that unit is enabled, turning automatic time
+  off makes it wait forever at boot, holding back anything ordered after `time-sync.target`. Found in
+  the Arch cloud test image, where it also held back sshd. CachyOS ships it disabled, and this
+  desktop has it disabled. Worth a line in the doctor if anyone enables it.
 
 ## The one at-the-screen session (≈ 30–45 min, Sean present)
 
@@ -90,3 +98,7 @@ The existing paired device stays untouched throughout.
 - [ ] Reboot: it rejoins by itself.
 - [ ] Wi-Fi hardware key (if fitted): the page explains it, no dead switch. Press again to restore.
 - [ ] The bar's network icon opens Settings at Wi-Fi & Network.
+
+### G. Date & Time on the real desktop (2 min) — `--page datetime`
+- [ ] **24-hour time** on: the top bar's clock changes within a second or two. Lock the screen (Super+L): the big clock is 24-hour too. Switch it back off.
+- [ ] The time zone row names your city, and the clock at the top of the page matches the bar.

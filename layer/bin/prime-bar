@@ -271,6 +271,31 @@ def use_ext_workspaces(cfg):
     cfg[EXT_WS] = ext
 
 
+SHIPPED_CLOCK = {"format": "{:%a %b %e   %I:%M %p}", "format-alt": "{:%A, %B %d, %Y  (%R)}"}
+CLOCK_24H = {"format": "{:%a %b %e   %H:%M}", "format-alt": "{:%A, %B %d, %Y  (%I:%M %p)}"}
+
+
+def prime_settings():
+    try:
+        with open(os.path.join(HOME, ".config/prime/settings.json"), encoding="utf-8") as f:
+            s = json.load(f).get("settings", {})
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def apply_clock(cfg, settings):
+    """24-hour time from Settings › Date & Time. Only the shipped formats are
+    swapped — a format someone wrote themselves stays exactly as they wrote it.
+    The other style stays one click away (format-alt)."""
+    clock = cfg.get("clock")
+    if not isinstance(clock, dict) or str(settings.get("clock_24h", "off")).lower() != "on":
+        return
+    for k, v in SHIPPED_CLOCK.items():
+        if clock.get(k) == v:
+            clock[k] = CLOCK_24H[k]
+
+
 def build(which, write=True):
     cfg_name, css_name = FILES[which]
     default_cfg = os.path.join(LAYER, "default/waybar", cfg_name)
@@ -320,6 +345,7 @@ def build(which, write=True):
     if which == "side" and os.environ.get("PRIME_SIDE_AUTOHIDE") == "1":
         cfg.update({"start_hidden": True, "exclusive": False, "layer": "overlay"})
     cfg = _expand_layer(cfg)
+    apply_clock(cfg, prime_settings())
     if workspace_clicks_broken():
         use_ext_workspaces(cfg)
     # waybar doesn't expand ~ in image paths

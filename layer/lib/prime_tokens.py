@@ -272,6 +272,7 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
         "density": density_name,
         "density_tokens": density,
         "reduce_motion": reduce_motion,
+        "clock_24h": str(settings.get("clock_24h", "off")).lower() == "on",
         "anim_enabled": anim_enabled,
         "blur_enabled": blur_enabled,
         "blur_size": blur_size,
@@ -571,6 +572,11 @@ def _render_hyprland_conf(t: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# The lock screen's 12-hour clock, like a Mac's: "1:23", no leading zero or AM/PM
+# (hyprlock's own $TIME12 gives "01:23 AM"). 24-hour uses hyprlock's $TIME.
+LOCK_TIME_12H = 'cmd[update:1000] date +"%-I:%M"'
+
+
 def _render_hyprlock_conf(t: dict[str, Any]) -> str:
     p = t["palette"]
     f = t["fonts"]
@@ -588,6 +594,7 @@ $prime_font_clock = {f['lock_clock']}
 $prime_font_date = {f['lock_date']}
 $prime_font_name = {f['lock_name']}
 $prime_font_hint = {f['lock_hint']}
+$prime_time = {'$TIME' if t.get('clock_24h') else LOCK_TIME_12H}
 """
 
 

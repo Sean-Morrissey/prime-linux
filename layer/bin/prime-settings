@@ -744,6 +744,19 @@ def _apply_notifications(previous, s):
         run([tool, "--quiet-hours-tick"])
 
 
+def _apply_clock():
+    """The time format shows on the bar and the lock screen: rebuild the lock
+    screen's theme file always, and reload the bar only in the real session."""
+    try:
+        sys.path.insert(0, os.path.join(LAYER, "lib"))
+        import prime_tokens
+        prime_tokens.generate_all(home=HOME, layer=LAYER)
+    except Exception:  # the theme files are rebuilt again at the next sign-in
+        pass
+    if live():
+        run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
+
+
 NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO = 20, 7
 
 
@@ -848,6 +861,8 @@ def apply_state(state):
     apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"), s)
     if any(previous.get(k) != s.get(k) for k in NOTIFY_KEYS):
         _apply_notifications(previous, s)
+    if previous.get("clock_24h", "off") != s.get("clock_24h", "off"):
+        _apply_clock()
     sync_layout(state)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
@@ -1116,7 +1131,8 @@ def t_change_setting(a):
              "allow_tearing": "game frame sync tearing",
              "focus_follows_mouse": "focus follows mouse",
              "focus": "Focus (only the apps you chose can interrupt)",
-             "dnd_schedule": "quiet hours"}
+             "dnd_schedule": "quiet hours",
+             "clock_24h": "24-hour time"}
     if name in ONOFF:
         val = _onoff(raw)
         if name == "tap_to_click" and val == "on" and tap_guard():
@@ -1613,6 +1629,7 @@ _SECTION_KEYS = {
     "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
     "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
     "notifications": ("focus", "dnd_schedule", "dnd_from", "dnd_to"),
+    "datetime": ("clock_24h",),
     "accessibility": ("reduce_motion", "animations", "blur", "cursor_size", "appearance_mode"),
 }
 
@@ -1620,7 +1637,8 @@ _SECTION_KEYS = {
 def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
-        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power, accessibility or notifications")
+        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power, accessibility, "
+                     "notifications or datetime")
 
     def do():
         with settings_lock():

@@ -116,6 +116,10 @@ jobs:
         run: bash tests/check-settings-accounts.sh
       - name: Settings Apps (default apps by file type, login items through systemd's autostart, missing apps)
         run: bash tests/check-settings-apps.sh
+      - name: Settings Date & Time (zone, automatic and manual time, refused prompts, 24-hour bar and lock clock)
+        run: bash tests/check-settings-datetime.sh
+      - name: Lock screen clock follows 24-hour time (real hyprlock in headless sway; skips without hyprlock)
+        run: bash tests/check-lock-clock.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

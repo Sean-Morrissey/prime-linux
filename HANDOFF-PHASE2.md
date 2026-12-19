@@ -71,7 +71,7 @@ Sean signed private `v2026.12.2-rc.4` at `f0cace05eca47b14bd1f2d5ab331c24fa8bd3b
 | System | Updates (`updates`) | Install updates, Update window starts, Update window ends, Pause automatic updates for 7 days, Undo the last update, System snapshots, What's waiting, Update everything |
 | System | Privacy & Security (`security`) | Firewall, Get a file back |
 | System | Storage (`storage`) | — |
-| System | Date & Time (`datetime`) | Change time zone, Set the time automatically |
+| System | Date & Time (`datetime`) | Time zone, Set the time automatically, Date and time, 24-hour time |
 | System | Language & Region (`region`) | — |
 | System | Processor (`processor`) | — |
 | System | Graphics (`graphics`) | — |
@@ -150,7 +150,7 @@ The following block runs all 34 gate and supplemental commands on the checkout u
       run_prime_suite "$suite"
       count=$((count + 1))
     done < "$manifest"
-    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=28 ;; *) expected=20 ;; esac
+    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=30 ;; *) expected=20 ;; esac
     if (( count != expected )); then echo "Incomplete group $group"; failed=1; fi
   done
   exit "$failed"
@@ -161,7 +161,7 @@ For the focused Settings loop, replace the entire `for group … done` section a
 
 ```bash
   run_prime_suite tests/check-update-ui.sh "$logs/screens"
-  for suite in tests/check-{settings-app,settings-wifi,settings-bluetooth,settings-sound,settings-display,settings-notifications,settings-accounts,settings-apps,foundation-ui,menus,static,syntax}.sh \
+  for suite in tests/check-{settings-app,settings-wifi,settings-bluetooth,settings-sound,settings-display,settings-notifications,settings-accounts,settings-apps,settings-datetime,lock-clock,foundation-ui,menus,static,syntax}.sh \
                tests/check-row-text.py \
                tests/check-spotlight-providers.py; do
     run_prime_suite "$suite"

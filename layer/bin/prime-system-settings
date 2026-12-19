@@ -1134,7 +1134,11 @@ ROW_TARGETS = {
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
     "security": {"Firewall": (), "Get a file back": ("file history",)},
-    "datetime": {"Change time zone": ("timezone",), "Set the time automatically": ("ntp",)},
+    "datetime": {"Time zone": ("timezone", "change time zone", "zone", "city"),
+                 "Set the time automatically": ("ntp", "internet time", "automatic time", "sync clock"),
+                 "Date and time": ("set the time", "set the date", "change the time", "manual time", "wrong time"),
+                 "24-hour time": ("24 hour", "24-hour clock", "military time", "12 hour", "am pm", "time format",
+                                  "clock format")},
     "apps": {"Web browser": ("default apps", "default browser", "browser"),
              "Email": ("mail app", "default email"),
              "PDFs": ("pdf viewer", "open pdf"),
@@ -1560,17 +1564,23 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     def switch(win, g, title, subtitle, current, on_change):
         r = Adw.SwitchRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
         r.set_active(bool(current))
+        r.prime_value = bool(current)
 
-        hid = r.connect("notify::active", lambda row, _p: changed(row, _p, hid))
-
-        def changed(row, _p, hid):
-            ok_, msg = on_change(row.get_active())
+        def changed(row, _p):
+            # Only a real change is acted on. Putting a refused switch back
+            # notifies again, and blocking the handler doesn't stop that on
+            # Adw.SwitchRow, so it would ask again and again, forever.
+            want = row.get_active()
+            if want == row.prime_value:
+                return
+            ok_, msg = on_change(want)
             if msg:
                 win.toast(msg)
-            if not ok_:
-                row.handler_block(hid)
-                row.set_active(not row.get_active())
-                row.handler_unblock(hid)
+            if ok_:
+                row.prime_value = want
+            else:
+                row.set_active(row.prime_value)
+        r.connect("notify::active", changed)
         g.add(r)
         return r
 
@@ -1588,17 +1598,20 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         r.add_suffix(b)
         sw = Gtk.Switch(valign=Gtk.Align.CENTER, active=bool(current))
         sw.update_property([Gtk.AccessibleProperty.LABEL], [f"Use {title}"])
+        sw.prime_value = bool(current)
 
-        hid = sw.connect("notify::active", lambda s, _p: changed(s, _p, hid))
-
-        def changed(s, _p, hid):
-            ok_, msg = on_change(s.get_active())
+        def changed(s, _p):             # same guard as switch(): only a real change
+            want = s.get_active()
+            if want == s.prime_value:
+                return
+            ok_, msg = on_change(want)
             if msg:
                 win.toast(msg)
-            if not ok_:
-                s.handler_block(hid)
-                s.set_active(not s.get_active())
-                s.handler_unblock(hid)
+            if ok_:
+                s.prime_value = want
+            else:
+                s.set_active(s.prime_value)
+        sw.connect("notify::active", changed)
         r.add_suffix(sw)
         r.set_activatable_widget(sw)
         g.add(r)
@@ -1655,13 +1668,19 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             values, labels = [unset] + values, ["Choose…"] + labels
         r.set_model(Gtk.StringList.new(labels))
         r.set_selected(values.index(current) if current in values else 0)
+        r.prime_index = r.get_selected()
 
         def changed(row, _p):
             i = row.get_selected()
-            if 0 <= i < len(values) and values[i] is not unset:
-                _ok, msg = on_change(values[i])
-                if msg:
-                    win.toast(msg)
+            if i == row.prime_index or not 0 <= i < len(values) or values[i] is unset:
+                return
+            ok_, msg = on_change(values[i])
+            if msg:
+                win.toast(msg)
+            if ok_:
+                row.prime_index = i
+            else:                       # refused: the menu shows what is really set
+                row.set_selected(row.prime_index)
         r.connect("notify::selected", changed)
         g.add(r)
         return r
@@ -3825,7 +3844,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
         entry = Gtk.SearchEntry(placeholder_text="Find an app", margin_start=12, margin_end=12, margin_top=6)
-        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
         lb.add_css_class("boxed-list")
         have = {i["id"] for i in login_items()}
         apps = sorted((a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id() not in have
@@ -4191,19 +4210,383 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                "which looks different and uses more technical words", ["system-config-printer"], "Open")
         return page
 
+    TIMEDATE = "org.freedesktop.timedate1"
+    TIMEDATE_PATH = "/org/freedesktop/timedate1"
+
+    class Clock:
+        """The computer's clock, through systemd's timedated. Changes are asked
+        for with interactive authorization, so polkit shows its password prompt;
+        what the page shows is always read back from the service."""
+
+        def __init__(self):
+            kind = Gio.BusType.SESSION if os.environ.get("PRIME_TIMEDATE_BUS") == "session" else Gio.BusType.SYSTEM
+            try:
+                self.bus = Gio.bus_get_sync(kind, None)
+            except GLib.Error:
+                self.bus = None
+
+        def props(self):
+            """None if the service can't be reached."""
+            if self.bus is None:
+                return None
+            try:
+                r = self.bus.call_sync(TIMEDATE, TIMEDATE_PATH, "org.freedesktop.DBus.Properties", "GetAll",
+                                       GLib.Variant("(s)", (TIMEDATE,)), GLib.VariantType("(a{sv})"),
+                                       Gio.DBusCallFlags.NONE, 8000, None)
+                return r.unpack()[0]
+            except GLib.Error:
+                return None
+
+        def zones(self) -> list:
+            try:
+                r = self.bus.call_sync(TIMEDATE, TIMEDATE_PATH, TIMEDATE, "ListTimezones", None,
+                                       GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 8000, None)
+                found = list(r.unpack()[0])
+            except (GLib.Error, AttributeError):
+                found = []
+            if not found:
+                import zoneinfo
+                found = sorted(zoneinfo.available_timezones())
+            return ["UTC"] + [z for z in found if "/" in z and not z.startswith(("Etc/", "SystemV/", "posix/", "right/"))]
+
+        def run(self, method, args, done):
+            def back(bus, res):
+                try:
+                    bus.call_finish(res)
+                    done(None)
+                except GLib.Error as e:
+                    done(e)
+            self.bus.call(TIMEDATE, TIMEDATE_PATH, TIMEDATE, method, args, None,
+                          Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 180000, None, back)
+
+        def watch(self, cb):
+            if self.bus is None:
+                return 0
+            return self.bus.signal_subscribe(TIMEDATE, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                             TIMEDATE_PATH, None, Gio.DBusSignalFlags.NONE,
+                                             lambda *_a: cb())
+
+        def unwatch(self, sid):
+            if sid and self.bus is not None:
+                self.bus.signal_unsubscribe(sid)
+
+    def clock_error(e) -> str:
+        """Plain words for a timedated failure. Nothing changes when one comes back."""
+        name = (Gio.DBusError.get_remote_error(e) or "") if isinstance(e, GLib.Error) else ""
+        msg = (e.message if isinstance(e, GLib.Error) else str(e)) or ""
+        short, low = name.rsplit(".", 1)[-1], msg.lower()
+        if short in ("PermissionDenied", "NotAuthorized", "AccessDenied", "InteractiveAuthorizationRequired") \
+                or "not authorized" in low or "access denied" in low:
+            if "dismiss" in low or "cancel" in low:
+                return "Nothing changed — the password prompt was closed"
+            return "Nothing changed — an administrator's password is needed to change the clock"
+        if short == "AutomaticTimeSyncEnabled":
+            return "Nothing changed — turn off Set the time automatically first"
+        if short == "NoNTPSupport" or "ntp not supported" in low:
+            return "Nothing changed — this computer has no internet time service installed"
+        if isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+            return "Nothing changed — it took too long"
+        return "Nothing changed — " + (msg.split(":", 2)[-1].strip()[:120] or "it didn't work")
+
+    def clock_24h() -> bool:
+        return str(managed().get("clock_24h", "off")).lower() == "on"
+
+    def time_text(t, h24=None) -> str:
+        h24 = clock_24h() if h24 is None else h24
+        return t.strftime("%H:%M") if h24 else t.strftime("%I:%M %p").lstrip("0")
+
+    def zone_now(z):
+        import zoneinfo
+        try:
+            return datetime.now(zoneinfo.ZoneInfo(z))
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+            return None
+
+    def utc_offset(t) -> str:
+        off = t.utcoffset() if t else None
+        if off is None:
+            return ""
+        mins = int(off.total_seconds() // 60)
+        sign = "+" if mins >= 0 else "−"
+        h, m = divmod(abs(mins), 60)
+        return "UTC" if mins == 0 else f"UTC{sign}{h}" + (f":{m:02d}" if m else "")
+
+    def zone_city(z) -> str:
+        return z.rsplit("/", 1)[-1].replace("_", " ")
+
+    _countries = {}
+
+    def zone_countries() -> dict:
+        """Zone → country name, so "Germany" or "Japan" finds the right zone."""
+        if _countries:
+            return _countries
+        names, out = {}, _countries
+        try:
+            for line in open("/usr/share/zoneinfo/iso3166.tab", encoding="utf-8"):
+                if line[:1] != "#" and "\t" in line:
+                    code, name = line.rstrip("\n").split("\t", 1)
+                    names[code] = name
+            for tab in ("zone.tab", "zone1970.tab"):
+                for line in open(f"/usr/share/zoneinfo/{tab}", encoding="utf-8"):
+                    if line[:1] == "#":
+                        continue
+                    f = line.rstrip("\n").split("\t")
+                    if len(f) >= 3 and f[2] not in out:
+                        out[f[2]] = ", ".join(names.get(c, c) for c in f[0].split(","))
+        except OSError:
+            pass
+        return out
+
+    UTC_NAMES = ("UTC", "Etc/UTC", "Etc/Universal", "Universal", "Zulu", "Etc/Zulu", "GMT", "Etc/GMT")
+
+    def zone_label(z) -> str:
+        if z in UTC_NAMES:      # what a fresh install starts on — say what to do about it
+            return "UTC — choose your city so the clock shows your local time"
+        t = zone_now(z)
+        where = zone_countries().get(z) or z.split("/", 1)[0]
+        return " · ".join(x for x in (zone_city(z), where, utc_offset(t)) if x)
+
+    def zone_picker(win, clock, current, on_pick):
+        """Choose a time zone by city, country or region name."""
+        d = Adw.Window(transient_for=win, modal=True, title="Time zone")
+        d.set_default_size(460, 600)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        entry = Gtk.SearchEntry(placeholder_text="Find a city or country", margin_start=12, margin_end=12, margin_top=6)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
+        lb.add_css_class("boxed-list")
+        countries = zone_countries()
+        h24 = clock_24h()
+        for z in clock.zones():
+            t = zone_now(z)
+            if t is None:
+                continue
+            country = countries.get(z, "")
+            where = country or ("Coordinated Universal Time" if z == "UTC" else z.split("/", 1)[0])
+            r = Adw.ActionRow(title=GLib.markup_escape_text(zone_city(z)),
+                              subtitle=GLib.markup_escape_text(f"{where} · {time_text(t, h24)} · {utc_offset(t)}"),
+                              activatable=True)
+            if z == current:
+                r.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
+            r.zone = z
+            r.words = f"{z} {zone_city(z)} {country} {utc_offset(t)}".replace("_", " ").casefold()
+            r.connect("activated", lambda _r, z=z: (d.close(), on_pick(z)))
+            lb.append(r)
+
+        def matches(row):
+            words = entry.get_text().casefold().split()
+            return all(w in row.words for w in words)
+        lb.set_filter_func(matches)
+        entry.connect("search-changed", lambda *_: lb.invalidate_filter())
+        sc = Gtk.ScrolledWindow(vexpand=True, child=Adw.Clamp(child=lb, margin_top=12, margin_bottom=12,
+                                                              margin_start=12, margin_end=12))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(entry)
+        box.append(sc)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.search, d.list = entry, lb
+        d.present()
+        entry.grab_focus()
+        return d
+
+    def time_setter(win, clock, zone, on_done):
+        """Set the date and time by hand, in the computer's own time zone."""
+        import zoneinfo
+        try:
+            tz = zoneinfo.ZoneInfo(zone)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+            tz = None
+        now = datetime.now(tz) if tz else datetime.now().astimezone()
+        h24 = clock_24h()
+        d = Adw.Window(transient_for=win, modal=True, title="Set the date and time")
+        d.set_default_size(400, -1)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=16, margin_end=16,
+                      margin_top=8, margin_bottom=16)
+        cal = Gtk.Calendar()
+        cal.select_day(GLib.DateTime.new_local(now.year, now.month, now.day, 0, 0, 0))
+        box.append(cal)
+        g = Adw.PreferencesGroup()
+        hour = Adw.SpinRow.new_with_range(0 if h24 else 1, 23 if h24 else 12, 1)
+        hour.set_title("Hour")
+        hour.set_value(now.hour if h24 else (now.hour % 12 or 12))
+        minute = Adw.SpinRow.new_with_range(0, 59, 1)
+        minute.set_title("Minute")
+        minute.set_value(now.minute)
+        g.add(hour)
+        g.add(minute)
+        ampm = None
+        if not h24:
+            ampm = Adw.ComboRow(title="Morning or afternoon", model=Gtk.StringList.new(["AM", "PM"]))
+            ampm.set_selected(1 if now.hour >= 12 else 0)
+            g.add(ampm)
+        box.append(g)
+        msg = Gtk.Label(wrap=True, xalign=0)
+        msg.add_css_class("error")
+        box.append(msg)
+        bar = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel = Gtk.Button(label="Cancel")
+        bt = Gtk.Button(label="Set")
+        bt.add_css_class("suggested-action")
+        bar.append(cancel)
+        bar.append(bt)
+        box.append(bar)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.calendar, d.hour, d.minute, d.ampm, d.message, d.ok_button = cal, hour, minute, ampm, msg, bt
+        cancel.connect("clicked", lambda *_: d.close())
+
+        def go(*_a):
+            day = cal.get_date()
+            h = int(hour.get_value())
+            if ampm is not None:
+                h = h % 12 + (12 if ampm.get_selected() == 1 else 0)
+            local = datetime(day.get_year(), day.get_month(), day.get_day_of_month(), h, int(minute.get_value()))
+            when = local.replace(tzinfo=tz) if tz else local.astimezone()
+            d.set_sensitive(False)
+            d.chosen = when
+
+            def back(err):
+                d.set_sensitive(True)
+                if err is not None:
+                    msg.set_text(clock_error(err))
+                    return
+                d.close()
+                on_done(when)
+            clock.run("SetTime", GLib.Variant("(xbb)", (int(when.timestamp() * 1_000_000), False, True)), back)
+        bt.connect("clicked", go)
+        d.present()
+        return d
+
     def p_datetime(win):
         page = Adw.PreferencesPage()
+        clock = Clock()
+        props = clock.props()
         g = group(page, "Date & time")
-        props = dict(l.split("=", 1) for l in sh("timedatectl", "show").splitlines() if "=" in l)
-        info(g, "Time zone", props.get("Timezone", "—"), "preferences-system-time-symbolic")
-        switch(win, g, "Set the time automatically", "From the internet, always exact",
-               props.get("NTP", "no") == "yes",
-               lambda on: done(ok("timedatectl", "set-ntp", "true" if on else "false", timeout=120), "Saved"))
-        zones = sh("timedatectl", "list-timezones").splitlines()
-        if zones:
-            choice(win, g, "Change time zone", "Asks for your password", [(z.replace("_", " "), z) for z in zones],
-                   props.get("Timezone", ""),
-                   lambda z: done(ok("timedatectl", "set-timezone", z, timeout=120), f"Time zone: {z}"))
+        if props is None:
+            info(g, "The clock service isn't running", "Times can't be changed here until it is — Get help in About & Help",
+                 "dialog-warning-symbolic")
+            return page
+
+        now_row = Adw.ActionRow(title="", subtitle="")
+        now_row.add_prefix(Gtk.Image.new_from_icon_name("preferences-system-time-symbolic"))
+        g.add(now_row)
+        auto = Adw.SwitchRow(title="Set the time automatically", subtitle="")
+        g.add(auto)
+        manual = Adw.ActionRow(title="Date and time", subtitle="")
+        set_btn = Gtk.Button(label="Set…", valign=Gtk.Align.CENTER)
+        set_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Set the date and time"])
+        manual.add_suffix(set_btn)
+        g.add(manual)
+        zone_row = Adw.ActionRow(title="Time zone", subtitle="")
+        zone_btn = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+        zone_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Change time zone"])
+        zone_row.add_suffix(zone_btn)
+        g.add(zone_row)
+        state = {"props": props, "busy": False}
+
+        def tick():
+            p = state["props"]
+            t = zone_now(p.get("Timezone", "")) or datetime.now().astimezone()
+            now_row.set_title(GLib.markup_escape_text(time_text(t)))
+            now_row.set_subtitle(GLib.markup_escape_text(t.strftime("%A, %B ") + str(t.day) + t.strftime(", %Y")))
+
+        def every_second():
+            if now_row.get_root() is None:          # the page was left
+                return False
+            tick()
+            return True
+
+        def fill():
+            p = state["props"]
+            can = bool(p.get("CanNTP", False))
+            on = bool(p.get("NTP", False))
+            if not state["busy"]:                   # while a change is asked for, the switch shows the wish
+                auto.handler_block(hid)
+                auto.set_active(on and can)
+                auto.handler_unblock(hid)
+            auto.set_sensitive(can and not state["busy"])
+            if not can:
+                auto.set_subtitle("No internet time service is installed, so set the time below")
+            elif on:
+                auto.set_subtitle("From the internet — in sync" if p.get("NTPSynchronized")
+                                  else "From the internet — waiting to get the exact time")
+            else:
+                auto.set_subtitle("Off — the time is set by hand below")
+            manual.set_sensitive(not (on and can) and not state["busy"])
+            manual.set_subtitle("Turn off Set the time automatically to set it yourself" if on and can
+                                else "Needs an administrator's password")
+            z = p.get("Timezone", "") or "UTC"
+            zone_row.set_subtitle(GLib.markup_escape_text(zone_label(z)))
+            zone_btn.set_sensitive(not state["busy"])
+            tick()
+
+        def reread():
+            if now_row.get_root() is None:          # the page was left: stop listening
+                clock.unwatch(sid)
+                return False
+            p = clock.props()
+            if p is not None:
+                state["props"] = p
+            fill()
+            return False
+
+        def changed(row, _p):
+            want = row.get_active()
+            state["busy"] = True
+            fill()
+
+            def back(err):
+                state["busy"] = False
+                reread()
+                if err is not None:
+                    win.toast(clock_error(err))
+                elif bool(state["props"].get("NTP")) == want:
+                    win.toast("The time is set automatically" if want else "Automatic time is off")
+                else:
+                    win.toast("That didn't change — try again, or Get help")
+            clock.run("SetNTP", GLib.Variant("(bb)", (want, True)), back)
+        hid = auto.connect("notify::active", changed)
+
+        def pick_zone(z):
+            if z == state["props"].get("Timezone"):
+                return
+            state["busy"] = True
+            fill()
+
+            def back(err):
+                state["busy"] = False
+                reread()
+                if err is not None:
+                    win.toast(clock_error(err))
+                elif state["props"].get("Timezone") == z:
+                    # nothing to reload: the bar's clock follows a new zone by itself
+                    # (measured with real waybar in tests/vm/datetime)
+                    win.toast(f"Time zone: {zone_city(z)}")
+                else:
+                    win.toast("That didn't change — try again, or Get help")
+            clock.run("SetTimezone", GLib.Variant("(sb)", (z, True)), back)
+
+        zone_btn.connect("clicked", lambda *_: zone_picker(win, clock, state["props"].get("Timezone", ""), pick_zone))
+
+        def manual_done(when):
+            reread()
+            win.toast(f"The time is set to {time_text(when)}")
+        set_btn.connect("clicked", lambda *_: time_setter(win, clock, state["props"].get("Timezone", ""), manual_done))
+
+        sid = 0
+        sid = clock.watch(lambda: GLib.idle_add(reread))
+        fill()
+        GLib.timeout_add_seconds(1, every_second)
+
+        gf = group(page, "Format")
+        sample = datetime.now().replace(hour=14, minute=5)
+        switch(win, gf, "24-hour time", f"{time_text(sample, True)} rather than {time_text(sample, False)}"
+               " — on the top bar, the lock screen and here",
+               clock_24h(), lambda on: (tb("clock_24h", "on" if on else "off"), GLib.idle_add(fill))[0])
+
         g2 = group(page, "Timetable & reminders", "Your classes for the week, with a note before each one")
         nxt = sh("prime-timetable", "--next")
         info(g2, "Next today", nxt or "No more classes today")

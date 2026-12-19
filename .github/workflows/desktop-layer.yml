@@ -112,6 +112,10 @@ jobs:
         run: |
           sudo apt-get install -y sway sway-notification-center grim >/dev/null 2>&1 || true
           bash tests/check-settings-notifications.sh
+      - name: Settings Users & Accounts (add, roles, passwords, remove, last administrator, refused and closed prompts)
+        run: bash tests/check-settings-accounts.sh
+      - name: Settings Apps (default apps by file type, login items through systemd's autostart, missing apps)
+        run: bash tests/check-settings-apps.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

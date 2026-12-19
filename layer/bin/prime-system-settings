@@ -24,6 +24,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -135,6 +136,108 @@ def launch(*args):
                          stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         pass
+
+
+# What "default app" means, kind by kind: the first type is the one read back and
+# shown; every type in the list is set together, so a browser opens links and pages.
+DEFAULT_KINDS = (
+    ("Web browser", ("x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml")),
+    ("Email", ("x-scheme-handler/mailto",)),
+    ("Files", ("inode/directory",)),
+    ("Text files", ("text/plain",)),
+    ("Pictures", ("image/png", "image/jpeg", "image/gif", "image/webp")),
+    ("Music", ("audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav")),
+    ("Videos", ("video/mp4", "video/x-matroska", "video/webm")),
+    ("PDFs", ("application/pdf",)),
+)
+LOGIN_MARK = "X-Prime-Login-Item"
+
+
+def desktop_app(app_id: str):
+    """The installed app with this desktop id, or None. PyGObject raises instead
+    of returning None when the app is missing, which would take a page down."""
+    from gi.repository import Gio
+    try:
+        return Gio.DesktopAppInfo.new(app_id) if app_id else None
+    except TypeError:
+        return None
+
+
+def config_home() -> str:
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+
+
+def mimeapps_default(mime: str) -> str:
+    """The desktop id the user's mimeapps.list names for a type, even if that app
+    is gone — Gio quietly skips a missing one, which is exactly what has to be shown."""
+    text = read(os.path.join(config_home(), "mimeapps.list"))
+    section = re.search(r"^\[Default Applications\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    if not section:
+        return ""
+    m = re.search(rf"^{re.escape(mime)}=([^;\n]*)", section.group(1), re.M)
+    return m.group(1).strip() if m else ""
+
+
+def autostart_dir() -> str:
+    return os.path.join(config_home(), "autostart")
+
+
+def login_items() -> list:
+    """The apps in ~/.config/autostart, as the session's autostart reads them."""
+    out = []
+    d = autostart_dir()
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not f.endswith(".desktop"):
+            continue
+        path = os.path.join(d, f)
+        text = read(path)
+        if "hidden by Prime" in text:
+            continue
+        get = lambda k: (re.search(rf"^{k}=(.*)$", text, re.M) or [None, ""])[1].strip()
+        exe = get("TryExec") or (shlex.split(get("Exec"))[0] if get("Exec") else "")
+        missing = bool(exe) and not (shutil.which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK)))
+        out.append({"id": f, "path": path, "name": get("Name") or f[:-8], "on": get("Hidden").lower() != "true",
+                    "missing": missing, "ours": get(LOGIN_MARK).lower() == "true"})
+    return out
+
+
+def write_atomic(path: str, text: str):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f_out:
+            f_out.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def login_item_add(app_path: str) -> str:
+    """Copy an app's launcher into autostart so it opens at login. Returns the id."""
+    text = read(app_path)
+    head = re.split(r"^\[Desktop Action ", text, flags=re.M)[0].rstrip("\n")
+    head = re.sub(r"^(Hidden|NoDisplay|Actions|X-GNOME-Autostart-enabled|" + LOGIN_MARK + r")=.*\n?", "",
+                  head + "\n", flags=re.M).rstrip("\n")
+    target = os.path.join(autostart_dir(), os.path.basename(app_path))
+    write_atomic(target, head + f"\n{LOGIN_MARK}=true\n")
+    return os.path.basename(app_path)
+
+
+def login_item_set(path: str, on: bool):
+    t = re.sub(r"^Hidden=.*\n?", "", read(path), flags=re.M).rstrip("\n")
+    write_atomic(path, t + ("\n" if on else "\nHidden=true\n"))
+
+
+def account_blockers(u, people, signed_in, me):
+    """Why a person can't be demoted or removed: (demote, remove), None when allowed."""
+    admins = [p for p in people if p["admin"] and not p["locked"]]
+    last_admin = u["admin"] and len(admins) <= 1
+    demote = "the only administrator — make someone else one first" if last_admin else None
+    remove = ("you can't remove the account you're using" if u["name"] == me else
+              "signed in right now — they need to sign out first" if u["name"] in signed_in else
+              "the only administrator — make someone else one first" if last_admin else None)
+    return demote, remove
 
 
 def toolbox(tool: str, args: dict) -> tuple:
@@ -1010,6 +1113,13 @@ ROW_TARGETS = {
                                                         "headphones", "speaker")},
     # The hour rows and the per-app rows only exist once there is something to
     # show, so the words for them live on rows that are always there.
+    "accounts": {"Change your password": ("password", "my password"),
+                 # Search lands on the always-present row next to everyone else, so
+                 # "remove user" and the like find the list whoever is on it.
+                 "Add someone": ("add user", "add account", "new user", "new account", "create account",
+                                 "family member", "add a person", "users", "other people", "remove user",
+                                 "delete user", "make admin", "administrator", "reset password",
+                                 "standard account")},
     "notifications": {"Do not disturb": ("dnd", "silence notifications"),
                       "Focus": ("focus mode", "only important notifications", "allow notifications from"),
                       "Quiet hours": ("notification schedule", "quiet time", "do not disturb schedule",
@@ -1025,7 +1135,13 @@ ROW_TARGETS = {
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
     "security": {"Firewall": (), "Get a file back": ("file history",)},
     "datetime": {"Change time zone": ("timezone",), "Set the time automatically": ("ntp",)},
-    "apps": {"Change the default apps": ("default apps",), "App Store": ()},
+    "apps": {"Web browser": ("default apps", "default browser", "browser"),
+             "Email": ("mail app", "default email"),
+             "PDFs": ("pdf viewer", "open pdf"),
+             "Add an app": ("login items", "startup apps", "open at login", "start with the computer",
+                            "autostart"),
+             "Installed apps": ("all apps", "app list"),
+             "App Store": ()},
 }
 
 
@@ -1528,16 +1644,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         # row given escaped text must be told to parse it.
         r = Adw.ComboRow(title=GLib.markup_escape_text(title),
                          subtitle=GLib.markup_escape_text(subtitle or ""), use_markup=True)
-        r.set_model(Gtk.StringList.new([lab for lab, _ in options]))
         values = [v for _, v in options]
-        if current in values:
-            r.set_selected(values.index(current))
-        else:
-            r.set_selected(Gtk.INVALID_LIST_POSITION)
+        labels = [lab for lab, _ in options]
+        # GTK can't show "nothing chosen": asked for no selection, it selects the
+        # first item, so a value that isn't one of the options used to show up as
+        # the first option — and picking that option then did nothing. A "Choose…"
+        # placeholder says what is really true, and picking it changes nothing.
+        unset = object()
+        if current not in values:
+            values, labels = [unset] + values, ["Choose…"] + labels
+        r.set_model(Gtk.StringList.new(labels))
+        r.set_selected(values.index(current) if current in values else 0)
 
         def changed(row, _p):
             i = row.get_selected()
-            if 0 <= i < len(values):
+            if 0 <= i < len(values) and values[i] is not unset:
                 _ok, msg = on_change(values[i])
                 if msg:
                     win.toast(msg)
@@ -3670,45 +3791,178 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     pack_group(page, sec, "Ask Prime")
         return page
 
+    def app_icon(info, size=24):
+        icon = info.get_icon() if info else None
+        img = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
+        img.set_pixel_size(size)
+        return img
+
+    def apps_for(mime):
+        seen, out = set(), []
+        for a in Gio.AppInfo.get_all_for_type(mime):
+            if a.get_id() and a.get_id() not in seen and a.should_show():
+                seen.add(a.get_id())
+                out.append(a)
+        return sorted(out, key=lambda a: a.get_display_name().casefold())
+
+    def set_default(app_id, mimes):
+        a = desktop_app(app_id)
+        if a is None:
+            return False, "That app isn't installed any more"
+        try:
+            for m in mimes:
+                a.set_as_default_for_type(m)
+        except GLib.Error as e:
+            return False, "Couldn't save that — " + e.message[:80]
+        # Read it back the way any app will ask.
+        now = Gio.AppInfo.get_default_for_type(mimes[0], False)
+        return done(now is not None and now.get_id() == app_id, f"{a.get_display_name()} opens these now")
+
+    def login_item_picker(win):
+        """Choose an installed app to open at login."""
+        d = Adw.Window(transient_for=win, modal=True, title="Open an app at login")
+        d.set_default_size(440, 560)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        entry = Gtk.SearchEntry(placeholder_text="Find an app", margin_start=12, margin_end=12, margin_top=6)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb.add_css_class("boxed-list")
+        have = {i["id"] for i in login_items()}
+        apps = sorted((a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id() not in have
+                       and isinstance(a, Gio.DesktopAppInfo) and a.get_filename()),
+                      key=lambda a: a.get_display_name().casefold())
+        for a in apps:
+            r = Adw.ActionRow(title=GLib.markup_escape_text(a.get_display_name()), activatable=True)
+            r.add_prefix(app_icon(a, 32))
+            r.app = a
+
+            def pick(_r, a=a):
+                try:
+                    login_item_add(a.get_filename())
+                except OSError:
+                    win.toast("Couldn't add that")
+                    return
+                win.toast(f"{a.get_display_name()} opens at login from now on")
+                d.close()
+                win.show("apps")
+            r.connect("activated", pick)
+            lb.append(r)
+        lb.set_filter_func(lambda row: entry.get_text().casefold() in row.app.get_display_name().casefold())
+        entry.connect("search-changed", lambda *_: lb.invalidate_filter())
+        sc = Gtk.ScrolledWindow(vexpand=True, child=Adw.Clamp(child=lb, margin_top=12, margin_bottom=12,
+                                                              margin_start=12, margin_end=12))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(entry)
+        box.append(sc)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.search, d.list = entry, lb
+        d.present()
+        return d
+
     def p_apps(win):
         page = Adw.PreferencesPage()
         g = group(page, "Getting apps")
         opener(g, "App Store", "Install apps with a click", ["gnome-software"])
         opener(g, "Packs and add-ons", "Gaming, coding, creating, studying, the AI assistant", ["prime-addon", "pick"], "Choose")
         opener(g, "Make a website into an app", "WhatsApp, YouTube, Gmail… in their own windows", ["prime-webapp"], "Make")
-        g2 = group(page, "Default apps")
-        br = sh("xdg-settings", "get", "default-web-browser").removesuffix(".desktop")
-        fm = sh("xdg-mime", "query", "default", "inode/directory").removesuffix(".desktop")
-        info(g2, "Web browser", br or "not set")
-        info(g2, "File manager", fm or "not set")
-        opener(g2, "Change the default apps", "", ["prime-default-apps"], "Change")
-        g3 = group(page, "Start with the computer", "Apps that open by themselves when you log in")
-        auto = os.path.join(HOME, ".config/autostart")
-        entries = sorted(f for f in os.listdir(auto) if f.endswith(".desktop")) if os.path.isdir(auto) else []
-        shown = 0
-        for f in entries:
-            path = os.path.join(auto, f)
-            text = read(path)
-            if "hidden by Prime" in text:
-                continue
-            name = (re.search(r"^Name=(.*)$", text, re.M) or [None, f[:-8]])[1]
-            hidden = re.search(r"^Hidden=true", text, re.M) is not None
 
-            def flip(on, path=path):
-                t = read(path)
-                t = re.sub(r"^Hidden=.*\n?", "", t, flags=re.M).rstrip("\n") + ("\n" if on else "\nHidden=true\n")
+        g2 = group(page, "Default apps", "What opens each kind of thing")
+        for label, mimes in DEFAULT_KINDS:
+            choices = apps_for(mimes[0])
+            named = mimeapps_default(mimes[0])
+            now = Gio.AppInfo.get_default_for_type(mimes[0], False)
+            gone = bool(named) and desktop_app(named) is None
+            if not choices:
+                info(g2, label, "No app for these is installed — the App Store has some")
+                continue
+            sub = "The app it used was removed — choose another" if gone else ""
+            options = [(a.get_display_name(), a.get_id()) for a in choices]
+            current = "" if gone else (now.get_id() if now else "")
+            choice(win, g2, label, sub, options, current, lambda v, mimes=mimes: set_default(v, mimes))
+
+        terms = sorted((a for a in Gio.AppInfo.get_all() if isinstance(a, Gio.DesktopAppInfo) and a.should_show()
+                        and "TerminalEmulator" in (a.get_categories() or "").split(";")),
+                       key=lambda a: a.get_display_name().casefold())
+        if terms:
+            tl = os.path.join(config_home(), "xdg-terminals.list")
+            first = next((ln.strip() for ln in read(tl).splitlines() if ln.strip() and not ln.startswith("#")), "")
+
+            def set_terminal(app_id):
+                rest = [ln for ln in read(tl).splitlines() if ln.strip() and ln.strip() != app_id]
                 try:
-                    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=os.path.dirname(path))
-                    with os.fdopen(fd, "w", encoding="utf-8") as f_out:
-                        f_out.write(t)
-                    os.replace(tmp, path)
-                    return True, "Saved — it applies from your next login"
+                    write_atomic(tl, "\n".join([app_id] + rest) + "\n")
                 except OSError:
-                    return False, "Couldn't change that file"
-            switch(win, g3, name, f, not hidden, flip)
-            shown += 1
-        if not shown:
-            info(g3, "Nothing extra starts with the computer", "Apps you set to start by themselves show up here")
+                    return False, "Couldn't save that"
+                return done(read(tl).splitlines()[0] == app_id, "Terminal changed")
+            choice(win, g2, "Terminal", "", [(a.get_display_name(), a.get_id()) for a in terms], first, set_terminal)
+
+        g3 = group(page, "Open at login", "Apps that open by themselves when you sign in")
+        items = login_items()
+        for it in items:
+            sub = ("Won't open — the app isn't installed any more" if it["missing"] else
+                   "Opens when you sign in" if it["on"] else "Off — stays closed when you sign in")
+            if it["missing"]:
+                # Nothing to switch on, but removing it is exactly what's wanted.
+                r = Adw.ActionRow(title=GLib.markup_escape_text(it["name"]), subtitle=GLib.markup_escape_text(sub))
+            else:
+                r = Adw.SwitchRow(title=GLib.markup_escape_text(it["name"]), subtitle=GLib.markup_escape_text(sub))
+                r.set_active(it["on"])
+
+                def flip(row, _p, it=it):
+                    try:
+                        login_item_set(it["path"], row.get_active())
+                    except OSError:
+                        win.toast("Couldn't change that")
+                        return
+                    win.toast(f"{it['name']} {'opens' if row.get_active() else 'stays closed'} at your next sign-in")
+                r.connect("notify::active", flip)
+            rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remove")
+            rm.add_css_class("flat")
+            rm.update_property([Gtk.AccessibleProperty.LABEL], [f"Stop {it['name']} opening at login"])
+
+            def remove(_b, it=it):
+                try:
+                    os.unlink(it["path"])
+                except OSError:
+                    win.toast("Couldn't remove that")
+                    return
+                win.toast(f"{it['name']} won't open at login")
+                win.show("apps")
+            rm.connect("clicked", remove)
+            r.add_suffix(rm)
+            g3.add(r)
+        if not items:
+            info(g3, "Nothing extra opens at login", "Add an app below to have it ready when you sign in")
+        ar = Adw.ActionRow(title="Add an app", subtitle="Choose one to open every time you sign in")
+        ab = Gtk.Button(label="Add…", valign=Gtk.Align.CENTER)
+        ab.update_property([Gtk.AccessibleProperty.LABEL], ["Add an app to open at login"])
+        ab.connect("clicked", lambda *_: login_item_picker(win))
+        ar.add_suffix(ab)
+        ar.set_activatable_widget(ab)
+        group(page, "").add(ar)
+
+        installed = sorted((a for a in Gio.AppInfo.get_all() if a.should_show()),
+                           key=lambda a: a.get_display_name().casefold())
+        g4 = group(page, "")
+        exp = Adw.ExpanderRow(title="Installed apps", subtitle=f"{len(installed)} apps")
+        for a in installed:
+            r = Adw.ActionRow(title=GLib.markup_escape_text(a.get_display_name()),
+                              subtitle=GLib.markup_escape_text(a.get_description() or ""))
+            r.set_subtitle_lines(1)
+            r.add_prefix(app_icon(a))
+            b = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+            b.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {a.get_display_name()}"])
+
+            def open_app(_b, a=a):
+                try:
+                    a.launch([], None)
+                except GLib.Error:
+                    win.toast(f"{a.get_display_name()} didn't open")
+            b.connect("clicked", open_app)
+            r.add_suffix(b)
+            exp.add_row(r)
+        g4.add(exp)
         for sec in registry():               # Coding, Creating, Studying… (Gaming and AI have their own pages)
             if sec.get("id") not in CORE_SECTIONS | {"gaming", "prime"}:
                 pack_group(page, sec)
@@ -3967,24 +4221,389 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g, "Keyboard layouts", "", ["prime-keyboard"], "Change")
         return page
 
+    ACCOUNTS = "org.freedesktop.Accounts"
+    USER_IFACE = "org.freedesktop.Accounts.User"
+    ACCOUNT_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+    def account_error(e) -> tuple:
+        """(kind, plain words) for an AccountsService failure. A refused or
+        cancelled password prompt both arrive as PermissionDenied; the message
+        tells them apart."""
+        name = (Gio.DBusError.get_remote_error(e) or "") if isinstance(e, GLib.Error) else ""
+        msg = (e.message if isinstance(e, GLib.Error) else str(e)) or ""
+        short = name.rsplit(".", 1)[-1]
+        low = msg.lower()
+        if short in ("PermissionDenied", "NotAuthorized", "AccessDenied") or "not authorized" in low:
+            if "dismiss" in low or "cancel" in low:
+                return "cancelled", "Nothing changed — the password prompt was closed"
+            return "denied", "Nothing changed — this account isn't allowed to manage people"
+        if short == "UserExists":
+            return "exists", "That account name is already taken"
+        if short == "UserDoesNotExist":
+            return "gone", "That account no longer exists"
+        if isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+            return "timeout", "Nothing changed — it took too long"
+        return "failed", "Nothing changed — " + (msg.split(":", 2)[-1].strip()[:120] or "it didn't work")
+
+    def crypt_password(password: str) -> str:
+        """A SHA-512 crypt hash, as AccountsService expects. The password goes to
+        openssl on stdin, never on a command line."""
+        try:
+            r = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password + "\n",
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        out = r.stdout.strip()
+        return out if r.returncode == 0 and out.startswith("$6$") else ""
+
+    class Accounts:
+        """The people on this computer, through AccountsService. Changes are asked
+        for with interactive authorization, so polkit shows its password prompt;
+        every result is read back from the service before it is reported."""
+
+        def __init__(self):
+            kind = Gio.BusType.SESSION if os.environ.get("PRIME_ACCOUNTS_BUS") == "session" else Gio.BusType.SYSTEM
+            try:
+                self.bus = Gio.bus_get_sync(kind, None)
+            except GLib.Error:
+                self.bus = None
+
+        def call(self, path, iface, method, args=None, reply=None, timeout=8000):
+            r = self.bus.call_sync(ACCOUNTS, path, iface, method, args,
+                                   GLib.VariantType(reply) if reply else None,
+                                   Gio.DBusCallFlags.NONE, timeout, None)
+            return r.unpack() if r is not None else None
+
+        def user(self, path):
+            (props,) = self.call(path, "org.freedesktop.DBus.Properties", "GetAll",
+                                 GLib.Variant("(s)", (USER_IFACE,)), "(a{sv})")
+            return {"path": path, "name": props.get("UserName", ""), "real": props.get("RealName", ""),
+                    "admin": int(props.get("AccountType", 0)) == 1, "uid": int(props.get("Uid", 0)),
+                    "system": bool(props.get("SystemAccount", False)), "local": bool(props.get("LocalAccount", True)),
+                    "locked": bool(props.get("Locked", False))}
+
+        def users(self):
+            """None if the service isn't there; else every person, yourself first."""
+            if self.bus is None:
+                return None
+            try:
+                (paths,) = self.call("/org/freedesktop/Accounts", ACCOUNTS, "ListCachedUsers", None, "(ao)")
+                me = os.environ.get("USER") or os.path.basename(HOME)
+                try:
+                    (mine,) = self.call("/org/freedesktop/Accounts", ACCOUNTS, "FindUserByName",
+                                        GLib.Variant("(s)", (me,)), "(o)")
+                    paths = [mine] + [p for p in paths if p != mine]
+                except GLib.Error:
+                    pass
+                people = [self.user(p) for p in paths]
+            except GLib.Error:
+                return None
+            return [u for u in people if not u["system"] and u["name"]]
+
+        def signed_in(self) -> set:
+            """Account names with a session open right now, from logind."""
+            try:
+                r = self.bus.call_sync("org.freedesktop.login1", "/org/freedesktop/login1",
+                                       "org.freedesktop.login1.Manager", "ListUsers", None,
+                                       GLib.VariantType("(a(uso))"), Gio.DBusCallFlags.NONE, 4000, None)
+                return {name for _uid, name, _p in r.unpack()[0]}
+            except GLib.Error:
+                return {os.environ.get("USER") or os.path.basename(HOME)}
+
+        def run(self, path, iface, method, args, done, reply=None):
+            """Make a change. polkit may ask for a password, so allow a long wait."""
+            def back(bus, res):
+                try:
+                    r = bus.call_finish(res)
+                    done(None, r.unpack() if r is not None else None)
+                except GLib.Error as e:
+                    done(e, None)
+            self.bus.call(ACCOUNTS, path, iface, method, args, GLib.VariantType(reply) if reply else None,
+                          Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 180000, None, back)
+
+    def account_form(win, title, intro, button, fields, admin_switch, check, on_ok):
+        """A window that stays open until the details are right. fields =
+        [(key, label, is_password)]; check(values) → problem or None."""
+        d = Adw.Window(transient_for=win, modal=True, title=title)
+        d.set_default_size(440, -1)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        pg = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(description=GLib.markup_escape_text(intro))
+        rows = {}
+        for key, lab, pw in fields:
+            rows[key] = Adw.PasswordEntryRow(title=lab) if pw else Adw.EntryRow(title=lab)
+            g.add(rows[key])
+        sw = None
+        if admin_switch:
+            sw = Adw.SwitchRow(title="Administrator", subtitle="Can install apps, change any setting and add people")
+            g.add(sw)
+        pg.add(g)
+        msg = Gtk.Label(wrap=True, xalign=0, margin_start=16, margin_end=16)
+        msg.add_css_class("error")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(pg)
+        box.append(msg)
+        bar = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_end=16, margin_bottom=16, margin_top=8)
+        cancel = Gtk.Button(label="Cancel")
+        bt = Gtk.Button(label=button)
+        bt.add_css_class("suggested-action")
+        bar.append(cancel)
+        bar.append(bt)
+        box.append(bar)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.rows, d.admin, d.message, d.ok_button = rows, sw, msg, bt
+        cancel.connect("clicked", lambda *_: d.close())
+
+        def go(*_a):
+            values = {k: r.get_text() for k, r in rows.items()}
+            problem = check(values)
+            if problem:
+                msg.set_text(problem)
+                return
+            msg.set_text("")
+            d.set_sensitive(False)
+            on_ok(values, bool(sw and sw.get_active()), d)
+        bt.connect("clicked", go)
+        list(rows.values())[-1].connect("entry-activated", go)
+        d.present()
+        return d
+
+    def password_problem(values):
+        pw, again = values.get("password", ""), values.get("again", "")
+        if len(pw) < 6:
+            return "The password needs at least 6 characters."
+        if pw != again:
+            return "The two passwords aren't the same — type them again."
+        return None
+
+    def account_add(win, acc):
+        taken = {u["name"] for u in (acc.users() or [])}
+
+        def check(v):
+            name = v["name"].strip()
+            if not v["real"].strip():
+                return "Type the person's name."
+            if not ACCOUNT_NAME.match(name):
+                return "The account name is lowercase letters, numbers, - or _, starting with a letter."
+            if name in taken or name in ("root",):
+                return "That account name is already taken."
+            return password_problem(v)
+
+        def create(v, admin, d):
+            name, real = v["name"].strip(), v["real"].strip()
+            hashed = crypt_password(v["password"])
+            if not hashed:
+                d.set_sensitive(True)
+                d.message.set_text("The password couldn't be prepared — nothing was created.")
+                return
+
+            def made(err, res):
+                if err is not None:
+                    kind, words = account_error(err)
+                    d.set_sensitive(True)
+                    d.message.set_text(words)
+                    return
+                path = res[0]
+
+                def passworded(err2, _res):
+                    if err2 is not None:
+                        win.toast(f"{real} was added, but the password wasn't set — "
+                                  f"{account_error(err2)[1].lower()}")
+                    else:
+                        win.toast(f"{real} can now sign in")
+                    d.close()
+                    win.show("accounts")
+                acc.run(path, USER_IFACE, "SetPassword", GLib.Variant("(ss)", (hashed, "")), passworded)
+            acc.run("/org/freedesktop/Accounts", ACCOUNTS, "CreateUser",
+                    GLib.Variant("(ssi)", (name, real, 1 if admin else 0)), made, "(o)")
+
+        d = account_form(win, "Add someone", "They get their own sign-in, files and settings.", "Add",
+                         [("real", "Full name", False), ("name", "Account name", False),
+                          ("password", "Password", True), ("again", "Password again", True)],
+                         True, check, create)
+
+        # Suggest an account name from the full name until it is typed by hand.
+        state = {"auto": True}
+
+        def suggest(row, *_a):
+            if state["auto"]:
+                s = re.sub(r"[^a-z0-9]", "", row.get_text().strip().split(" ")[0].lower())
+                s = s if s and s[0].isalpha() else ""
+                state["setting"] = True
+                d.rows["name"].set_text(s[:32])
+                state["setting"] = False
+
+        def typed(*_a):
+            if not state.get("setting"):
+                state["auto"] = False
+        d.rows["real"].connect("changed", suggest)
+        d.rows["name"].connect("changed", typed)
+        return d
+
+    def account_set_password(win, acc, u):
+        who = u["real"] or u["name"]
+
+        def save(v, _admin, d):
+            hashed = crypt_password(v["password"])
+            if not hashed:
+                d.set_sensitive(True)
+                d.message.set_text("The password couldn't be prepared — nothing changed.")
+                return
+
+            def done_(err, _res):
+                if err is not None:
+                    d.set_sensitive(True)
+                    d.message.set_text(account_error(err)[1])
+                    return
+                win.toast(f"{who}'s password changed")
+                d.close()
+            acc.run(u["path"], USER_IFACE, "SetPassword", GLib.Variant("(ss)", (hashed, "")), done_)
+
+        return account_form(win, f"New password for {who}",
+                            "They use it next time they sign in. Their saved passwords for websites and "
+                            "Wi-Fi stay locked to the old one.", "Change",
+                            [("password", "New password", True), ("again", "New password again", True)],
+                            False, password_problem, save)
+
+    def account_set_admin(win, acc, u, on, row, hid):
+        def done_(err, _res):
+            try:
+                really = acc.user(u["path"])["admin"]
+            except GLib.Error:
+                really = not on
+            if err is not None or really != on:
+                row.handler_block(hid)
+                row.set_active(really)
+                row.handler_unblock(hid)
+                win.toast(account_error(err)[1] if err is not None else "That didn't take effect")
+                return
+            who = u["real"] or u["name"]
+            win.toast(f"{who} is now {'an administrator' if on else 'a standard account'}")
+            GLib.idle_add(lambda: bool(win.show("accounts")) and False)
+        acc.run(u["path"], USER_IFACE, "SetAccountType", GLib.Variant("(i)", (1 if on else 0,)), done_)
+
+    def account_remove(win, acc, u):
+        who = u["real"] or u["name"]
+        d = Adw.AlertDialog(heading=f"Remove {who}?",
+                            body=f"{who} won't be able to sign in any more. You can keep their files in "
+                                 f"/home/{u['name']}, or delete them too.")
+        d.add_response("cancel", "Cancel")
+        d.add_response("keep", "Keep their files")
+        d.add_response("delete", "Delete their files")
+        d.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_default_response("cancel")
+        d.set_close_response("cancel")
+
+        def chosen(_d, resp):
+            if resp not in ("keep", "delete"):
+                return
+
+            def done_(err, _res):
+                if err is not None:
+                    win.toast(account_error(err)[1])
+                else:
+                    gone = not any(p["name"] == u["name"] for p in (acc.users() or []))
+                    win.toast(f"{who} was removed" if gone else "That didn't take effect")
+                win.show("accounts")
+            acc.run("/org/freedesktop/Accounts", ACCOUNTS, "DeleteUser",
+                    GLib.Variant("(xb)", (u["uid"], resp == "delete")), done_)
+        d.connect("response", chosen)
+        d.present(win)
+        return d
+
     def p_accounts(win):
         page = Adw.PreferencesPage()
+        acc = getattr(win, "accounts", None) or Accounts()
+        win.accounts = acc
+        me = os.environ.get("USER") or os.path.basename(HOME)
+        people = acc.users()
+        signed_in = acc.signed_in() if people is not None else {me}
+        mine = next((u for u in people or [] if u["name"] == me), None)
+
         g = group(page, "You")
         name = ""
         m = re.search(r'^name:\s*"?([^"\n]*)"?', read(os.path.join(CFG, "identity.yaml")), re.M)
         if m:
             name = m.group(1).strip()
-        info(g, "Name", name or os.environ.get("USER", ""), "avatar-default-symbolic")
-        info(g, "Account", os.environ.get("USER", "") or os.path.basename(HOME))
-        opener(g, "Set up my computer again", "Your name, look, packs and updates — the Welcome app", ["prime-welcome"], "Open")
-        g2 = group(page, "Password")
-        r = Adw.ActionRow(title="Change your password", subtitle="The one you log in and unlock with")
+        info(g, "Name", name or (mine or {}).get("real") or me)
+        role = ""
+        if mine is not None:
+            role = " · Administrator" if mine["admin"] else " · Standard"
+        info(g, "Account", me + role)
+        r = Adw.ActionRow(title="Change your password", subtitle="The one you sign in and unlock with")
         b = Gtk.Button(label="Change", valign=Gtk.Align.CENTER)
         b.update_property([Gtk.AccessibleProperty.LABEL], ["Change your password"])
         b.connect("clicked", lambda *_: password_dialog(win))
         r.add_suffix(b)
         r.set_activatable_widget(b)
-        g2.add(r)
+        g.add(r)
+        opener(g, "Set up my computer again", "Your name, look, packs and updates — the Welcome app",
+               ["prime-welcome"], "Open")
+
+        g2 = group(page, "Other people", "Each person has their own sign-in, files and settings")
+        if people is None:
+            info(g2, "People can't be managed here right now",
+                 "The accounts service isn't answering", "dialog-warning-symbolic")
+            return page
+        others = [u for u in people if u["name"] != me]
+        is_admin = bool(mine and mine["admin"])
+        for u in others:
+            who = u["real"] or u["name"]
+            bits = ["Administrator" if u["admin"] else "Standard", u["name"]]
+            if u["name"] in signed_in:
+                bits.append("signed in")
+            if u["locked"]:
+                bits.append("can't sign in")
+            exp = Adw.ExpanderRow(title=GLib.markup_escape_text(who), subtitle=GLib.markup_escape_text(" · ".join(bits)))
+            exp.add_prefix(Gtk.Image.new_from_icon_name("avatar-default-symbolic"))
+            demote, remove = account_blockers(u, people, signed_in, me)
+
+            sw = Adw.SwitchRow(title="Administrator",
+                               subtitle=GLib.markup_escape_text(
+                                   demote[0].upper() + demote[1:] if demote else
+                                   "Can install apps, change any setting and add people"))
+            sw.set_active(u["admin"])
+            sw.set_sensitive(not demote)
+            hid = sw.connect("notify::active", lambda row, _p, u=u: account_set_admin(win, acc, u, row.get_active(), row, row.hid))
+            sw.hid = hid
+            exp.add_row(sw)
+
+            pr = Adw.ActionRow(title="Password", subtitle="Set a new one, for when it's forgotten")
+            pb = Gtk.Button(label="Set…", valign=Gtk.Align.CENTER)
+            pb.update_property([Gtk.AccessibleProperty.LABEL], [f"Set a new password for {who}"])
+            pb.connect("clicked", lambda *_a, u=u: account_set_password(win, acc, u))
+            pr.add_suffix(pb)
+            pr.set_activatable_widget(pb)
+            exp.add_row(pr)
+
+            rr = Adw.ActionRow(title="Remove this account",
+                               subtitle=GLib.markup_escape_text(remove[0].upper() + remove[1:] if remove else
+                                                                "Choose whether to keep their files"))
+            rb = Gtk.Button(label="Remove…", valign=Gtk.Align.CENTER)
+            rb.add_css_class("destructive-action")
+            rb.update_property([Gtk.AccessibleProperty.LABEL], [f"Remove {who}"])
+            rb.set_sensitive(not remove)
+            rb.connect("clicked", lambda *_a, u=u: account_remove(win, acc, u))
+            rr.add_suffix(rb)
+            rr.set_activatable_widget(rb)
+            exp.add_row(rr)
+            g2.add(exp)
+        if not others:
+            info(g2, "Nobody else yet", "Add someone so they get their own sign-in")
+        # A standard account can still do all of this: polkit asks for an
+        # administrator's password, the way the lock in macOS does.
+        ar = Adw.ActionRow(title="Add someone",
+                           subtitle="A new sign-in with its own files" if is_admin else
+                           "Needs an administrator's password")
+        ab = Gtk.Button(label="Add…", valign=Gtk.Align.CENTER)
+        ab.update_property([Gtk.AccessibleProperty.LABEL], ["Add someone"])
+        ab.connect("clicked", lambda *_a: account_add(win, acc))
+        ar.add_suffix(ab)
+        ar.set_activatable_widget(ab)
+        # Its own group, so it never reads as one of the last person's options.
+        group(page, "").add(ar)
         return page
 
     def password_dialog(win):

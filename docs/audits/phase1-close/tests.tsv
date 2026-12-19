@@ -79,3 +79,5 @@ phase2-gate	tests/check-settings-sound.sh	12
 phase2-gate	tests/check-row-text.py	30
 phase2-gate	tests/check-settings-display.sh	27
 phase2-gate	tests/check-settings-notifications.sh	27
+phase2-gate	tests/check-settings-accounts.sh	28
+phase2-gate	tests/check-settings-apps.sh	23

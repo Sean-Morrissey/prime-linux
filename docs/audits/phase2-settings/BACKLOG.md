@@ -21,6 +21,9 @@ sunset/location scheduling.
 | D6 | Quiet hours vs. do not disturb set by hand | The schedule acts only when its own answer changes: a hand-off during quiet hours stays off, a hand-on outside them is left alone, and turning quiet hours off ends only the quiet it started | Never fight the person at the keyboard |
 | D7 | Do not disturb when the notification service is down | The switch is hidden and the page says notifications aren't running, with a **Start** button; Focus, quiet hours and per-app choices stay editable because they are config | No dead switches |
 | D8 | Schedule granularity | Whole hours, as the update window already uses | Consistency; half-hours on request |
+| D9 | Standard accounts on Users & Accounts | Controls stay usable; polkit asks for an administrator's password (macOS-style), rather than greying everything out | Lets a family member's account fix things with a parent present |
+| D10 | Removing a person | Ask each time: keep their files or delete them | Mac asks too; no silent data loss |
+| D11 | Uninstalling apps | Not on the Apps page; it belongs to the app-store sweep | One place to install and remove |
 
 ## Clean-up
 

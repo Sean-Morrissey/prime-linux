@@ -168,7 +168,7 @@ def audit(win):
         ("sleep timer", "power", "Sleep after"),
         ("mouse speed", "mouse", "Pointer speed"),
         ("blur", "appearance", "Frosted blur"),
-        ("default apps", "apps", "Change the default apps"),
+        ("default apps", "apps", "Web browser"),
     ):
         win.search.set_text(query)
         win.update_search()

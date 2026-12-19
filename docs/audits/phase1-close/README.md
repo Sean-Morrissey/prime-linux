@@ -13,6 +13,7 @@ December 19, 2026 UTC · December 18 in Detroit
 - **ProBook input.** The driver aborted while tracking taps. Sean confirmed pointer movement, button clicks and two-finger scrolling after disabling taps, and a light tap did nothing. The saved change is reversible from Mouse & Touchpad on the installed rc.2. The backup is in ~/.config-backups/probook-touchpad-SaIGir6D/ on the laptop. The rc.5 guard matched the real laptop in an isolated check. It prevents Prime from enabling taps at login, reset or through Settings on the HP ProBook 450 G3 with the Synaptics pad and libinput 1.33.1-1.1. This avoids the failing path. The upstream driver is unchanged and the original input sequence was not reproduced.
 
 The same stock VM then [upgraded to signed rc.5](upgraded5.png). The previous transaction had installed CMake. This run needed zero package upgrades and left snapshot 4 as the recovery target. The signature, seven file hashes, package database, [Settings controls](controls5.png) and title-bar plugin checked out.
+On this stock installation the loader uses default @saved. Recovery review found snapshot 4 but correctly withheld Try once because the fallback entry was not pinned. Changed-kernel trial and automatic return were proved on the separate VM with an explicit default. Stock @saved support remains a release limitation. Both test guests are shut down.
 
 ## Versions and evidence
 

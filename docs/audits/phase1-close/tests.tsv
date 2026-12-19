@@ -89,3 +89,4 @@ phase2-gate	tests/check-settings-storage.sh	17
 phase2-gate	tests/check-settings-power.sh	24
 phase2-gate	tests/check-settings-keyboard.sh	30
 phase2-gate	tests/check-settings-accessibility.sh	21
+phase2-gate	tests/check-settings-bar.sh	25

@@ -49,6 +49,11 @@ sunset/location scheduling.
 | D34 | Pointer size and high contrast | Your own pointer size wins; high contrast only raises the default (24 → 32) when you never chose one. High contrast also makes the focused window's border solid and 2 px | A choice made on purpose isn't overridden by another switch |
 | D35 | Zoom | − / + on the page (100–500 %, steps of 50) besides Super+Alt+= / - / 0; not kept across sign-in | Hyprland's own magnifier; a persistent zoom level is Phase 8 |
 | D36 | Keyboard in Settings | Tab leaves the sidebar for the page (arrows move within the sidebar; Shift+Tab goes back to Find a setting) | One key to the controls instead of one per section |
+| D37 | Top Bar: what can't be hidden | Start, the clock, Quick Settings, screen recording, notifications and power always stay (refused by the toolbox too; the page lists them in one row) | They are how the bar, and the computer, are reached |
+| D38 | Top Bar: order | Items stay in Prime's order (left to right as listed); no drag-to-reorder | Scope cut (first-10-users); one layout to support |
+| D39 | 24-hour time | One setting, shown on both Date & Time and Top Bar; Reset on Top Bar leaves it (Date & Time's Reset owns it, and it also drives the lock screen) | One switch, one owner |
+| D40 | Usage meters | Processor, memory and graphics are off by default; when on they sit right after the status icons. Battery's switch only shows on a computer with a battery | Calm bar by default; the item was built but never placed |
+| D41 | A bar config of your own | With `~/.config/waybar/config.jsonc`, a clock format you wrote is left exactly as written (the page says so); the item switches still apply. The side bar isn't changed by this page | Never overwrite what someone wrote by hand |
 
 ## Clean-up
 
@@ -153,3 +158,8 @@ The existing paired device stays untouched throughout.
 - [ ] Pointer size › Extra large: the pointer grows at once, over the desktop and in apps opened afterwards. Back to Normal.
 - [ ] Turn on the screen reader: Orca speaks. Press Tab through the page — it reads each control once, in order. Super+Alt+Escape turns it off.
 - [ ] Text size › Larger, then High contrast: readable and nothing clipped on the bar, a menu and Settings. Back to Default and off.
+
+### M. Top Bar on the real desktop (3 min) — `--page bar`
+- [ ] Show seconds: the clock ticks; turn off Show the date and Show the weekday — just the time, centred. Put them back.
+- [ ] Turn off App icons and Sound: they leave the bar at once, nothing else moves oddly. Turn them back on.
+- [ ] Turn on Processor, memory and graphics use: the meters read sensibly on this machine. Off again (or keep, your call).

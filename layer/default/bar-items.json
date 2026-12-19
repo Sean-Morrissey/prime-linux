@@ -1,0 +1,21 @@
+{
+  "_": "The top bar's items, left to right, for Settings › Top Bar, the toolbox (set_bar_item) and prime-bar. Essential ones can't be hidden: they are how the bar, and the computer, are reached.",
+  "items": [
+    {"id": "logo", "label": "Start", "modules": ["image#logo"], "essential": true, "note": "Apps and the computer's menu"},
+    {"id": "workspaces", "label": "Workspaces", "modules": ["hyprland/workspaces", "ext/workspaces"], "default": true, "note": "A dot for each desktop in use"},
+    {"id": "media", "label": "Now playing", "modules": ["custom/mediaPrev", "custom/mediaPlay", "custom/mediaNext", "custom/media"], "default": true, "note": "Music and video controls, while something plays"},
+    {"id": "clock", "label": "Clock", "modules": ["clock"], "essential": true, "note": "Click for notifications and the calendar"},
+    {"id": "recording", "label": "Screen recording", "modules": ["custom/recording"], "essential": true, "note": "Only while recording: its stop button"},
+    {"id": "toggles", "label": "Quick Settings", "modules": ["custom/toggles"], "essential": true, "note": "Wi-Fi, sound, brightness and the rest"},
+    {"id": "keyboard", "label": "Keyboard layout", "modules": ["custom/keyboard"], "default": true, "note": "With two or more layouts"},
+    {"id": "tray", "label": "App icons", "modules": ["tray"], "default": true, "note": "Apps running in the background"},
+    {"id": "network", "label": "Network", "modules": ["network"], "default": true, "note": "Wi-Fi or cable; click to change network"},
+    {"id": "bluetooth", "label": "Bluetooth", "modules": ["bluetooth"], "default": true, "note": "What's connected; click to connect a device"},
+    {"id": "audio", "label": "Sound", "modules": ["custom/audio"], "default": true, "note": "Volume; scroll on it to change it"},
+    {"id": "battery", "label": "Battery", "modules": ["battery"], "default": true, "laptop": true, "note": "Charge left; click for the power mode"},
+    {"id": "stats", "label": "Processor, memory and graphics use", "modules": ["group/stats"], "default": false, "after": "group/status", "note": "How busy the computer is, as numbers"},
+    {"id": "updates", "label": "Updates", "modules": ["custom/updates"], "default": true, "note": "When updates are waiting"},
+    {"id": "notification", "label": "Notifications", "modules": ["custom/notification"], "essential": true},
+    {"id": "power", "label": "Power", "modules": ["custom/power"], "essential": true, "note": "Lock, sign out, restart, shut down"}
+  ]
+}

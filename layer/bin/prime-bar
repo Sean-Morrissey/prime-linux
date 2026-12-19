@@ -284,16 +284,72 @@ def prime_settings():
         return {}
 
 
+def _on(settings, key, default):
+    return str(settings.get(key, default)).lower() == "on"
+
+
+def clock_format(settings):
+    """The bar's clock from Settings › Top Bar and Date & Time: weekday, date,
+    seconds and 24-hour time. With every default it is exactly SHIPPED_CLOCK."""
+    h24 = _on(settings, "clock_24h", "off")
+    time = ("%H:%M" if h24 else "%I:%M") + (":%S" if _on(settings, "clock_seconds", "off") else "")
+    if not h24:
+        time += " %p"
+    day = " ".join(p for p, k in (("%a", "clock_weekday"), ("%b %e", "clock_date")) if _on(settings, k, "on"))
+    return "{:" + (day + "   " if day else "") + time + "}"
+
+
 def apply_clock(cfg, settings):
-    """24-hour time from Settings › Date & Time. Only the shipped formats are
-    swapped — a format someone wrote themselves stays exactly as they wrote it.
-    The other style stays one click away (format-alt)."""
+    """The clock from Settings. Only the shipped formats are replaced — a format
+    someone wrote themselves stays exactly as they wrote it. The long date, with
+    the other style of time, stays one click away (format-alt)."""
     clock = cfg.get("clock")
-    if not isinstance(clock, dict) or str(settings.get("clock_24h", "off")).lower() != "on":
+    if not isinstance(clock, dict):
         return
-    for k, v in SHIPPED_CLOCK.items():
-        if clock.get(k) == v:
-            clock[k] = CLOCK_24H[k]
+    if clock.get("format") in (SHIPPED_CLOCK["format"], CLOCK_24H["format"]):
+        clock["format"] = clock_format(settings)
+    if clock.get("format-alt") in (SHIPPED_CLOCK["format-alt"], CLOCK_24H["format-alt"]):
+        clock["format-alt"] = CLOCK_24H["format-alt"] if _on(settings, "clock_24h", "off") \
+            else SHIPPED_CLOCK["format-alt"]
+
+
+def bar_items():
+    """The catalogue behind Settings › Top Bar (layer/default/bar-items.json)."""
+    try:
+        with open(os.path.join(LAYER, "default/bar-items.json"), encoding="utf-8") as f:
+            return json.load(f).get("items", [])
+    except (OSError, ValueError):
+        return []
+
+
+def apply_items(cfg, settings):
+    """Hide or show the items chosen in Settings › Top Bar. Only an explicit
+    choice changes anything, and the essential items — Start, the clock, Quick
+    Settings, recording, notifications, power — are never taken off: they are
+    how the bar, and the computer, are reached."""
+    chosen = settings.get("bar_items")
+    if not isinstance(chosen, dict):
+        return
+    lists = [cfg[s] for s in ("modules-left", "modules-center", "modules-right") if isinstance(cfg.get(s), list)]
+    groups = [cfg[m]["modules"] for m in list(cfg)
+              if m.startswith("group/") and isinstance(cfg[m], dict) and isinstance(cfg[m].get("modules"), list)]
+    for item in bar_items():
+        shown = chosen.get(item.get("id"))
+        if item.get("essential") or not isinstance(shown, bool):
+            continue
+        mods = item.get("modules", [])
+        if not shown:
+            for l in lists + groups:
+                l[:] = [m for m in l if m not in mods]
+        elif item.get("after") and not any(m in l for l in lists for m in mods):
+            after = item["after"]
+            home = next((l for l in lists if after in l), cfg.setdefault("modules-right", []))
+            at = home.index(after) + 1 if after in home else len(home)
+            home[at:at] = [m for m in mods if m in cfg]
+    empty = {m for m in list(cfg) if m.startswith("group/") and isinstance(cfg[m], dict)
+             and cfg[m].get("modules") == []}
+    for l in lists:          # a group with nothing left in it would still draw its frame
+        l[:] = [m for m in l if m not in empty]
 
 
 def build(which, write=True):
@@ -345,9 +401,12 @@ def build(which, write=True):
     if which == "side" and os.environ.get("PRIME_SIDE_AUTOHIDE") == "1":
         cfg.update({"start_hidden": True, "exclusive": False, "layer": "overlay"})
     cfg = _expand_layer(cfg)
-    apply_clock(cfg, prime_settings())
+    settings = prime_settings()
+    apply_clock(cfg, settings)
     if workspace_clicks_broken():
         use_ext_workspaces(cfg)
+    if which != "side":
+        apply_items(cfg, settings)
     # waybar doesn't expand ~ in image paths
     for k, v in cfg.items():
         if isinstance(v, dict) and isinstance(v.get("path"), str):

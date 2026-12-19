@@ -62,6 +62,7 @@ Sean signed private `v2026.12.2-rc.4` at `f0cace05eca47b14bd1f2d5ab331c24fa8bd3b
 | Devices | Power & Battery (`power`) | Lock screen after, Sleep after, Turn off display after, Keep awake, Power mode |
 | Personalization | Appearance (`appearance`) | Frosted blur, Corner rounding, Animations, Window layout |
 | Personalization | Dock (`dock`) | Show the dock, Position, Size |
+| Personalization | Top Bar (`bar`) | Show the weekday, Show the date, Show seconds, App icons, Workspaces, Now playing, Processor, memory and graphics use, Restart the bar |
 | Personalization | Notifications (`notifications`) | Do not disturb, Open the notification centre |
 | Personalization | Accessibility (`accessibility`) | Reduce motion, Screen reader, High contrast, Pointer size, Text size |
 | Apps and accounts | Apps (`apps`) | Change the default apps, App Store |
@@ -150,7 +151,7 @@ The following block runs all 34 gate and supplemental commands on the checkout u
       run_prime_suite "$suite"
       count=$((count + 1))
     done < "$manifest"
-    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=36 ;; *) expected=20 ;; esac
+    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=37 ;; *) expected=20 ;; esac
     if (( count != expected )); then echo "Incomplete group $group"; failed=1; fi
   done
   exit "$failed"

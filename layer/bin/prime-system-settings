@@ -1335,6 +1335,7 @@ PAGES = [
     ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light warmth temperature vrr adaptive sync refresh rate hz screenshot snip print capture"),
     ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
     ("dock", "Dock", "go-bottom-symbolic", "dock taskbar launcher pinned apps hide autohide size position bottom left right"),
+    ("bar", "Top Bar", "view-continuous-symbolic", "top bar menu bar panel status bar clock seconds date weekday day tray icons system tray status network bluetooth battery percentage stats cpu memory workspaces media now playing restart bar missing bar"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
     ("power", "Power & Battery", "battery-full-symbolic", "battery sleep performance power saver keep awake laptop idle timers dim lock screen turn off display lid close closing the lid"),
     ("camera", "Camera & Microphone", "camera-web-symbolic", "camera webcam microphone mic test check call video meeting zoom teams meet discord"),
@@ -1361,7 +1362,7 @@ SIDEBAR_GROUPS = (
     ("", ("home",)),
     ("Connections", ("network", "bluetooth", "printers")),
     ("Devices", ("sound", "display", "mouse", "keyboard", "camera", "power")),
-    ("Personalization", ("appearance", "dock", "notifications", "accessibility")),
+    ("Personalization", ("appearance", "dock", "bar", "notifications", "accessibility")),
     ("Apps and accounts", ("apps", "accounts", "assistant", "gaming")),
     ("System", ("updates", "security", "storage", "datetime", "region", "processor", "graphics", "about")),
 )
@@ -1427,6 +1428,12 @@ ROW_TARGETS = {
                  "Shortcut sheet": ("cheat sheet",)},
     "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (), "Natural scrolling": ()},
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
+    "bar": {"Show the weekday": ("day of the week",), "Show the date": ("date on the bar",),
+            "Show seconds": ("seconds", "clock seconds"),
+            "App icons": ("tray", "system tray", "tray icons", "background apps"),
+            "Workspaces": ("desktops", "workspace dots"), "Now playing": ("media controls", "music controls"),
+            "Processor, memory and graphics use": ("cpu", "memory", "ram", "gpu", "system monitor", "stats"),
+            "Restart the bar": ("bar missing", "bar gone", "bar froze", "reload bar")},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
     "security": {"Firewall": (), "Get a file back": ("file history",)},
     "storage": {"Back up now": ("backup", "back up", "time machine", "backup now"),
@@ -3554,6 +3561,139 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             choice(win, g, "Size", "How big the app icons are", [("Small", "small"), ("Medium", "medium"), ("Large", "large")],
                    st.get("dock_size", "medium"), lambda v: tb("dock_size", v))
         reset_section_group(win, page, "dock")
+        return page
+
+    def bar_catalogue():
+        try:
+            with open(os.path.join(LAYER, "default/bar-items.json"), encoding="utf-8") as f:
+                return [i for i in json.load(f).get("items", []) if isinstance(i, dict) and "id" in i]
+        except (OSError, ValueError):
+            return []
+
+    def bar_config():
+        """The top bar as it is built now (with the user's own config and add-ons)."""
+        try:
+            rc, out, _e = _run([os.path.join(BIN, "prime-bar"), "--print", "top"], 6)
+            return json.loads(out) if rc == 0 else {}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return {}
+
+    def bar_placed(cfg):
+        mods = set()
+        for side in ("modules-left", "modules-center", "modules-right"):
+            for m in cfg.get(side, []) if isinstance(cfg.get(side), list) else []:
+                mods.add(m)
+                if m.startswith("group/") and isinstance(cfg.get(m), dict):
+                    mods.update(cfg[m].get("modules", []))
+        return mods
+
+    def bar_running() -> bool:
+        try:
+            return _run(["pgrep", "-x", "waybar"], 3)[0] == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return True             # can't tell: don't claim it's missing
+
+    def clock_preview(cfg) -> str:
+        fmt = (cfg.get("clock") or {}).get("format", "") if isinstance(cfg.get("clock"), dict) else ""
+        m = re.fullmatch(r"\{:(.*)\}", fmt or "")
+        if not m:
+            return ""
+        try:
+            return re.sub(r"\s+", " ", datetime.now().strftime(m.group(1))).strip()
+        except ValueError:
+            return ""
+
+    def p_bar(win):
+        page = Adw.PreferencesPage()
+        st = managed()
+        cfg = bar_config()
+        placed = bar_placed(cfg)
+        on = lambda k, d: str(st.get(k, d)).lower() == "on"
+
+        if not bar_running():
+            gw = group(page, "")
+            buttons_row(gw, "The top bar isn't running", "Start it again — nothing you set here is lost",
+                        [("Start the bar", lambda *_: (launch("prime-bar", "restart"),
+                                                       win.toast("Starting the top bar…")), "suggested")],
+                        "dialog-warning-symbolic")
+
+        gc = group(page, "Clock", "In the middle of the bar. Click it for the full date, right-click for its menu.")
+        prev = Adw.ActionRow(title="", subtitle="On the top bar now")
+        prev.add_prefix(Gtk.Image.new_from_icon_name("preferences-system-time-symbolic"))
+        gc.add(prev)
+        fmt = cfg["clock"].get("format", "") if isinstance(cfg.get("clock"), dict) else ""
+        # prime-bar only composes the clock while it is one of its own formats
+        custom = bool(fmt) and not re.fullmatch(r"\{:((%a|%b %e|%a %b %e)   )?%[IH]:%M(:%S)?( %p)?\}", fmt)
+
+        def show_preview():
+            if prev.get_root() is None and prev.prime_shown:
+                return False                     # the page was left
+            prev.prime_shown = True
+            text = clock_preview(prev.prime_cfg)
+            prev.set_title(GLib.markup_escape_text(text or "Your own clock format"))
+            return True
+        prev.prime_cfg, prev.prime_shown = cfg, False
+        show_preview()
+        GLib.timeout_add_seconds(1, show_preview)
+
+        rows_ = {}
+        now = datetime.now()
+        sample = now.replace(hour=14, minute=5, second=9)
+
+        def seconds_example(h24):
+            return sample.strftime("%H:%M:%S") if h24 else sample.strftime("%I:%M:%S %p").lstrip("0")
+
+        def clock_change(key):
+            def change(want):
+                res = tb(key, "on" if want else "off")
+                if res[0]:
+                    prev.prime_cfg = bar_config()
+                    show_preview()
+                    if key == "clock_24h" and "seconds" in rows_:
+                        rows_["seconds"].set_subtitle(seconds_example(want))
+                return res
+            return change
+        if custom:
+            info(gc, "Your own clock format", "Set in ~/.config/waybar/config.jsonc, so the switches below leave it alone",
+                 "dialog-information-symbolic")
+        switch(win, gc, "Show the weekday", now.strftime("%a"), on("clock_weekday", "on"), clock_change("clock_weekday"))
+        switch(win, gc, "Show the date", f"{now:%b} {now.day}", on("clock_date", "on"), clock_change("clock_date"))
+        rows_["seconds"] = switch(win, gc, "Show seconds", seconds_example(on("clock_24h", "off")),
+                                  on("clock_seconds", "off"), clock_change("clock_seconds"))
+        switch(win, gc, "24-hour time",
+               f"{time_text(sample, True)} rather than {time_text(sample, False)} — on the lock screen too, as in Date & Time",
+               on("clock_24h", "off"), clock_change("clock_24h"))
+
+        gi = group(page, "Items", "Left to right, as on the bar")
+        laptop = any(n.startswith("BAT") for n in (os.listdir("/sys/class/power_supply")
+                                                   if os.path.isdir("/sys/class/power_supply") else []))
+        chosen = st.get("bar_items") if isinstance(st.get("bar_items"), dict) else {}
+        always = []
+        for item in bar_catalogue():
+            if item.get("essential"):
+                always.append(item["label"])
+                continue
+            if item.get("laptop") and not laptop:
+                continue
+            iid = item["id"]
+            shown = chosen.get(iid)
+            if not isinstance(shown, bool):
+                shown = any(m in placed for m in item.get("modules", [])) if placed else bool(item.get("default", True))
+
+            def change(want, iid=iid):
+                return toolbox("set_bar_item", {"item": iid, "shown": "on" if want else "off"})
+            switch(win, gi, item["label"], item.get("note", ""), shown, change)
+        if always:
+            r = info(gi, "Always on the bar",
+                     ", ".join(always[:-1]) + " and " + always[-1] + " — they're how you reach everything else",
+                     "changes-prevent-symbolic")
+            r.set_subtitle_selectable(False)
+
+        gk = group(page, "If the bar goes missing")
+        opener(gk, "Restart the bar", "If the bar froze or vanished (Super+W)", ["prime-bar", "restart"], "Restart")
+        opener(gk, "Use the bar from the keyboard", "Every bar item and its menu (Super+Alt+B)", ["prime-bar", "--keys"])
+        reset_section_group(win, page, "bar",
+                            subtitle="Clock and items — 24-hour time stays as set in Date & Time")
         return page
 
     def p_appearance(win):
@@ -6314,7 +6454,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         return page
 
     BUILDERS = {"home": p_home, "network": p_network, "bluetooth": p_bluetooth, "sound": p_sound, "display": p_display,
-                "appearance": p_appearance, "dock": p_dock,
+                "appearance": p_appearance, "dock": p_dock, "bar": p_bar,
                 "notifications": p_notifications, "power": p_power,
                 "camera": p_camera, "mouse": p_mouse, "keyboard": p_keyboard, "processor": p_processor, "graphics": p_graphics,
                 "storage": p_storage, "gaming": p_gaming, "assistant": p_assistant, "apps": p_apps,

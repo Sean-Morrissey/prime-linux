@@ -772,6 +772,17 @@ def _apply_notifications(previous, s):
         run([tool, "--quiet-hours-tick"])
 
 
+BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items")
+
+
+def bar_catalogue():
+    try:
+        with open(os.path.join(LAYER, "default/bar-items.json"), encoding="utf-8") as f:
+            return {i["id"]: i for i in json.load(f).get("items", []) if isinstance(i, dict) and "id" in i}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 def _apply_clock():
     """The time format shows on the bar and the lock screen: rebuild the lock
     screen's theme file always, and reload the bar only in the real session."""
@@ -891,6 +902,8 @@ def apply_state(state):
         _apply_notifications(previous, s)
     if previous.get("clock_24h", "off") != s.get("clock_24h", "off"):
         _apply_clock()
+    elif any(previous.get(k) != s.get(k) for k in BAR_KEYS) and live():
+        run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
     sync_layout(state)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
@@ -1259,7 +1272,10 @@ def t_change_setting(a):
              "focus_follows_mouse": "focus follows mouse",
              "focus": "Focus (only the apps you chose can interrupt)",
              "dnd_schedule": "quiet hours",
-             "clock_24h": "24-hour time"}
+             "clock_24h": "24-hour time",
+             "clock_weekday": "the weekday on the top bar",
+             "clock_date": "the date on the top bar",
+             "clock_seconds": "seconds on the top bar clock"}
     if name in ONOFF:
         val = _onoff(raw)
         if name == "tap_to_click" and val == "on" and tap_guard():
@@ -1906,6 +1922,32 @@ def t_remove_window_rule(a):
     return _state_change(f"remove window rule for {mc}", mutate, f"Removed window rule for {mc}.")
 
 
+def t_set_bar_item(a):
+    cat = bar_catalogue()
+    item = str(a.get("item", "")).strip().lower()
+    if item not in cat:
+        raise Refuse("item is one of: " + ", ".join(cat))
+    shown = _onoff(a.get("shown", "")) == "on"
+    spec = cat[item]
+    if spec.get("essential") and not shown:
+        raise Refuse(f"{spec['label']} always stays on the top bar — it's how the bar and the computer are reached.")
+
+    def mutate(st):
+        items = st["settings"].get("bar_items")
+        items = dict(items) if isinstance(items, dict) else {}
+        if shown == bool(spec.get("default", True)) or spec.get("essential"):
+            items.pop(item, None)
+        else:
+            items[item] = shown
+        if items:
+            st["settings"]["bar_items"] = items
+        else:
+            st["settings"].pop("bar_items", None)
+    verb = "show" if shown else "hide"
+    return _state_change(f"{verb} {spec['label']} on the top bar", mutate,
+                         f"{spec['label']} {'shows' if shown else 'is hidden'} on the top bar.")
+
+
 _SECTION_KEYS = {
     "dock": tuple(DOCK_OPTIONS),
     "appearance": ("appearance_mode", "look", "gaps", "gaps_in", "gaps_out", "rounding", "border_size",
@@ -1918,6 +1960,7 @@ _SECTION_KEYS = {
     "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
     "notifications": ("focus", "dnd_schedule", "dnd_from", "dnd_to"),
     "datetime": ("clock_24h",),
+    "bar": BAR_KEYS,
     "accessibility": ("reduce_motion", "animations", "blur", "cursor_size", "appearance_mode"),
 }
 
@@ -1926,7 +1969,7 @@ def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
         raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power, accessibility, "
-                     "notifications or datetime")
+                     "notifications, datetime or bar")
 
     def do():
         theme = os.path.join(BIN, "prime-theme")

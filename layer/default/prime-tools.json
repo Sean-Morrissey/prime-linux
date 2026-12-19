@@ -54,9 +54,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "set {setting} to {value}",
-      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, night_light_from, night_light_to, focus, dnd_schedule, dnd_from, dnd_to, clock_24h, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
+      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, night_light_from, night_light_to, focus, dnd_schedule, dnd_from, dnd_to, clock_24h, clock_weekday, clock_date, clock_seconds, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
       "parameters": {"type": "object", "properties": {
-        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "night_light_from", "night_light_to", "focus", "dnd_schedule", "dnd_from", "dnd_to", "clock_24h", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "dock_mode", "dock_position", "dock_size", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
+        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "night_light_from", "night_light_to", "focus", "dnd_schedule", "dnd_from", "dnd_to", "clock_24h", "clock_weekday", "clock_date", "clock_seconds", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "dock_mode", "dock_position", "dock_size", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
         "value": {"type": "string"}
       }, "required": ["setting", "value"], "additionalProperties": false}
     },
@@ -112,6 +112,17 @@
       "parameters": {"type": "object", "properties": {
         "shortcut": {"type": "string"}
       }, "required": ["shortcut"], "additionalProperties": false}
+    },
+    {
+      "name": "set_bar_item",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "set the top bar item {item} to {shown}",
+      "description": "Show or hide one item on the top bar (item: workspaces, media, keyboard, tray, network, bluetooth, audio, battery, stats, updates; shown: on or off). Start, the clock, Quick Settings, screen recording, notifications and power always stay.",
+      "parameters": {"type": "object", "properties": {
+        "item": {"type": "string", "enum": ["workspaces", "media", "keyboard", "tray", "network", "bluetooth", "audio", "battery", "stats", "updates"]},
+        "shown": {"type": "string", "enum": ["on", "off"]}
+      }, "required": ["item", "shown"], "additionalProperties": false}
     },
     {
       "name": "list_apps",
@@ -272,9 +283,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "reset {section} settings to defaults",
-      "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility, notifications) or all Prime settings to safe defaults.",
+      "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility, notifications, datetime, bar) or all Prime settings to safe defaults.",
       "parameters": {"type": "object", "properties": {
-        "section": {"type": "string", "enum": ["all", "appearance", "dock", "display", "mouse", "keyboard", "power", "accessibility", "notifications", "datetime"]}
+        "section": {"type": "string", "enum": ["all", "appearance", "dock", "display", "mouse", "keyboard", "power", "accessibility", "notifications", "datetime", "bar"]}
       }, "additionalProperties": false}
     }
   ]

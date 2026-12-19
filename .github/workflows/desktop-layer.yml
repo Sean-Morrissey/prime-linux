@@ -134,6 +134,8 @@ jobs:
         run: bash tests/check-settings-keyboard.sh
       - name: Settings Accessibility (text, pointer, contrast, motion, zoom, screen reader and reset; names over AT-SPI on every page; Tab order)
         run: bash tests/check-settings-accessibility.sh
+      - name: Settings Top Bar (clock weekday, date, seconds, 24-hour; items hidden and shown in place; essentials stay; reset; bar not running)
+        run: bash tests/check-settings-bar.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

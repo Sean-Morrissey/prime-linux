@@ -2018,8 +2018,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         switch(win, g, "Natural scrolling", "Content follows your fingers, like on a phone",
                st.get("natural_scroll", "on") == "on", lambda on: tb("natural_scroll", "on" if on else "off"))
         g2 = group(page, "Touchpad")
-        switch(win, g2, "Tap to click", "A light tap counts as a click",
-               st.get("tap_to_click", "on") == "on", lambda on: tb("tap_to_click", "on" if on else "off"))
+        if sh("prime-settings", "--tap-guard") == "blocked":
+            info(g2, "Tap to click is off", "This driver can close your desktop when you tap. Use the physical buttons below the touchpad.")
+        else:
+            switch(win, g2, "Tap to click", "A light tap counts as a click",
+                   st.get("tap_to_click", "on") == "on", lambda on: tb("tap_to_click", "on" if on else "off"))
         switch(win, g2, "Touchpad works while typing", "Off: a palm on the touchpad can't move the cursor while you type",
                st.get("touchpad_while_typing", "off") == "on", lambda on: tb("touchpad_while_typing", "on" if on else "off"))
         g3 = group(page, "Gestures")

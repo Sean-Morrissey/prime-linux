@@ -90,6 +90,7 @@ if [ "${1:-}" = --review ]; then
     echo "@ok Found snapshot #$id from $stamp."
     if [ "$mode" = trial ]; then
         echo "@note Back up recent files. The trial uses older system packages and keeps your home folder."
+        echo "@note Restart again to return. If the Linux kernel changed, this trial can’t become your default."
         echo "@note Updates pause until you finish recovery in Settings → Updates → Undo."
         action "Try once" --stage "$id"
         exit 0

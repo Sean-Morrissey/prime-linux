@@ -1037,6 +1037,21 @@ def _layout(v):
     return v
 
 
+def tap_guard():
+    """Match the narrow hardware guard used by the Hyprland config reader."""
+    try:
+        with open("/sys/class/dmi/id/product_name") as model:
+            if model.read().strip() != "HP ProBook 450 G3":
+                return False
+        with open("/var/lib/pacman/local/libinput-1.33.1-1.1/desc") as driver:
+            if not driver.read():
+                return False
+        with open("/proc/bus/input/devices", errors="replace") as devices:
+            return 'N: Name="SynPS/2 Synaptics TouchPad"' in devices.read()
+    except OSError:
+        return False
+
+
 def t_change_setting(a):
     name, raw = a.get("setting"), a.get("value", "")
     ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling",
@@ -1049,6 +1064,8 @@ def t_change_setting(a):
              "focus_follows_mouse": "focus follows mouse"}
     if name in ONOFF:
         val = _onoff(raw)
+        if name == "tap_to_click" and val == "on" and tap_guard():
+            raise Refuse("Tap to click can crash this desktop with the installed driver. Use the touchpad buttons.")
         summary = f"turn {ONOFF[name]} {val}"
     elif name == "appearance_mode":
         v = str(raw).strip().lower()
@@ -1691,6 +1708,9 @@ def main(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd = argv[0]
+    if cmd == "--tap-guard":
+        print("blocked" if tap_guard() else "available")
+        return 0
     if cmd == "list":
         tools = load_tools()
         for n, t in tools.items():

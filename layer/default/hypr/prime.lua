@@ -498,7 +498,28 @@ local function plugin_loaded(name)
   return false
 end
 
+-- This exact Synaptics/driver combination aborted the compositor during
+-- tap tracking. Apply the guard before even the first default reaches libinput.
+local function tap_guard()
+  local function read(path)
+    local file = io.open(path, "r")
+    if not file then return "" end
+    local data = file:read("*a")
+    file:close()
+    return data or ""
+  end
+  return trim(read("/sys/class/dmi/id/product_name")) == "HP ProBook 450 G3"
+    and read("/var/lib/pacman/local/libinput-1.33.1-1.1/desc") ~= ""
+    and read("/proc/bus/input/devices"):find('N: Name="SynPS/2 Synaptics TouchPad"', 1, true) ~= nil
+end
+
 function Reader:set_option(where, path, value)
+  if path == "input.touchpad.tap_to_click" and tap_guard() then
+    if where == "hyprctl keyword" and to_bool(value) then
+      return note(where, "Tap to click is unavailable with this touchpad driver")
+    end
+    value = "false"
+  end
   local plugin = path:match("^plugin%.([^.]+)%.")
   if plugin and not plugin_loaded(plugin) then return end
   try(where, hl.config, { [path] = config_value(path, value) })

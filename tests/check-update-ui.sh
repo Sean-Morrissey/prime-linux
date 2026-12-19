@@ -234,6 +234,9 @@ def check_panel(name, cmd, expected, button=None, action=None, *, blocked=False,
         assert "Keep your current system" in seen and task.actions.get_first_child() is None, seen
     if trial_only:
         assert "Finish recovery" in seen and task.actions.get_first_child() is None, seen
+    if button == "Try once":
+        assert "Restart again to return" in seen and "kernel changed" in seen, seen
+        passed("review explains changed-kernel trials before staging")
     if button:
         clicked = []
         with patch.dict(task.add_action.__globals__, detached=clicked.append):

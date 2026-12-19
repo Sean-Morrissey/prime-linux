@@ -325,7 +325,8 @@ last_prime_snapshot() {
 }
 
 # A root snapshot cannot restore a separate boot partition. Bind the
-# startup files to the last install, without storing their contents.
+# startup files to the last install. A separate, bounded copy of the
+# selected kernel and initramfs supports an isolated one-boot trial.
 boot_digest() {
   local -a roots=("$BOOT_DIR")
   if [ "$BOOT_DIR" = /boot ] && [ -d /efi ]; then roots+=(/efi); fi
@@ -405,6 +406,22 @@ verify_recovery() {
   previous="$(kernel_digest "$saved")" || return 1
   [ -n "$live" ] && [ -n "$previous" ] || return 1
   if [ "$live" != "$previous" ]; then
+    # Only the isolated trial may cross this boundary. Never authorize
+    # verify-recovery (manual restore) against a different kernel inventory.
+    local helper=/usr/local/lib/prime-linux/prime-recovery
+    if [ "$TESTING" = 0 ] && [ -f "$STATE/snapshot-images" ] &&
+       current="$(boot_digest)" && [[ "$current" =~ ^[0-9a-f]{64}$ ]] &&
+       [[ "$(sget snapshot-boot)" =~ ^$id\ [0-9a-f]{64}$ ]]; then
+      if [ "${2:-}" = review ] && "$helper" probe-images "$id" "$current" 2>/dev/null; then
+        printf '%s trial\n' "$stamp"
+        return 0
+      elif [ "${2:-}" = stage ]; then
+        real_guard
+        "$helper" stage-images "$id" "$current" || return 1
+        printf '%s\n' "$stamp"
+        return 0
+      fi
+    fi
     # Keep exit 3 for all refusals. Only a completed comparison can explain
     # a mismatch to the review panel. A read error still gives no reason.
     [ "${2:-}" = review ] && printf '%s\n' kernel-mismatch
@@ -555,7 +572,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     warn "no snapshot possible on this disk — continuing with every other safety check"
   fi
 
-  local digest=unavailable boot_mode=save
+  local digest=unavailable boot_mode=save images="" installed=""
   # Never replace the inventory of a broken transaction with its damaged state.
   if [ -e "$STATE/recovery-required" ]; then
     boot_mode=check
@@ -599,6 +616,17 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
        { ! sput snapshot-boot "$R_SNAP $digest" || ! sput snapshot-last "$R_SNAP"; }; then
       R_STATUS=failed; R_SUMMARY="Could not save recovery information. Installation stopped."
       bad "$R_SUMMARY"; return 1
+    fi
+    # Keep at most one verified copy outside the snapshots. An idle check
+    # or repair attempt must never replace the last good restore point.
+    if [ "$TESTING" = 0 ] && [ "$boot_mode" = save ] && [ -n "$R_SNAP" ] &&
+       [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+      rm -f "$STATE/snapshot-images" || return 1
+      if ! images="$(/usr/local/lib/prime-linux/prime-recovery capture "$R_SNAP" 2>>"$LOG")" ||
+         [ "$(boot_digest)" != "$digest" ]; then
+        images=""
+        hist "No verified startup image copy. Recovery across a kernel change is unavailable."
+      fi
     fi
     # signing keys first: an outdated keyring makes every later download "invalid"
     local keys; keys="$(printf '%s\n' "$pending" | awk '{print $1}' | grep -Ex '(archlinux|cachyos)-keyring' | tr '\n' ' ')"
@@ -661,6 +689,12 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     if ! rm -f "$STATE/recovery-required"; then
       R_STATUS=failed; R_REBOOT=no; R_SUMMARY="Could not clear the recovery warning. Automatic updates remain paused."
       return 1
+    fi
+  fi
+  if [[ "$images" =~ ^[0-9a-f]{64}$ ]]; then
+    if ! installed="$(boot_digest check)" ||
+       ! sput snapshot-images "$R_SNAP $images $installed"; then
+      hist "Could not bind the new boot files. Recovery across a kernel change is unavailable."
     fi
   fi
   # Counts measured before installation no longer describe the installed system.

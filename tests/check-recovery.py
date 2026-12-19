@@ -127,6 +127,145 @@ class Recovery(unittest.TestCase):
             self.run_plan(boot=entry + 'efi /boot.efi\n')
 
 
+class ImageTrial(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.boot = self.base / 'boot'
+        self.archive = self.base / 'archive'
+        self.modules = self.base / 'modules'
+        self.firmware = self.base / 'firmware'
+        self.snap = self.base / '7/snapshot'
+        self.entry = self.boot / 'main.conf'
+        self.identifier = self.base / 'boot-id'
+        for directory in (self.boot, self.archive, self.firmware, self.modules / 'new',
+                          self.snap / 'usr/lib/modules/old'):
+            directory.mkdir(parents=True)
+        self.identifier.write_text('after')
+        self.config = entry.replace('vmlinuz', 'vmlinuz-linux').replace(
+            'initramfs.img', 'intel-ucode.img\ninitrd /initramfs-linux.img')
+        self.entry.write_text(self.config)
+        self.command = Mock(side_effect=self.run_command)
+        scope = patch.dict(recovery['archived'].__globals__, STATE=self.base, ENTRIES=self.boot,
+                           ARCHIVE=self.archive, BOOT=self.boot, BOOT_ID=self.identifier,
+                           FIRMWARE=self.firmware, MODULES=self.modules, run=self.command)
+        scope.start()
+        self.addCleanup(scope.stop)
+        uname = patch('os.uname', return_value=Mock(release='new'))
+        uname.start()
+        self.addCleanup(uname.stop)
+        (self.snap / 'usr/lib/modules/old/vmlinuz').write_text('old')
+        (self.modules / 'new/vmlinuz').write_text('new')
+        self.images = recovery['images'](self.config)
+        for i, image in enumerate(self.images):
+            image.write_text('new')
+            (self.archive / str(i)).write_text('old')
+        sha = recovery['sha']
+        self.manifest = self.archive / 'manifest'
+        self.manifest.write_text(json.dumps(dict(snapshot='7', release='old', boot='before',
+            entry='main.conf', config=sha(self.entry), policy={'mode': 'disabled'},
+            hashes=[sha(self.archive / str(i)) for i in range(3)])))
+        self.receipt = self.base / 'snapshot-images'
+        self.receipt.write_text('7 ' + sha(self.manifest) + ' current')
+
+    def run_command(self, *args):
+        if args[:2] == ('bootctl', 'status'):
+            return 'Secure Boot: disabled (unsupported)'
+        if args[0] == 'lsinitcpio':
+            return f'usr/lib/modules/{args[-1].read_text()}/driver.ko.zst'
+        if args[0] == 'findmnt':
+            return '1234-ABCD'
+        self.fail(args)
+
+    def trial(self):
+        return recovery['archived'](self.snap, new, self.config, 'main.conf', 'current')
+
+    def test_private_kernel_and_ordered_initrds(self):
+        config, files, hashes = self.trial()
+        self.assertIn(f'linux /{new[1:]}/0\ninitrd /{new[1:]}/1\ninitrd /{new[1:]}/2\n', config)
+        target = self.boot / new[1:]
+        target.mkdir()
+        recovery['copy_images'](files, target, hashes)
+        self.assertTrue(all(p.read_text() == 'new' for p in self.images))
+        self.assertEqual([recovery['sha'](target / str(i)) for i in range(3)], hashes)
+
+    def test_tampering_after_validation(self):
+        _, files, hashes = self.trial()
+        files[0].write_text('corrupt')
+        target = self.boot / new[1:]
+        target.mkdir()
+        with self.assertRaises(ValueError):
+            recovery['copy_images'](files, target, hashes)
+        self.assertFalse(list(target.iterdir()))
+
+    def test_changed_assets_fail_closed(self):
+        for path in [self.entry, self.manifest, self.receipt, self.archive / '0',
+                     self.archive / '1', self.archive / '2', self.modules / 'new/vmlinuz',
+                     self.snap / 'usr/lib/modules/old/vmlinuz', self.images[-1]]:
+            original = path.read_bytes()
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                path.write_text('corrupt')
+                self.trial()
+            path.write_bytes(original)
+
+    def test_requires_verified_return_boot(self):
+        self.identifier.write_text('before')
+        with self.assertRaises(ValueError):
+            self.trial()
+
+    def test_foreign_snapshot_and_current_digest(self):
+        text = self.receipt.read_text()
+        for bad in ['8' + text[1:], text.replace('current', 'unknown')]:
+            self.receipt.write_text(bad)
+            with self.assertRaises(ValueError):
+                self.trial()
+
+    def test_no_loader_redirects(self):
+        for bad in ['../../other', 'unknown.img', 'intel-ucode.img /other.img']:
+            with self.assertRaises(ValueError):
+                recovery['images'](self.config.replace('intel-ucode.img', bad))
+        with self.assertRaises(ValueError):
+            recovery['images'](self.config.replace(' rw', ' rw initrd=other'))
+
+    def test_insufficient_free_space(self):
+        with patch('shutil.disk_usage', return_value=Mock(free=128 * 1024**2)):
+            with self.assertRaises(ValueError):
+                self.trial()
+
+    def test_boot_mount_readonly_preserves_other_mounts(self):
+        result = recovery['readonly_boot'](fstab)
+        self.assertEqual(result, fstab.replace('UUID=1234-ABCD /boot vfat rw 0 2',
+                                              'UUID=1234-ABCD\t/boot\tvfat\tro\t0\t2'))
+        with self.assertRaises(ValueError):
+            recovery['readonly_boot'](fstab.replace('1234-ABCD', 'other'))
+
+    def test_firmware_state_changed(self):
+        (self.firmware / 'db-abc').write_text('replaced')
+        with self.assertRaises(ValueError):
+            self.trial()
+
+    def test_enabled_secure_boot_binds_policy_and_rejects_setup_mode(self):
+        self.command.side_effect = lambda *args: 'Secure Boot: enabled (user)'
+        with self.assertRaises(ValueError):
+            recovery['boot_policy']()
+        for key in ('db', 'PK', 'KEK', 'SetupMode', 'SecureBoot'):
+            (self.firmware / (key + '-abc')).write_bytes(b'abcd' + bytes([int(key == 'SecureBoot')]))
+        baseline = recovery['boot_policy']()
+        self.assertEqual(baseline['mode'], 'enabled')
+        (self.firmware / 'dbx-abc').write_text('new revocation')
+        self.assertNotEqual(baseline, recovery['boot_policy']())
+        (self.firmware / 'SetupMode-abc').write_bytes(b'abcd\x01')
+        with self.assertRaises(ValueError):
+            recovery['boot_policy']()
+
+    def test_no_ambiguous_firmware_mode(self):
+        for output in ('', 'Secure Boot: unknown', 'Secure Boot: enabled\nSecure Boot: disabled'):
+            self.command.side_effect = lambda *args: output
+            with self.assertRaises(ValueError):
+                recovery['boot_policy']()
+
+
 class Keep(unittest.TestCase):
     original = 'linux.conf'
     trial = new[1:] + '.conf'
@@ -208,6 +347,86 @@ class Keep(unittest.TestCase):
                 self.assertFalse(self.mark.exists())
                 self.assertFalse((self.entries / self.trial).exists())
                 self.assertTrue((self.entries / 'lts.conf').exists())
+
+    def cancel_archived(self):
+        selected = {'id': self.original, 'isDefault': True}
+        def mounted(*args):
+            return 'vfat' if 'FSTYPE' in args else '/boot'
+        with patch.dict(recovery['finish'].__globals__, selected=lambda: selected,
+                        BOOT=self.base, run=mounted), patch.object(Path, 'glob', return_value=iter(())), \
+                patch('os.sync'):
+            recovery['finish']('cancel', self.digest)
+
+    def archived_files(self):
+        self.add_entry(self.trial)
+        folder = self.base / new[1:]
+        folder.mkdir()
+        files = [folder / str(i) for i in range(2)]
+        for p in files:
+            p.write_text('old')
+        self.mark.write_text(json.dumps(self.record + [False, [recovery['sha'](p) for p in files]]))
+        return files
+
+    def test_cannot_keep_archived_images_even_with_single_kernel(self):
+        self.archived_files()
+        with self.assertRaises(ValueError):
+            recovery['finish']('keep', self.digest)
+        self.assertTrue(self.mark.exists())
+
+    def test_cleanup_refuses_unexpected_or_modified_files(self):
+        first, second = self.archived_files()
+        foreign = first.parent / 'foreign'
+        foreign.write_text('other')
+        with self.assertRaises(ValueError):
+            self.cancel_archived()
+        self.assertTrue(foreign.exists())
+        foreign.unlink()
+        second.write_text('modified')
+        with self.assertRaises(ValueError):
+            self.cancel_archived()
+        self.assertTrue(first.exists() and self.mark.exists() and (self.entries / self.trial).exists())
+
+    def test_retry_interrupted_cleanup(self):
+        first, second = self.archived_files()
+        (self.entries / self.trial).unlink()
+        first.unlink()
+        self.cancel_archived()
+        self.assertFalse(second.parent.exists() or self.mark.exists())
+        self.assertTrue((self.entries / self.original).exists())
+
+    def test_interrupted_copy_accepts_only_unpublished_verified_prefix(self):
+        first, second = self.archived_files()
+        archive = self.base / 'archive'
+        archive.mkdir()
+        source = archive / first.name
+        source.write_text('old')
+        with patch.dict(recovery['finish'].__globals__, ARCHIVE=archive):
+            first.write_text('ol')
+            with self.assertRaises(ValueError):
+                self.cancel_archived()  # The loader already exists.
+            (self.entries / self.trial).unlink()
+            first.write_text('xx')
+            with self.assertRaises(ValueError):
+                self.cancel_archived()
+            first.write_text('ol')
+            source.write_text('ole')
+            with self.assertRaises(ValueError):
+                self.cancel_archived()
+            source.write_text('old')
+            self.cancel_archived()
+        self.assertFalse(second.parent.exists() or self.mark.exists())
+
+    def test_interrupted_copy_empty_file(self):
+        first, second = self.archived_files()
+        archive = self.base / 'archive'
+        archive.mkdir()
+        (archive / first.name).write_text('old')
+        first.write_bytes(b'')
+        second.unlink()
+        (self.entries / self.trial).unlink()
+        with patch.dict(recovery['finish'].__globals__, ARCHIVE=archive):
+            self.cancel_archived()
+        self.assertFalse(first.parent.exists() or self.mark.exists())
 
 
 if __name__ == '__main__':

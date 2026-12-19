@@ -108,6 +108,10 @@ jobs:
         run: bash tests/check-settings-sound.sh
       - name: Settings Displays (arrangement, rotation, mode, scale, Keep/undo/timeout, unplug, night light schedule)
         run: bash tests/check-settings-display.sh
+      - name: Settings Notifications (real swaync on a headless output — do not disturb, Focus, per app, quiet hours)
+        run: |
+          sudo apt-get install -y sway sway-notification-center grim >/dev/null 2>&1 || true
+          bash tests/check-settings-notifications.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

@@ -729,6 +729,21 @@ def _write_hypridle_conf(s):
                          start_new_session=True)
 
 
+NOTIFY_KEYS = ("focus", "dnd_schedule", "dnd_from", "dnd_to")
+
+
+def _apply_notifications(previous, s):
+    """Focus is a rule in the notification daemon's config, so rebuild it; quiet
+    hours are acted on now rather than at the next tick of the timer."""
+    tool = os.path.join(BIN, "prime-notifications")
+    if not os.access(tool, os.X_OK):
+        return
+    if previous.get("focus", "off") != s.get("focus", "off"):
+        run([tool, "--write-config"], timeout=30)
+    if any(previous.get(k) != s.get(k) for k in ("dnd_schedule", "dnd_from", "dnd_to")):
+        run([tool, "--quiet-hours-tick"])
+
+
 NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO = 20, 7
 
 
@@ -831,6 +846,8 @@ def apply_state(state):
         _write_keyboard_conf(s["keyboard_layout"])
     _write_hypridle_conf(s)
     apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"), s)
+    if any(previous.get(k) != s.get(k) for k in NOTIFY_KEYS):
+        _apply_notifications(previous, s)
     sync_layout(state)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
@@ -1097,7 +1114,9 @@ def t_change_setting(a):
              "blur": "frosted blur",
              "reduce_motion": "reduced motion",
              "allow_tearing": "game frame sync tearing",
-             "focus_follows_mouse": "focus follows mouse"}
+             "focus_follows_mouse": "focus follows mouse",
+             "focus": "Focus (only the apps you chose can interrupt)",
+             "dnd_schedule": "quiet hours"}
     if name in ONOFF:
         val = _onoff(raw)
         if name == "tap_to_click" and val == "on" and tap_guard():
@@ -1193,6 +1212,13 @@ def t_change_setting(a):
             raise Refuse("night_light_temp is a warmth number from 2500 to 6000")
         val = int(v)
         summary = f"set night light warmth to {val}K"
+    elif name in ("dnd_from", "dnd_to"):
+        v = str(raw).strip().split(":")[0]
+        if not v.isdigit() or not 0 <= int(v) <= 23:
+            raise Refuse(f"{name} is an hour of the day from 0 to 23")
+        val = int(v)
+        edge = "start" if name.endswith("from") else "end"
+        summary = f"make quiet hours {edge} at {val:02d}:00"
     elif name in ("night_light_from", "night_light_to"):
         v = str(raw).strip().split(":")[0]
         if not v.isdigit() or not 0 <= int(v) <= 23:
@@ -1586,6 +1612,7 @@ _SECTION_KEYS = {
               "tap_to_click", "touchpad_while_typing"),
     "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
     "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
+    "notifications": ("focus", "dnd_schedule", "dnd_from", "dnd_to"),
     "accessibility": ("reduce_motion", "animations", "blur", "cursor_size", "appearance_mode"),
 }
 
@@ -1593,7 +1620,7 @@ _SECTION_KEYS = {
 def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
-        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power or accessibility")
+        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power, accessibility or notifications")
 
     def do():
         with settings_lock():

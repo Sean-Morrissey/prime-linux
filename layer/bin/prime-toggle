@@ -29,7 +29,7 @@ detach() { setsid -f "$@" >/dev/null 2>&1 </dev/null; }
 is_on() {
     case "$1" in
         nightlight) pgrep -x hyprsunset >/dev/null 2>&1 ;;
-        dnd)        [ "$(swaync-client -D 2>/dev/null)" = true ] ;;
+        dnd)        [ "$(timeout 3 swaync-client -D 2>/dev/null)" = true ] ;;
         idle)       ! pgrep -x hypridle >/dev/null 2>&1 ;;   # keep-awake is on when hypridle isn't running
         *)          return 2 ;;
     esac
@@ -55,9 +55,9 @@ set_state() {   # set_state <name> on|off
         dnd:on)
             note "Do not disturb on" "Notifications wait quietly in the notification centre"
             sleep 0.05
-            swaync-client -dn >/dev/null 2>&1 || true ;;
+            timeout 3 swaync-client -dn >/dev/null 2>&1 || true ;;
         dnd:off)
-            swaync-client -df >/dev/null 2>&1 || true
+            timeout 3 swaync-client -df >/dev/null 2>&1 || true
             note "Do not disturb off" ;;
         idle:on)
             pkill -x hypridle 2>/dev/null || true

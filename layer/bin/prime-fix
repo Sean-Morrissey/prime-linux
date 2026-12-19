@@ -17,11 +17,12 @@
 #   prime-fix idle            start the screen lock timer again
 #   prime-fix power-modes     turn on power modes (Battery saver / Performance)
 #   prime-fix bluetooth       start the Bluetooth service (and keep it on after restarts)
+#   prime-fix notifications   start the notification service again
 #   prime-fix --list          the names above (tests)
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 SEC=/usr/local/lib/prime-linux/prime-security
-FIXES="firewall ssh-off ssh-lan snapshots snap-pac boot-menu undo-app permissions idle power-modes bluetooth"
+FIXES="firewall ssh-off ssh-lan snapshots snap-pac boot-menu undo-app permissions idle power-modes bluetooth notifications"
 
 # run <window title> <command…> — inside a Prime window (it carries the password dialog)
 run() {
@@ -64,6 +65,7 @@ case "${1:-}" in
     idle)        run "Starting the screen lock again" "$BIN/prime-idle" --restart ;;
     power-modes) root "Turning power modes on" systemctl enable --now power-profiles-daemon.service ;;
     bluetooth)   root "Turning Bluetooth on" systemctl enable --now bluetooth.service ;;
+    notifications) run "Starting notifications again" systemctl --user restart swaync.service ;;
     --list)      tr ' ' '\n' <<<"$FIXES" ;;
-    *)           sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *)           sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

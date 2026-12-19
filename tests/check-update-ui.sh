@@ -160,7 +160,7 @@ def audit(win):
     passed("clearing search restores five headings and normal page navigation")
     for query, pid, title in (
         ("night shift", "display", "Night light"),
-        ("dnd", "notifications", "Do not disturb"),
+        ("focus mode", "notifications", "Focus"),
         ("mute microphone", "sound", "Microphone off"),
         ("reduced motion", "accessibility", "Reduce motion"),
         ("cursor size", "accessibility", "Pointer size"),

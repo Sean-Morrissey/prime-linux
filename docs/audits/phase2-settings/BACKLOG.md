@@ -1,53 +1,89 @@
-# Phase 2 Settings · backlog and deferred checks
+# Phase 2 Settings · backlog, decisions and the one at-the-screen session
 
-Items accepted for later. Not blocking the Phase 2 gate unless marked otherwise.
+Everything here is non-blocking for the build sweep. Work continues on the recommended default for
+each decision until Sean says otherwise.
 
-## Design
+**Finish line (Sean, 19 Dec 2026):** first-10-users ready — Settings complete, shell and daily use
+(Control Center, notifications, capture, snapping and workspaces, Spotlight, quick pop-ups), Files
+basics, app store basics, first run, accessibility basics, a visual premium pass, demo-ready.
+**Deferred past that line:** cloud sync and continuity, the marketplace, deep accessibility,
+sunset/location scheduling.
 
-- **Bar quick panels (after Phase 2).** Sean noted on 18 Dec 2026 that the bar's Wi-Fi icon (and now the Bluetooth icon) opening the full Settings window is clunky next to a Mac-style quick pop-up. Wanted: a small panel from the bar with the on/off switch, nearby or paired items and one-click connect, plus "Wi-Fi settings…" / "Bluetooth settings…" for everything else. It is accepted as-is for Phase 2.
-- **Undecided launchers** (from the [control inventory](controls-2026-12-18.md)), to be settled later: App Store (`gnome-software`, storefront is Phase 5), "Edit the window & keyboard settings file" (`gnome-text-editor`) and "Open the notification centre" (`swaync-client`).
-- **Night light by sunset and sunrise.** The schedule added in task 5 uses whole hours. Following the
-  real sunset would need the computer's location, which is a privacy decision of its own, so it is not
-  offered yet.
-- **Blueman package.** Settings no longer opens Blueman, but `blueman` is still in `os/arch/packages.txt` and the ISO list. Its tray applet may be the default pairing agent for incoming requests. Removing it, and whether Settings should become the default agent, is a separate decision.
+## Decisions taken on a default (Sean can overturn any of them)
+
+| # | Decision | Default being used | Why |
+|---|---|---|---|
+| D1 | Bar icons for Wi-Fi/Bluetooth open full Settings, not a Mac-style quick pop-up | Accept for Settings; build the quick pop-ups in the shell sweep ("quick pop-ups" is in scope) | Sean called the full window clunky on 18 Dec |
+| D2 | App Store, "Edit the window & keyboard settings file", notification-centre launchers | Keep as launchers; App Store basics come in the app-store sweep | Storefront itself is past the finish line |
+| D3 | Night light and quiet hours follow sunset/sunrise | Whole hours only | Needs location — deferred by Sean |
+| D4 | Blueman package | Stays installed until the real Bluetooth run passes, then removed so Settings is the only pairing agent | One agent, no surprises |
+| D5 | Prime's own notifications (failed update, low battery) in the per-app list | **Not listed and can't be switched off**; they still obey do not disturb and Focus | Turning them off one by one would only hide the warnings that matter |
+| D6 | Quiet hours vs. do not disturb set by hand | The schedule acts only when its own answer changes: a hand-off during quiet hours stays off, a hand-on outside them is left alone, and turning quiet hours off ends only the quiet it started | Never fight the person at the keyboard |
+| D7 | Do not disturb when the notification service is down | The switch is hidden and the page says notifications aren't running, with a **Start** button; Focus, quiet hours and per-app choices stay editable because they are config | No dead switches |
+| D8 | Schedule granularity | Whole hours, as the update window already uses | Consistency; half-hours on request |
 
 ## Clean-up
 
-- **ShellCheck 0.12:** 23 warnings in 11 files that predate Phase 2. The worst is `layer/system/updates/prime-system-update` with 8. Twelve come from the checks new in 0.12 (SC2336/SC2337). `tests/check-shellcheck.sh` fails until they are fixed or justified.
+- **ShellCheck 0.12:** 23 warnings in 11 files that predate Phase 2. The worst is
+  `layer/system/updates/prime-system-update` with 8. Twelve come from the checks new in 0.12
+  (SC2336/SC2337). `tests/check-shellcheck.sh` fails until they are fixed or justified.
+- **Background `swaync-client` calls without a timeout.** `prime-gaming` and `prime-student` call
+  `swaync-client -D` unbounded; with no notification daemon on the bus it waits forever (found in
+  task 6, where test runs left 30 such processes behind). Settings and `prime-toggle` are fixed;
+  these two addons want the same `timeout 3`.
+- **"Reset to defaults" button repeats its row title** on every page (shared helper). The button
+  could just say "Reset". Cosmetic; do it in the visual premium pass.
 
-## Deferred hardware checks
+## The one at-the-screen session (≈ 30–45 min, Sean present)
 
-### A real second monitor (Sean present, non-blocking)
+Everything else is proven in fixtures, the Wi-Fi VM, virtual displays or against the real daemon on a
+private headless screen. These are the only things that need a person, real hardware or eyes. Run
+Settings from the branch without installing it: `layer/bin/prime-system-settings --page <page>`.
+Tick each line; anything that fails becomes a fix before the gate.
 
-Deferred from task 5: everything in the [Displays report](display-2026-12-18.md) was proven against a
-fixture with two virtual screens, because rearranging Sean's live screen was out of bounds. With a
-real second monitor plugged in:
+### A. Visual approval (5 min)
+- [ ] Skim every page in Settings at normal size. Anything that looks mid, cramped or cut off → note the page.
+- [ ] Light mode once: same pages, still readable.
 
-1. It appears in Displays with its own name, resolution and refresh rate.
-2. Set Position to each of the four sides: the mouse crosses the edge where the picture says it should.
-3. Rotate it 90°: the picture turns, and the main screen does not overlap it.
-4. Change its resolution and press **Go back**: the old mode returns immediately.
-5. Change its resolution and wait: the countdown returns the old mode on its own.
-6. Change its resolution and **pull the cable during the countdown**: the layout reverts at once and
-   `monitors.conf` has not been written.
-7. Sign out and back in: the arrangement is the one that was kept.
+### B. Sound (5 min) — `--page sound`
+- [ ] Press **Test**: a sound plays through the current output.
+- [ ] Play music: the output meter moves while it plays and settles when it stops.
+- [ ] Switch **Play sound through** to another device while music plays: the sound follows.
+- [ ] Attach a microphone or headset and speak: the input meter moves. **Microphone off**: it stops.
+- [ ] Leave the page while music plays: nothing is still recording.
 
+### C. Bluetooth with a real device (10 min) — `--page bluetooth`
+The existing paired device stays untouched throughout.
+- [ ] Spare headphones or a phone in pairing mode: **Look for devices** finds it.
+- [ ] **Pair…**, confirm the code if one is shown: it shows Connected and audio/input works.
+- [ ] Disconnect, then Connect.
+- [ ] On a phone, reject the request: Settings says it refused to pair.
+- [ ] Start pairing a phone and ignore it: Settings reports it didn't answer.
+- [ ] Bluetooth off, then on (briefly drops connected devices).
+- [ ] Forget the test device.
+- **After it passes:** remove `blueman` from `os/arch/packages.txt`,
+  `os/cachyos/archiso/packages_prime.x86_64` and its window rule in `layer/default/hypr/windows.conf` (D4).
 
-### ProBook Wi-Fi (when unpacked, non-blocking)
+### D. Second monitor (10 min) — `--page display`
+- [ ] Plug it in: it appears with its own name, resolution and refresh rate.
+- [ ] Position on each of the four sides: the mouse crosses where the picture says.
+- [ ] Rotate it 90°: the picture turns and the main screen doesn't overlap it.
+- [ ] Change its resolution, press **Go back**: the old mode returns at once.
+- [ ] Change its resolution and wait: the countdown returns the old mode.
+- [ ] Change its resolution and **pull the cable during the countdown**: it reverts at once and
+      `~/.config/hypr/monitors.conf` is not written.
+- [ ] Sign out and in: the kept arrangement is still there.
 
-Run Settings from the branch under test on the ProBook, on Sean's network.
+### E. Notifications on the real desktop (3 min) — `--page notifications`
+- [ ] **Send a test notification**: it pops up in Prime's own style.
+- [ ] Focus on, one app set to **Even in Focus**: only that app pops up.
 
-1. Wi-Fi & Network lists nearby networks, with the home network first once connected.
-2. Forget the home network. Join it with a deliberately wrong password: "didn't accept" appears within about 5 s and the dialog stays open.
-3. Retype the right password. It connects, and the page shows the network and an address.
-4. Disconnect, then Connect: no password asked.
-5. Hotspot on. A phone joins it using the name and password shown, and loads a page. Hotspot off: back on the home network.
-6. Reboot: it rejoins by itself.
-7. Press the Wi-Fi hardware key (if fitted). The page explains it, without a dead switch. Press it again to restore.
-8. The bar's network icon opens Settings at Wi-Fi & Network.
-
-### Bluetooth with a real device (Sean present, scheduled 19 Dec 2026, non-blocking)
-
-Deferred by Sean to a session with him present. Follow the steps in the [Bluetooth report](bluetooth-2026-12-18.md#real-device-run-needs-sean). The existing paired device on the desktop is left untouched throughout.
-
-**After it passes:** remove `blueman` from `os/arch/packages.txt` and `os/cachyos/archiso/packages_prime.x86_64`, plus its window rule in `layer/default/hypr/windows.conf`, so Settings is the only pairing agent. Then decide whether Settings registers as the default agent so incoming requests reach it. Blueman stays installed until then.
+### F. ProBook Wi-Fi (when unpacked, 10 min) — `--page network`, on the home network
+- [ ] Nearby networks listed, home network first once connected.
+- [ ] Forget home, join with a wrong password: "didn't accept" within about 5 s, dialog stays open.
+- [ ] Right password: connects; the page shows the network and an address.
+- [ ] Disconnect, then Connect: no password asked.
+- [ ] Hotspot on: a phone joins with the name and password shown and loads a page. Hotspot off: back on home.
+- [ ] Reboot: it rejoins by itself.
+- [ ] Wi-Fi hardware key (if fitted): the page explains it, no dead switch. Press again to restore.
+- [ ] The bar's network icon opens Settings at Wi-Fi & Network.

@@ -19,11 +19,13 @@ error.
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -62,13 +64,34 @@ def has(cmd: str) -> bool:
     return shutil.which(cmd) is not None or os.access(os.path.join(BIN, cmd), os.X_OK)
 
 
+def _run(cmd: list, timeout: float, stdin: str | None = None):
+    """Run a helper in its own process group and return (rc, out, err).
+
+    subprocess.run's timeout kills the direct child only. Most of these helpers
+    are shell scripts, so a hung grandchild — swaync-client waiting on a bus
+    that is not there, for example — survived and piled up, one for every time
+    a page was built. Killing the whole group leaves nothing behind.
+    """
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        out, err = p.communicate(input=stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        raise
+    return p.returncode, out or "", err or ""
+
+
 def sh(*args, timeout: float = 4) -> str:
     """Run a command, return its output ('' if it isn't there or fails)."""
     cmd = list(args)
     if not shutil.which(cmd[0]) and os.access(os.path.join(BIN, cmd[0]), os.X_OK):
         cmd[0] = os.path.join(BIN, cmd[0])
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+        return _run(cmd, timeout)[1].strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -78,7 +101,7 @@ def ok(*args, timeout: float = 30) -> bool:
     if not shutil.which(cmd[0]) and os.access(os.path.join(BIN, cmd[0]), os.X_OK):
         cmd[0] = os.path.join(BIN, cmd[0])
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=timeout).returncode == 0
+        return _run(cmd, timeout)[0] == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -93,8 +116,8 @@ def act(*args, stdin: str | None = None, timeout: float = 60) -> tuple:
     if not shutil.which(cmd[0]) and os.access(os.path.join(BIN, cmd[0]), os.X_OK):
         cmd[0] = os.path.join(BIN, cmd[0])
     try:
-        r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout)
-        return r.returncode == 0, (r.stderr or r.stdout).strip()
+        rc, out, err = _run(cmd, timeout, stdin=stdin if stdin is not None else "")
+        return rc == 0, (err or out).strip()
     except (OSError, subprocess.TimeoutExpired):
         return False, "it took too long or couldn't start"
 
@@ -985,7 +1008,15 @@ ROW_TARGETS = {
                 "Advanced network settings": ("proxy", "fixed address")},
     "bluetooth": {"Bluetooth": (), "Look for devices": ("pair", "pair a device", "add a device", "scan for devices",
                                                         "headphones", "speaker")},
-    "notifications": {"Do not disturb": ("dnd",), "Open the notification centre": ("notification history",)},
+    # The hour rows and the per-app rows only exist once there is something to
+    # show, so the words for them live on rows that are always there.
+    "notifications": {"Do not disturb": ("dnd", "silence notifications"),
+                      "Focus": ("focus mode", "only important notifications", "allow notifications from"),
+                      "Quiet hours": ("notification schedule", "quiet time", "do not disturb schedule",
+                                      "night notifications"),
+                      "Quiet hours start": (), "Quiet hours end": (),
+                      "Open the notification centre": ("notification history",),
+                      "Send a test notification": ("test notification",)},
     "power": {"Dim screen after": (), "Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
               "Turn off display after": (), "Keep awake": (), "Power mode": ()},
     "keyboard": {"Repeat delay": (), "Repeat speed": (), "Every keyboard shortcut": ("shortcuts",)},
@@ -3180,12 +3211,109 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     def p_notifications(win):
         page = Adw.PreferencesPage()
-        g = group(page, "Notifications")
-        dnd = sh("prime-toggle", "status", "dnd") == "on"
-        switch(win, g, "Do not disturb", "Notifications wait quietly in the notification centre", dnd,
-               lambda on: done(ok("prime-toggle", "dnd", "on" if on else "off"),
-                               "Do not disturb is " + ("on" if on else "off")))
-        opener(g, "Open the notification centre", "Everything that arrived (Super+K)", ["swaync-client", "-t", "-sw"])
+        tool = "prime-notifications"
+        try:
+            status = json.loads(sh(tool, "--status", timeout=8) or "{}")
+        except ValueError:
+            status = {}
+        st = managed()
+        running = status.get("dnd") is not None
+
+        g = group(page, "")
+        if not running:
+            info(g, "Notifications are not running",
+                 "Nothing can pop up or wait in the centre until they start again", "dialog-warning-symbolic")
+            if has("prime-fix"):
+                opener(g, "Start notifications", "Starts the notification service again",
+                       [os.path.join(BIN, "prime-fix"), "notifications"], "Start")
+
+        def set_dnd(on):
+            if not ok("prime-toggle", "dnd", "on" if on else "off"):
+                return False, "Do not disturb didn't change — notifications may not be running"
+            now = sh(tool, "--status", timeout=8)
+            try:
+                really = json.loads(now).get("dnd")
+            except ValueError:
+                really = None
+            return done(really is on, "Do not disturb is " + ("on" if on else "off"))
+
+        if running:
+            switch(win, g, "Do not disturb", "Nothing pops up; everything waits in the notification centre",
+                   bool(status.get("dnd")), set_dnd)
+        # Focus is a rule in the daemon's config, so it can be set while the
+        # daemon is down and takes effect the moment it starts.
+        switch(win, g, "Focus", "Only the apps marked “Even in Focus” below can pop up",
+               st.get("focus", "off") == "on", lambda on: tb("focus", "on" if on else "off"))
+        if running:
+            waiting = status.get("waiting")
+            count = (f"{waiting} waiting · Super+K" if waiting else "Nothing waiting · Super+K")
+            opener(g, "Open the notification centre", count, ["swaync-client", "-t", "-sw"])
+
+        gq = group(page, "")
+        quiet_on = st.get("dnd_schedule", "off") == "on"
+
+        def set_quiet(on):
+            res = tb("dnd_schedule", "on" if on else "off")
+            GLib.idle_add(lambda: bool(win.show("notifications")) and False)
+            return res
+
+        switch(win, gq, "Quiet hours", "Do not disturb turns itself on and off by the clock",
+               quiet_on, set_quiet)
+        if quiet_on:
+            hours = [(f"{h:02d}:00", str(h)) for h in range(24)]
+            choice(win, gq, "Quiet hours start", "Evening — they may run past midnight", hours,
+                   str(int(st.get("dnd_from", 22))), lambda h: tb("dnd_from", h))
+            choice(win, gq, "Quiet hours end", "Turning do not disturb off by hand still works", hours,
+                   str(int(st.get("dnd_to", 7))), lambda h: tb("dnd_to", h))
+
+        try:
+            apps = json.loads(sh(tool, "--apps", timeout=8) or "{}")
+        except ValueError:
+            apps = {}
+        ga = group(page, "Apps",
+                   "Each app that has sent a notification. “Centre only” waits without popping up; "
+                   "“Even in Focus” still pops up while Focus is on.")
+        if not apps:
+            info(ga, "No apps yet", "An app appears here after its first notification")
+        today = datetime.now().date()
+
+        def when(ts):
+            if not ts:
+                return ""
+            d = datetime.fromtimestamp(int(ts)).date()
+            n = (today - d).days
+            return ("Last notification today" if n <= 0 else
+                    "Last notification yesterday" if n == 1 else f"Last notification {n} days ago")
+
+        options = [("Pop up", "normal"), ("Even in Focus", "focus"), ("Centre only", "quiet"), ("Off", "off")]
+        for name in sorted(apps, key=str.casefold):
+            a = apps[name]
+
+            def set_app(v, name=name):
+                good, why = act(tool, "--set", name, v, timeout=20)
+                if not good:
+                    return False, f"{name} didn't change"
+                try:
+                    really = json.loads(sh(tool, "--apps", timeout=8)).get(name, {}).get("state")
+                except ValueError:
+                    really = None
+                label = dict((v_, l) for l, v_ in options).get(v, v)
+                return done(really == v, f"{name}: {label.lower()}")
+
+            choice(win, ga, name, when(a.get("last_seen")), options, a.get("state", "normal"), set_app)
+        if running:
+            gt = group(page, "")
+            r = Adw.ActionRow(title="Send a test notification",
+                              subtitle="Shows what the settings above let through")
+            b = Gtk.Button(label="Send", valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda _b: (launch("notify-send", "-a", "Prime", "Test notification",
+                                                    "This is how notifications look on this computer"),
+                                             win.toast("Sent")))
+            r.add_suffix(b)
+            r.set_activatable_widget(b)
+            gt.add(r)
+        reset_section_group(win, page, "notifications",
+                            subtitle="Focus and quiet hours off; each app keeps its own choice")
         return page
 
     def p_power(win):

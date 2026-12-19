@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+# prime:summary=what notifications are allowed to do, per app and by the clock
+"""prime-notifications — what notifications are allowed to do, per app and by the clock.
+
+  prime-notifications --seen NAME          remember an app that sent a notification
+  prime-notifications --apps               every app Prime has seen, and what it may do (JSON)
+  prime-notifications --set NAME STATE     normal | focus | quiet | off
+  prime-notifications --forget NAME        drop an app from the list
+  prime-notifications --focus on|off       keep everything quiet but the apps set to focus
+  prime-notifications --write-config       rebuild the notification daemon's config
+  prime-notifications --quiet-hours-tick   do not disturb on and off by the clock
+  prime-notifications --status             do not disturb, what's waiting, quiet hours (JSON)
+  prime-notifications --exec-daemon        start the notification daemon on that config
+
+What each app state means:
+  normal   pops up and waits in the centre (the default)
+  focus    pops up even while Focus is on
+  quiet    waits in the centre, never pops up
+  off      never arrives at all
+
+Focus is the one that needs explaining: while it is on, every app except the
+focus ones is muted, so only what you chose can interrupt you. The rules are
+written in order and the daemon uses the first that matches, so the per-app
+rules always beat the catch-all.
+
+Prime's own config lives in ~/.config/prime/notifications.json. The daemon's
+config is generated from the Prime layer's default plus those rules, so an
+update to the layer still reaches you and nothing in layer/ is ever edited.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HOME = os.path.expanduser("~")
+CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "prime")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "prime")
+LAYER = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(LAYER, "bin")
+DEFAULT_CONF = os.path.join(LAYER, "default/swaync/config.json")
+OUR_CONF = os.path.join(CFG, "notifications.json")
+GEN_CONF = os.path.join(CFG, "swaync.json")
+EDGE_FILE = os.path.join(STATE, "quiet-hours")
+
+STATES = ("normal", "focus", "quiet", "off")
+VISIBILITY = {"focus": "enabled", "quiet": "muted", "off": "ignored"}
+QUIET_FROM, QUIET_TO = 22, 7
+MAX_APPS = 60
+OWN_APPS = ("Prime",)
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".prime-notifications.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def load() -> dict:
+    try:
+        d = json.load(open(OUR_CONF))
+        if isinstance(d, dict) and isinstance(d.get("apps"), dict):
+            return d
+    except (OSError, ValueError):
+        pass
+    return {"apps": {}}
+
+
+def save(d: dict):
+    _write(OUR_CONF, json.dumps(d, indent=2, sort_keys=True) + "\n")
+
+
+def settings() -> dict:
+    """The toolbox-managed settings: Focus and the quiet-hours schedule live there."""
+    try:
+        d = json.load(open(os.path.join(CFG, "settings.json")))
+        s = d.get("settings") if isinstance(d, dict) else None
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def hours(s=None):
+    s = settings() if s is None else s
+    try:
+        return int(s.get("dnd_from", QUIET_FROM)) % 24, int(s.get("dnd_to", QUIET_TO)) % 24
+    except (TypeError, ValueError):
+        return QUIET_FROM, QUIET_TO
+
+
+def quiet_due(s=None, hour=None) -> bool:
+    """Is the clock inside quiet hours? The window may run past midnight."""
+    start, end = hours(s)
+    h = _dt.datetime.now().hour if hour is None else int(hour) % 24
+    if start == end:
+        return True
+    return start <= h < end if start < end else (h >= start or h < end)
+
+
+def dnd() -> bool | None:
+    """The daemon's current do-not-disturb state, or None if it isn't answering."""
+    if not shutil.which("swaync-client"):
+        return None
+    try:
+        r = subprocess.run(["swaync-client", "-D"], capture_output=True, text=True, timeout=4)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    out = r.stdout.strip()
+    return out == "true" if out in ("true", "false") else None
+
+
+def set_dnd(on: bool) -> bool:
+    if not shutil.which("swaync-client"):
+        return False
+    try:
+        return subprocess.run(["swaync-client", "-dn" if on else "-df"],
+                              capture_output=True, timeout=4).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def waiting() -> int | None:
+    if not shutil.which("swaync-client"):
+        return None
+    try:
+        r = subprocess.run(["swaync-client", "-c"], capture_output=True, text=True, timeout=4)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(r.stdout.strip()) if r.stdout.strip().isdigit() else None
+
+
+def build_config() -> dict:
+    """The daemon's config: the layer default, plus Prime's rules, in order."""
+    try:
+        conf = json.load(open(DEFAULT_CONF))
+    except (OSError, ValueError):
+        conf = {}
+    conf.pop("$schema", None)
+
+    # Every notification is recorded so the per-app list can only ever name apps
+    # that have actually sent something. The script gets the app name in the
+    # environment, so nothing of the message itself is passed on a command line.
+    conf.setdefault("scripts", {})
+    conf["scripts"] = {"prime-seen": {"app-name": ".*", "run-on": "receive",
+                                      "exec": os.path.join(BIN, "prime-notifications") + " --seen-env"},
+                       **{k: v for k, v in conf["scripts"].items() if k != "prime-seen"}}
+
+    apps = load()["apps"]
+    rules: dict = {}
+    # Focus apps first: the daemon uses the first rule that matches, so these
+    # have to come before the catch-all that mutes everything else.
+    for name in sorted(apps):
+        if apps[name].get("state") == "focus":
+            rules[f"prime-focus-{name}"] = {"app-name": f"^{re.escape(name)}$", "state": "enabled"}
+    for name in sorted(apps):
+        st = apps[name].get("state")
+        if st in ("quiet", "off"):
+            rules[f"prime-app-{name}"] = {"app-name": f"^{re.escape(name)}$", "state": VISIBILITY[st]}
+    if settings().get("focus", "off") == "on":
+        rules["prime-focus-rest"] = {"app-name": ".*", "state": "muted"}
+    keep = {k: v for k, v in (conf.get("notification-visibility") or {}).items()
+            if not k.startswith("prime-")}
+    merged = {**rules, **keep}
+    if merged:
+        conf["notification-visibility"] = merged
+    else:
+        conf.pop("notification-visibility", None)
+    return conf
+
+
+def write_config(reload_daemon=True) -> int:
+    _write(GEN_CONF, json.dumps(build_config(), indent=2) + "\n")
+    if reload_daemon and shutil.which("swaync-client"):
+        subprocess.run(["swaync-client", "-R"], capture_output=True, timeout=10, check=False)
+    return 0
+
+
+def seen(name: str) -> int:
+    name = (name or "").strip()
+    # swaync passes "(null)" for a notification with no app name, and an app
+    # cannot be shown a control for a name it will never send again.
+    if not name or name == "(null)" or len(name) > 80:
+        return 0
+    # Prime's own notifications (a failed update, a low battery) follow do not
+    # disturb and Focus like everything else, but are not listed: switching them
+    # off one by one would only hide the warnings that matter.
+    if name in OWN_APPS:
+        return 0
+    d = load()
+    app = d["apps"].setdefault(name, {"state": "normal"})
+    app["last_seen"] = int(_dt.datetime.now().timestamp())
+    if len(d["apps"]) > MAX_APPS:
+        oldest = sorted(d["apps"], key=lambda n: d["apps"][n].get("last_seen", 0))
+        for n in oldest[:len(d["apps"]) - MAX_APPS]:
+            if d["apps"][n].get("state", "normal") == "normal":
+                del d["apps"][n]
+    save(d)
+    return 0
+
+
+def set_state(name: str, state: str) -> int:
+    if state not in STATES:
+        print("state is " + ", ".join(STATES), file=sys.stderr)
+        return 2
+    if name in OWN_APPS:
+        print(f"{name}'s own notifications follow do not disturb and Focus, and can't be switched off",
+              file=sys.stderr)
+        return 2
+    d = load()
+    d["apps"].setdefault(name, {})["state"] = state
+    save(d)
+    return write_config()
+
+
+def forget(name: str) -> int:
+    d = load()
+    if name in d["apps"]:
+        del d["apps"][name]
+        save(d)
+    return write_config()
+
+
+def quiet_hours_tick() -> int:
+    """Turn do not disturb on and off at the hours the schedule gives.
+
+    Only a change in the schedule's answer is acted on, never the clock alone:
+    turning do not disturb off by hand in the middle of quiet hours stays off
+    rather than coming back ten minutes later, and one turned on by hand in the
+    afternoon is not switched off just because quiet hours have not started.
+    The edge file remembers what quiet hours last did, so turning the schedule
+    off during quiet hours ends the quiet it started, and only that.
+    """
+    s = settings()
+    try:
+        last = open(EDGE_FILE).read().strip()
+    except OSError:
+        last = None
+    if s.get("dnd_schedule", "off") != "on":
+        if last == "on":
+            set_dnd(False)
+        if os.path.exists(EDGE_FILE):
+            os.unlink(EDGE_FILE)
+        return 0
+    want = "on" if quiet_due(s) else "off"
+    if last == want:
+        return 0
+    if want == "on" or last == "on":
+        set_dnd(want == "on")
+    _write(EDGE_FILE, want + "\n")
+    return 0
+
+
+def exec_daemon() -> int:
+    """Start the notification daemon on Prime's generated config.
+
+    If the config cannot be built for any reason the daemon still starts, on
+    the layer's own default, so a bad rule can never cost you notifications.
+    """
+    conf = DEFAULT_CONF
+    try:
+        write_config(reload_daemon=False)
+        json.load(open(GEN_CONF))
+        conf = GEN_CONF
+    except Exception as e:  # noqa: BLE001 — any failure falls back to the default
+        print(f"prime-notifications: using the default config ({e})", file=sys.stderr)
+    style = os.path.join(CFG, "theme/swaync.css")
+    cmd = ["swaync", "-c", conf] + (["-s", style] if os.path.exists(style) else [])
+    os.execvp(cmd[0], cmd)
+    return 1
+
+
+def main(argv) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0 if argv else 2
+    cmd = argv[0]
+    if cmd == "--seen" and len(argv) > 1:
+        return seen(argv[1])
+    if cmd == "--seen-env":
+        # How the notification daemon calls it: the app name arrives in the
+        # environment, so no part of a notification is ever parsed as a command.
+        return seen(os.environ.get("SWAYNC_APP_NAME", ""))
+    if cmd == "--apps":
+        d = load()["apps"]
+        print(json.dumps({n: {"state": d[n].get("state", "normal"),
+                              "last_seen": d[n].get("last_seen", 0)} for n in sorted(d)}, indent=2))
+        return 0
+    if cmd == "--set" and len(argv) > 2:
+        return set_state(argv[1], argv[2])
+    if cmd == "--forget" and len(argv) > 1:
+        return forget(argv[1])
+    if cmd == "--focus" and len(argv) > 1 and argv[1] in ("on", "off"):
+        r = subprocess.run([os.path.join(BIN, "prime-settings"), "run", "change_setting",
+                            json.dumps({"setting": "focus", "value": argv[1]})],
+                           capture_output=True, text=True, timeout=60)
+        try:
+            if not json.loads(r.stdout).get("ok"):
+                print(json.loads(r.stdout).get("message", "that didn't work"), file=sys.stderr)
+                return 1
+        except ValueError:
+            print("that didn't work", file=sys.stderr)
+            return 1
+        return write_config()
+    if cmd == "--write-config":
+        return write_config(reload_daemon="--no-reload" not in argv)
+    if cmd == "--quiet-hours-tick":
+        return quiet_hours_tick()
+    if cmd == "--exec-daemon":
+        return exec_daemon()
+    if cmd == "--status":
+        s = settings()
+        start, end = hours(s)
+        print(json.dumps({"dnd": dnd(), "waiting": waiting(), "focus": s.get("focus", "off"),
+                          "quiet_hours": s.get("dnd_schedule", "off"),
+                          "from": start, "to": end, "in_quiet_hours": quiet_due(s)}, indent=2))
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

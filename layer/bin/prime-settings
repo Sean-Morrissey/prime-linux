@@ -461,10 +461,14 @@ def render_block(state):
         "# this block win over it."]
     inp = []
     tb = []                                           # the touchpad's own section
+    # The mouse wheel and the touchpad each have their own direction. Before
+    # mouse_natural_scroll existed, natural_scroll set both, so it still does
+    # for the mouse until the wheel has a setting of its own.
+    wheel = s.get("mouse_natural_scroll", s.get("natural_scroll"))
+    if wheel is not None:
+        inp.append(f"    natural_scroll = {'true' if wheel == 'on' else 'false'}")
     if "natural_scroll" in s:
-        v = "true" if s["natural_scroll"] == "on" else "false"
-        inp.append(f"    natural_scroll = {v}")
-        tb.append(f"        natural_scroll = {v}")
+        tb.append(f"        natural_scroll = {'true' if s['natural_scroll'] == 'on' else 'false'}")
     if "mouse_speed" in s:
         inp.append(f"    sensitivity = {float(s['mouse_speed']):.2f}")
     if "mouse_acceleration" in s:
@@ -1262,7 +1266,8 @@ def tap_guard():
 
 def t_change_setting(a):
     name, raw = a.get("setting"), a.get("value", "")
-    ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling",
+    ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling on the touchpad",
+             "mouse_natural_scroll": "natural (phone-style) scrolling for the mouse wheel",
              "mouse_acceleration": "mouse acceleration", "left_handed": "left-handed mouse buttons",
              "tap_to_click": "tap to click on the touchpad",
              "touchpad_while_typing": "the touchpad while you type",
@@ -1413,6 +1418,9 @@ def t_change_setting(a):
         raise Refuse("unsupported setting name")
 
     def mutate(st):
+        if name == "natural_scroll" and "natural_scroll" in st["settings"]:
+            # the wheel used to follow this one: it keeps the direction it had
+            st["settings"].setdefault("mouse_natural_scroll", st["settings"]["natural_scroll"])
         st["settings"][name] = val
         if name == "reduce_motion":
             st["settings"]["animations"] = "off" if val == "on" else "on"
@@ -1954,7 +1962,7 @@ _SECTION_KEYS = {
                    "blur", "blur_size", "animations", "reduce_motion", "window_layout", "focus_follows_mouse"),
     "display": ("night_light", "night_light_temp", "night_light_from", "night_light_to",
                 "after_screenshot", "vrr", "allow_tearing"),
-    "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll",
+    "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll", "mouse_natural_scroll",
               "tap_to_click", "touchpad_while_typing"),
     "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
     "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
@@ -1995,6 +2003,14 @@ def t_reset_settings(a):
                     # relies on it would lose the way to turn it back on
                     looks.append(["--set-text", "default"])
             warning = apply_state(st)
+            if sec in ("all", "appearance"):
+                # Prime's own wallpaper and accent, with the text size left as it is
+                try:
+                    now = json.loads(run([theme, "--studio-state"]).stdout or "{}")
+                except ValueError:
+                    now = {}
+                run([theme, "--studio-apply", os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "60a5fa",
+                     now.get("text", "default") if sec == "appearance" else "default"])
             for args in looks:
                 run([theme] + args)
             if looks:

@@ -1426,8 +1426,24 @@ ROW_TARGETS = {
                  "Add a shortcut": ("add shortcut", "custom shortcut", "my own shortcut"),
                  "Add a layout": ("add layout", "keyboard layout", "type in another language"),
                  "Shortcut sheet": ("cheat sheet",)},
-    "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (), "Natural scrolling": ()},
-    "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
+    "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (),
+              "Natural scrolling": ("scroll direction", "reverse scrolling", "mouse wheel"),
+              "Natural touchpad scrolling": ("touchpad scrolling", "two finger scroll"),
+              "Acceleration": ("mouse acceleration", "pointer precision"),
+              "Left-handed": ("swap buttons", "left handed mouse", "primary button"),
+              "Touchpad works while typing": ("palm rejection", "disable while typing"),
+              "Swipe with three fingers": ("gestures", "swipe", "three finger"),
+              "Swipe with four fingers": ("four finger",)},
+    "appearance": {"Appearance": ("dark mode", "light mode", "high contrast mode", "appearance mode", "theme"),
+                   "Accent colour": ("accent", "highlight colour", "accent color", "colour", "color"),
+                   "Wallpaper": ("background", "desktop picture", "desktop background"),
+                   "Window layout": ("tiling", "tile windows", "floating windows", "side by side"),
+                   "Window style": ("gaps", "corners", "compact", "spacious"),
+                   "Corner rounding": ("round corners",), "Inner window gaps": ("window gaps",),
+                   "Frosted blur": ("blur", "transparency"), "Animations": (),
+                   "Focus follows mouse": ("hover focus",),
+                   "Rules for one app": ("window rules", "always float", "app window", "opacity"),
+                   "Preview the screen saver": ("screen saver", "screensaver")},
     "bar": {"Show the weekday": ("day of the week",), "Show the date": ("date on the bar",),
             "Show seconds": ("seconds", "clock seconds"),
             "App icons": ("tray", "system tray", "tray icons", "background apps"),
@@ -1509,7 +1525,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     .settings-sidebar row { padding: 2px 0; }
     .settings-group-title { margin: 12px 10px 4px; font-weight: bold; }
     .settings-search-target { outline: 2px solid @accent_color; outline-offset: -3px; }
-    .appearance-preview { border-radius: 14px; background: #101218; }
+    .settings-tiles flowboxchild, .settings-swatches flowboxchild { padding: 4px; background: none; outline: none; }
+    .settings-tiles flowboxchild { border-radius: 14px; }
+    .settings-tile-visual {
+        border-radius: 10px;
+        box-shadow: 0 0 0 1px alpha(currentColor, 0.12), 0 2px 6px alpha(black, 0.22);
+    }
+    .settings-tiles flowboxchild:hover .settings-tile-visual { box-shadow: 0 0 0 1px alpha(currentColor, 0.3), 0 3px 10px alpha(black, 0.3); }
+    .settings-tiles flowboxchild:selected .settings-tile-visual { box-shadow: 0 0 0 3px @accent_color, 0 3px 10px alpha(black, 0.3); }
+    .settings-tiles flowboxchild:focus-visible .settings-tile-visual { box-shadow: 0 0 0 3px alpha(@accent_color, 0.55); }
+    .settings-tiles flowboxchild:selected:focus-visible .settings-tile-visual { box-shadow: 0 0 0 3px @accent_color, 0 0 0 6px alpha(@accent_color, 0.35); }
+    .settings-tile-label { font-size: 0.92em; opacity: 0.8; }
+    .settings-tiles flowboxchild:selected .settings-tile-label { opacity: 1; font-weight: 600; }
+    .settings-swatches flowboxchild { border-radius: 99px; padding: 3px; min-width: 0; min-height: 0; }
+    .settings-swatches flowboxchild:selected { box-shadow: 0 0 0 2px alpha(currentColor, 0.55); }
+    .settings-swatches flowboxchild:focus-visible { box-shadow: 0 0 0 2px @accent_color; }
     .settings-home-card {
         padding: 16px;
         border-radius: 14px;
@@ -1699,7 +1729,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return
 
             def find(widget):
-                if isinstance(widget, Adw.ActionRow) and search_text(widget.get_title()) == search_text(requested):
+                if isinstance(widget, (Adw.ActionRow, Adw.ExpanderRow, Adw.PreferencesGroup)) \
+                        and search_text(widget.get_title() or "") == search_text(requested):
                     return widget
                 child = widget.get_first_child()
                 while child:
@@ -1715,11 +1746,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return
             self.search_target = row
             row.add_css_class("settings-search-target")
+            up = row.get_parent()
+            while up is not None:                   # a row inside Fine-tune: open it
+                if isinstance(up, Adw.ExpanderRow):
+                    up.set_expanded(True)
+                up = up.get_parent()
 
             def focus(*_args):
                 if self.search_target == row and self.content_view.get_content() == page:
                     # Focusing lets GTK scroll the row into view. Never activate a switch or button.
-                    target = row.get_activatable_widget() or row
+                    target = (row.get_activatable_widget() if isinstance(row, Adw.ActionRow) else None) or row
                     if not target.grab_focus():
                         row.child_focus(Gtk.DirectionType.TAB_FORWARD)
                 return False
@@ -3324,227 +3360,635 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         reset_section_group(win, page, "display")
         return page
 
-    def appearance_studio(win, page):
-        theme_tool = os.path.join(BIN, "prime-theme")
+    # ── Appearance ───────────────────────────────────────────────────────────
+    # Everything here applies the moment it's picked, like a Mac: the desktop is
+    # the preview. Each change offers Undo in its toast.
+    MODE_TILES = [("dark", "Dark"), ("light", "Light"), ("high-contrast", "High contrast")]
+    WALLPAPER_NAMES = {"prime-tide.jpg": "Tide", "prime-aurora.jpg": "Aurora", "prime-dune.jpg": "Dune",
+                       "prime-dusk.jpg": "Dusk", "prime-ember.jpg": "Ember", "prime-emblem.jpg": "Emblem",
+                       "prime-graphite.jpg": "Graphite"}
+    thumbs = {}
+
+    class _Into:
+        """Lets the row helpers add to an expander row as they would to a group."""
+        def __init__(self, add):
+            self.add = add
+
+    def mode_palette(mode):
         try:
-            original = json.loads(sh(theme_tool, "--studio-state"))
-        except ValueError:
-            group(page, "Appearance Studio", "Could not read the current appearance.")
-            return
+            with open(os.path.join(LAYER, "default/tokens.json"), encoding="utf-8") as f:
+                return json.load(f)["modes"][mode]
+        except (OSError, ValueError, KeyError):
+            return {}
 
-        draft = dict(original)
-        presets = [
-            ("Tide", "prime-tide.jpg", "60a5fa"),
-            ("Aurora", "prime-aurora.jpg", "34d399"),
-            ("Ember", "prime-ember.jpg", "fb923c"),
-        ]
-        g = group(page, "Appearance Studio", "Changes stay in the preview until you select Apply.")
-        preview = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN)
-        preview.add_css_class("appearance-preview")
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
-        preview.set_child(picture)
-        scene = Gtk.DrawingArea()
-        scene.update_property([Gtk.AccessibleProperty.LABEL], ["Desktop preview with bar, Start, notifications and dock"])
-        preview.add_overlay(scene)
-        frame = Gtk.AspectFrame(ratio=2.52, obey_child=False, child=preview)
-        frame.set_size_request(-1, 216)
-        g.add(frame)
-        g = group(page)
+    def rgb(hx, fallback=(0.5, 0.5, 0.5)):
+        h = str(hx).strip().lstrip("#")
+        return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)) if re.fullmatch(r"[0-9a-fA-F]{6}", h) else fallback
 
-        def draw(_area, cr, width, height):
-            if width < 1 or height < 1:
+    def rounded(cr, x, y, w, h, r):
+        r = max(0.0, min(r, w / 2, h / 2))
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -1.5708, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, 1.5708)
+        cr.arc(x + r, y + h - r, r, 1.5708, 3.1416)
+        cr.arc(x + r, y + r, r, 3.1416, 4.7124)
+        cr.close_path()
+
+    def thumbnail(path, width=320):
+        """A small texture of an image (cached), or None if it can't be read."""
+        if path in thumbs:
+            return thumbs[path]
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, -1, True)
+            fmt = Gdk.MemoryFormat.R8G8B8A8 if pb.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
+            tex = Gdk.MemoryTexture.new(pb.get_width(), pb.get_height(), fmt, pb.read_pixel_bytes(), pb.get_rowstride())
+        except GLib.Error:
+            tex = None
+        thumbs[path] = tex
+        return tex
+
+    def tile_picker(items, current, on_pick, width, height, per_line=None, css="settings-tiles"):
+        """Picture tiles, one of them chosen — items: [(value, label, visual)], where
+        visual draws (cr, w, h) or is a texture. on_pick(value) → True if it took."""
+        fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True,
+                         activate_on_single_click=True, column_spacing=10, row_spacing=10,
+                         max_children_per_line=per_line or len(items), min_children_per_line=min(len(items), per_line or len(items)),
+                         halign=Gtk.Align.START)
+        fb.add_css_class(css)
+        children = {}
+        for value, label, visual in items:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+            frame = Gtk.Box(overflow=Gtk.Overflow.HIDDEN, halign=Gtk.Align.CENTER)
+            frame.add_css_class("settings-tile-visual")
+            frame.set_size_request(width, height)
+            if callable(visual):
+                da = Gtk.DrawingArea(content_width=width, content_height=height, hexpand=True, vexpand=True)
+                da.set_draw_func(lambda _a, cr, w, h, f=visual: f(cr, w, h))
+                frame.append(da)
+            else:
+                frame.append(Gtk.Picture(paintable=visual, content_fit=Gtk.ContentFit.COVER, can_shrink=True,
+                                         hexpand=True, vexpand=True))
+            box.append(frame)
+            if label:
+                lab = Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
+                lab.add_css_class("settings-tile-label")
+                box.append(lab)
+            child = Gtk.FlowBoxChild(child=box)
+            child.update_property([Gtk.AccessibleProperty.LABEL], [label or str(value)])
+            child.prime_value = value
+            fb.append(child)
+            children[value] = child
+        state = {"value": current}
+        if current in children:
+            fb.select_child(children[current])
+
+        def activated(_fb, child):
+            value = child.prime_value
+            if value == state["value"] and value in children:
                 return
-            sx, sy = width / 600, height / 238
-            cr.scale(sx, sy)
-            tok = prime_tokens.load_tokens()
-            pal = tok["palette"]
-            colour = draft.get("accent", tok["accent"])
-            accent = [int(colour[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-            scale = {"small": 0.9, "default": 1, "large": 1.15, "larger": 1.3}.get(draft.get("text"), 1)
+            if on_pick(value):
+                state["value"] = value
+            elif state["value"] in children:
+                fb.select_child(children[state["value"]])
+            else:
+                fb.unselect_all()
+        fb.connect("child-activated", activated)
+        fb.prime_children, fb.prime_state = children, state
+        return fb
 
-            def hex01(hx, fallback=(0.06, 0.06, 0.08)):
-                s = str(hx).strip().lstrip("#")
-                if len(s) != 6:
-                    return fallback
-                return (int(s[0:2], 16) / 255, int(s[2:4], 16) / 255, int(s[4:6], 16) / 255)
+    def tile_group(page, title, description, picker):
+        g = group(page, title, description)
+        holder = Gtk.Box(margin_top=4, margin_bottom=2)
+        holder.append(picker)
+        g.add(holder)
+        return g
 
-            surf = hex01(pal.get("surface_1", "#0c0c10"))
-            ink1 = hex01(pal.get("ink_1", "#ececef"), (0.94, 0.94, 0.96))
-            ink2 = hex01(pal.get("ink_2", "#a1a1a6"), (0.68, 0.68, 0.72))
+    def undo_toast(win, text, undo):
+        t = Adw.Toast(title=GLib.markup_escape_text(text), timeout=5)
+        t.set_button_label("Undo")
+        t.connect("button-clicked", lambda *_a: undo())
+        win.toasts.add_toast(t)
 
-            def panel(x, y, w, h, radius=10, alpha=0.92):
-                cr.new_sub_path()
-                for cx, cy, start in ((x + w - radius, y + radius, -90), (x + w - radius, y + h - radius, 0),
-                                      (x + radius, y + h - radius, 90), (x + radius, y + radius, 180)):
-                    cr.arc(cx, cy, radius, start * 0.01745329252, (start + 90) * 0.01745329252)
-                cr.close_path()
-                cr.set_source_rgba(surf[0], surf[1], surf[2], alpha)
-                cr.fill()
+    def quietly(win, work, then):
+        """A slow change off the main thread; then(worked, why) back on it."""
+        def run():
+            try:
+                good, why = work()
+            except Exception as e:                  # noqa: BLE001 — say it, don't crash the window
+                good, why = False, str(e)
+            GLib.idle_add(lambda: then(good, why) and False)
+        threading.Thread(target=run, daemon=True).start()
 
-            def label(x, y, value, w, muted=False, coloured=False, size=12):
-                text = PangoCairo.create_layout(cr)
-                text.set_text(value, -1)
-                font = Pango.FontDescription.from_string("Inter")
-                font.set_absolute_size(int(size * scale * Pango.SCALE))
-                text.set_font_description(font)
-                text.set_width(int(w * Pango.SCALE))
-                text.set_ellipsize(Pango.EllipsizeMode.END)
-                cr.set_source_rgb(*(accent if coloured else ink2 if muted else ink1))
-                cr.move_to(x, y)
-                PangoCairo.show_layout(cr, text)
-
-            cr.set_source_rgba(surf[0], surf[1], surf[2], 0.22)
-            cr.paint()
-            panel(14, 12, 572, 26, radius=8)
-            label(25, 18, "Prime", 90, coloured=True)
-            label(267, 18, "Friday · 9:41", 115)
-            label(496, 18, "Quick Settings", 84)
-            panel(22, 48, 222, 124)
-            label(35, 59, "Start", 185, size=14)
-            panel(34, 83, 197, 25, radius=6, alpha=0.75)
-            label(44, 88, "Find an app or setting", 181, muted=True)
-            for y, title in ((115, "Files"), (134, "Settings")):
-                label(44, y, "●", 14, coloured=True)
-                label(64, y, title, 144)
-            panel(355, 48, 224, 67)
-            label(369, 58, "Updates", 195, coloured=True)
-            label(369, 79, "You’re up to date", 195)
-            panel(194, 188, 212, 36)
-            for x, name in ((210, "Files"), (267, "Web"), (323, "Settings")):
-                label(x, 198, name, 76)
-                cr.set_source_rgb(*accent)
-                cr.arc(x + 9, 217, 2, 0, 6.283185307)
-                cr.fill()
-
-        scene.set_draw_func(draw)
-        wallpaper_row = Adw.ActionRow(title="Wallpaper", use_markup=False)
-        choose = Gtk.Button(label="Browse…", valign=Gtk.Align.CENTER)
-        wallpaper_row.add_suffix(choose)
-        wallpaper_row.set_activatable_widget(choose)
-        g.add(wallpaper_row)
-        original_accent = original["accent"]
-        accents = list(ACCENTS)
-        pinned = original.get("original")
-        if not (isinstance(pinned, list) and len(pinned) == 3 and all(isinstance(v, str) for v in pinned)
-                and re.fullmatch(r"[0-9a-f]{6}", pinned[1]) and pinned[2] in dict(TEXT_SIZES).values()):
-            pinned = [original["wallpaper"], original_accent, original["text"]]
-        for value in (original_accent, pinned[1]):
-            if value not in dict(accents).values():
-                accents.append((f"Custom · #{value}", value))
-        syncing = False
-        current_wallpaper = None
-
-        def update_preview():
-            nonlocal current_wallpaper
-            path = draft["wallpaper"]
-            if path != current_wallpaper:
-                try:
-                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 960, 600, True)
-                    pixels = Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
-                    texture = Gdk.MemoryTexture.new(pixbuf.get_width(), pixbuf.get_height(), pixels,
-                                                    pixbuf.read_pixel_bytes(), pixbuf.get_rowstride())
-                    picture.set_paintable(texture)
-                except GLib.Error:
-                    picture.set_paintable(None)
-                current_wallpaper = path
-            wallpaper_row.set_subtitle(os.path.basename(path) or "Unavailable")
-            scene.queue_draw()
-            dirty = any(draft[key] != original[key] for key in ("wallpaper", "accent", "text"))
-            apply_button.set_sensitive(dirty)
-            cancel_button.set_sensitive(dirty)
-
-        def changed(key, value):
-            if not syncing:
-                draft[key] = value
-                update_preview()
+    def toolbox_undoable(win, title, result):
+        """After a toolbox change: Undo in the toast (the toolbox keeps the previous state)."""
+        good, msg = result
+        if good:
+            undo_toast(win, title, lambda: (toolbox("undo_last", {}), win.refresh()))
             return True, ""
+        return False, msg or "That didn't change"
 
-        accent_row = choice(win, g, "Accent colour", "", accents, original_accent,
-                            lambda value: changed("accent", value))
-        hex_row = Adw.EntryRow(title="Custom accent colour (hex)", text="#" + original_accent)
-        hex_apply = Gtk.Button(label="Use", valign=Gtk.Align.CENTER)
-        hex_apply.update_property([Gtk.AccessibleProperty.LABEL], ["Apply custom hex accent"])
+    def draw_mode(mode, accent_hex):
+        pal = mode_palette(mode)
+        bg, card, line = rgb(pal.get("surface_0", "#0a0a0e")), rgb(pal.get("surface_2", "#14141a")), rgb(pal.get("ink_2", "#b0b3bd"))
+        ink = rgb(pal.get("ink_1", "#ececef"))
+        acc = rgb(accent_hex)
 
-        def use_custom_hex(*_a):
-            raw_hx = hex_row.get_text().strip().lstrip("#").lower()
-            if not re.fullmatch(r"[0-9a-f]{6}", raw_hx):
-                win.toast("Enter 6 hex digits like #60a5fa")
+        def draw(cr, w, h):
+            # a desktop in this mode: its wallpaper light, the bar, and a window with text and a button
+            import cairo
+            top, bottom = {"dark": ((.16, .25, .45), (.05, .08, .16)), "light": ((.80, .88, .97), (.55, .70, .90)),
+                           "high-contrast": ((.05, .05, .07), (0, 0, 0))}[mode]
+            grad = cairo.LinearGradient(0, 0, w * .4, h)
+            grad.add_color_stop_rgb(0, *top); grad.add_color_stop_rgb(1, *bottom)
+            cr.rectangle(0, 0, w, h); cr.set_source(grad); cr.fill()
+            cr.rectangle(0, 0, w, 8); cr.set_source_rgba(*bg, .82); cr.fill()
+            x, y, cw, chh = w * .16, h * .24, w * .68, h * .62
+            rounded(cr, x + 1, y + 3, cw, chh, 7); cr.set_source_rgba(0, 0, 0, .28); cr.fill()
+            rounded(cr, x, y, cw, chh, 7)
+            cr.set_source_rgb(*card); cr.fill_preserve()
+            if mode == "high-contrast":
+                cr.set_source_rgb(1, 1, 1); cr.set_line_width(1.5); cr.stroke()
+            else:
+                cr.new_path()
+            for i, c in enumerate(((1, .37, .34), (1, .74, .18), (.16, .79, .26))):
+                cr.arc(x + 9 + i * 8, y + 8, 2.5, 0, 6.2832); cr.set_source_rgb(*c); cr.fill()
+            for i, frac in enumerate((.62, .44, .52)):
+                rounded(cr, x + 10, y + 20 + i * 10, cw * frac * .8, 4, 2)
+                cr.set_source_rgba(*(ink if i == 0 else line), 1 if i == 0 else .5); cr.fill()
+            rounded(cr, x + cw - 36, y + chh - 16, 26, 9, 4.5); cr.set_source_rgb(*acc); cr.fill()
+        return draw
+
+    def draw_layout(kind, accent_hex):
+        acc = rgb(accent_hex)
+
+        def draw(cr, w, h):
+            cr.rectangle(0, 0, w, h); cr.set_source_rgb(.17, .22, .32); cr.fill()
+            if kind == "free":
+                frames = ((w * .1, h * .16, w * .52, h * .56, False), (w * .36, h * .32, w * .52, h * .56, True))
+            else:
+                frames = ((w * .06, h * .12, w * .43, h * .76, False), (w * .51, h * .12, w * .43, h * .76, True))
+            for x, y, fw, fh, front in frames:
+                rounded(cr, x + 1.5, y + 2.5, fw, fh, 6); cr.set_source_rgba(0, 0, 0, .3); cr.fill()
+                rounded(cr, x, y, fw, fh, 6); cr.set_source_rgb(*((.93, .94, .96) if front else (.74, .77, .83))); cr.fill()
+                rounded(cr, x, y, fw, 9, 6); cr.set_source_rgba(*(acc if front else (.5, .54, .62)), 1); cr.fill()
+        return draw
+
+    def draw_style(gap, radius, accent_hex):
+        acc = rgb(accent_hex)
+
+        def draw(cr, w, h):
+            cr.rectangle(0, 0, w, h); cr.set_source_rgb(.17, .22, .32); cr.fill()
+            g = 2 + gap * 1.6
+            r = radius * .55
+            col = (w - 3 * g) / 2
+            for i in range(2):
+                x = g + i * (col + g)
+                rounded(cr, x, g, col, h - 2 * g, r)
+                cr.set_source_rgb(*((.93, .94, .96) if i else (.8, .83, .88))); cr.fill_preserve()
+                if i:
+                    cr.set_source_rgb(*acc); cr.set_line_width(1.6); cr.stroke()
+                else:
+                    cr.new_path()
+        return draw
+
+    def draw_swatch(hx, child_ref, rainbow=False):
+        def draw(cr, w, h):
+            cx, cy, rad = w / 2, h / 2, min(w, h) / 2 - 1
+            if rainbow:
+                for i in range(12):
+                    cr.move_to(cx, cy)
+                    cr.arc(cx, cy, rad, i * .5236, (i + 1) * .5236)
+                    cr.close_path()
+                    hue = i / 12
+                    import colorsys
+                    cr.set_source_rgb(*colorsys.hsv_to_rgb(hue, .7, 1)); cr.fill()
+                cr.arc(cx, cy, rad * .42, 0, 6.2832); cr.set_source_rgb(1, 1, 1); cr.fill()
                 return
-            changed("accent", raw_hx)
-        hex_apply.connect("clicked", use_custom_hex)
-        hex_row.connect("entry-activated", use_custom_hex)
-        hex_row.add_suffix(hex_apply)
-        g.add(hex_row)
-        size_row = choice(win, g, "Text size", "", TEXT_SIZES, original["text"],
-                          lambda value: changed("text", value))
+            cr.arc(cx, cy, rad, 0, 6.2832); cr.set_source_rgb(*rgb(hx)); cr.fill_preserve()
+            cr.set_source_rgba(0, 0, 0, .14); cr.set_line_width(1); cr.stroke()   # pale colours keep an edge
+            child = child_ref.get("child")
+            if child is not None and child.is_selected():
+                cr.arc(cx, cy, rad * .3, 0, 6.2832); cr.set_source_rgb(1, 1, 1); cr.fill()
+        return draw
+
+    def walk_children(fb):
+        c = fb.get_first_child()
+        while c:
+            yield c
+            c = c.get_next_sibling()
+
+    def studio_state():
+        try:
+            return json.loads(sh(os.path.join(BIN, "prime-theme"), "--studio-state"))
+        except ValueError:
+            return None
+
+    def apply_look(win, what, wallpaper=None, accent=None):
+        """Wallpaper or accent, at once; Undo puts the previous look back."""
+        theme_tool = os.path.join(BIN, "prime-theme")
+        now = studio_state()
+        if now is None:
+            win.toast("Couldn't read the current appearance")
+            return False
+        args = (theme_tool, "--studio-apply", wallpaper or now["wallpaper"], accent or now["accent"], now["text"])
+
+        def then(good, why):
+            if good:
+                undo_toast(win, what, lambda: quietly(win, lambda: act(theme_tool, "--studio-restore"),
+                                                     lambda g, w: (win.refresh(), win.toast("Put back" if g else f"Couldn't undo — {w}"))))
+            else:
+                win.toast(f"Couldn't change it — {why}" if why else "Couldn't change it")
+                win.refresh()
+        quietly(win, lambda: act(*args), then)
+        return True
+
+    def accent_row(win, g, current):
+        r = Adw.ActionRow(title="Accent colour")
+        name = dict((v, n) for n, v in ACCENTS).get(current, f"Custom · #{current}")
+        r.set_subtitle(GLib.markup_escape_text(name))
+        values = list(ACCENTS)
+        if current not in dict((v, n) for n, v in ACCENTS):
+            values.append((f"Custom #{current}", current))
+        fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True,
+                         max_children_per_line=len(values) + 1, min_children_per_line=len(values) + 1,
+                         column_spacing=4, valign=Gtk.Align.CENTER)
+        fb.add_css_class("settings-swatches")
+        children = {}
+        for label, hx in values + [("Pick any colour…", "")]:
+            ref = {}
+            da = Gtk.DrawingArea(content_width=24, content_height=24)
+            da.set_draw_func(lambda _a, cr, w, h, f=draw_swatch(hx, ref, rainbow=not hx): f(cr, w, h))
+            child = Gtk.FlowBoxChild(child=da)
+            child.set_tooltip_text(label)
+            child.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            child.prime_value = hx
+            ref["child"] = child
+            fb.append(child)
+            children[hx] = child
+        if current in children:
+            fb.select_child(children[current])
+        fb.connect("selected-children-changed", lambda *_a: [c.get_child().queue_draw() for c in children.values()])
+        state = {"value": current}
+
+        def take(hx):
+            if hx == state["value"]:
+                return
+            state["value"] = hx
+            r.set_subtitle(GLib.markup_escape_text(dict((v, n) for n, v in ACCENTS).get(hx, f"Custom · #{hx}")))
+            apply_look(win, f"Accent colour: {r.get_subtitle()}", accent=hx)
+
+        def activated(_fb, child):
+            hx = child.prime_value
+            if hx:
+                take(hx)
+                return
+            fb.select_child(children[state["value"]]) if state["value"] in children else fb.unselect_all()
+            dlg = getattr(Gtk, "ColorDialog", None)
+            if dlg is None:
+                return
+            d = dlg(title="Accent colour", with_alpha=False)
+            start = Gdk.RGBA()
+            start.parse("#" + state["value"])
+
+            def chosen(dd, res):
+                try:
+                    c = dd.choose_rgba_finish(res)
+                except GLib.Error:
+                    return                                  # cancelled
+                take("".join(f"{round(v * 255):02x}" for v in (c.red, c.green, c.blue)))
+                GLib.idle_add(lambda: win.refresh() and False)
+            d.choose_rgba(win, start, None, chosen)
+        fb.connect("child-activated", activated)
+        r.add_suffix(fb)
+        r.prime_swatches = fb
+        g.add(r)
+        return r
+
+    def wallpaper_group(win, page, now):
+        shipped = sorted(p for p in os.listdir(os.path.join(LAYER, "wallpapers")) if p in WALLPAPER_NAMES)
+        order = ["prime-tide.jpg", "prime-aurora.jpg", "prime-dusk.jpg", "prime-dune.jpg",
+                 "prime-ember.jpg", "prime-graphite.jpg", "prime-emblem.jpg"]
+        paths = [os.path.join(LAYER, "wallpapers", n) for n in order if n in shipped]
+        cur = os.path.realpath(now["wallpaper"]) if now else ""
+        items = [(p, WALLPAPER_NAMES[os.path.basename(p)], thumbnail(p)) for p in paths]
+        if cur and cur not in [os.path.realpath(p) for p in paths] and thumbnail(cur) is not None:
+            items.insert(0, (cur, os.path.splitext(os.path.basename(cur))[0][:24], thumbnail(cur)))
+
+        def plus(cr, w, h):
+            cr.rectangle(0, 0, w, h); cr.set_source_rgba(.5, .5, .56, .16); cr.fill()
+            cr.set_source_rgba(.5, .52, .58, 1); cr.set_line_width(2.2)
+            cr.move_to(w / 2 - 9, h / 2); cr.line_to(w / 2 + 9, h / 2)
+            cr.move_to(w / 2, h / 2 - 9); cr.line_to(w / 2, h / 2 + 9); cr.stroke()
+        items = [(v, l, t if t is not None else plus) for v, l, t in items]
+        items.append(("", "Add a picture…", plus))
+        current = next((v for v, *_ in items if v and os.path.realpath(v) == cur), None)
 
         def pick(path):
             if not path:
-                return
+                def got(chosen):
+                    try:
+                        GdkPixbuf.Pixbuf.new_from_file_at_scale(chosen, 32, 32, True)
+                    except GLib.Error:
+                        win.toast("That file isn't a picture Prime can show")
+                        return
+                    apply_look(win, f"Wallpaper: {os.path.basename(chosen)}", wallpaper=chosen)
+                    GLib.timeout_add(1500, lambda: win.refresh() and False)
+                pick_file(win, "Choose a wallpaper", got)
+                return False
+            return apply_look(win, f"Wallpaper: {dict((v, l) for v, l, _ in items).get(path, '')}", wallpaper=path)
+        fb = tile_picker(items, current, pick, 150, 94, per_line=4)
+        g = tile_group(page, "Wallpaper", "", fb)
+        g.prime_tiles = fb
+        return g
+
+    def p_appearance(win):
+        page = Adw.PreferencesPage()
+        tok = prime_tokens.load_tokens()
+        st = managed()
+        now = studio_state()
+        accent = (now or {}).get("accent", tok["accent"])
+
+        def pick_mode(mode):
+            old = tok["mode"]
+            if mode == old:
+                return True
+
+            def then(good, why):
+                if good:
+                    undo_toast(win, f"Appearance: {dict(MODE_TILES)[mode]}",
+                               lambda: quietly(win, lambda: tb("appearance_mode", old), lambda *_a: win.refresh()))
+                    tok["mode"] = mode
+                else:
+                    win.toast(why or "Couldn't change the appearance")
+                    win.refresh()
+            quietly(win, lambda: tb("appearance_mode", mode), then)
+            return True
+        modes = tile_picker([(m, label, draw_mode(m, accent)) for m, label in MODE_TILES], tok["mode"], pick_mode,
+                            150, 96)
+        gm = tile_group(page, "Appearance", "The bar, menus, windows and apps follow it", modes)
+        gm.prime_tiles = modes
+        ga = group(page)
+        accent_hex = accent
+        accent = accent_row(win, ga, accent_hex)
+        wall = wallpaper_group(win, page, now)
+
+        layout = tile_picker([("free", "Free", draw_layout("free", accent_hex)), ("tidy", "Side by side", draw_layout("tidy", accent_hex))],
+                             st.get("window_layout", "free"),
+                             lambda v: toolbox_undoable(win, "Windows: " + ("free" if v == "free" else "side by side"),
+                                                        tb("window_layout", v))[0], 150, 94)
+        gl = tile_group(page, "Window layout", "Free: windows float and open in the middle, like a Mac. Side by side: "
+                        "they share the screen. Super+Shift+V flips one window either way.", layout)
+        gl.prime_tiles = layout
+        cur_look = {"rounded": "standard", "airy": "spacious"}.get(st.get("look", "standard"), st.get("look", "standard"))
+        shapes = {"standard": (4, 14), "compact": (3, 10), "sharp": (1, 0), "spacious": (8, 18)}
+        style = tile_picker([(v, name, draw_style(*shapes[v], accent_hex)) for name, v in LOOKS], cur_look,
+                            lambda v: toolbox_undoable(win, f"Window style: {dict((b, a) for a, b in LOOKS)[v]}",
+                                                       toolbox("set_look", {"preset": v}))[0] and (win.refresh() or True),
+                            112, 72)
+        gs = tile_group(page, "Window style", "Corners and the space between windows", style)
+        gs.prime_tiles = style
+        fine = Adw.ExpanderRow(title="Fine-tune", subtitle="Gaps, corners, border and blur strength")
+        into = _Into(fine.add_row)
+        slider(win, into, "Inner window gaps", "Between neighbouring windows", 0, 24, 1,
+               float(st.get("gaps_in", tok["gaps_in"])), lambda x: tb("gaps_in", int(round(x))))
+        slider(win, into, "Outer screen gaps", "Around the edges of the screen", 0, 32, 1,
+               float(st.get("gaps_out", tok["gaps_out"])), lambda x: tb("gaps_out", int(round(x))))
+        slider(win, into, "Corner rounding", "How round window corners are", 0, 30, 1,
+               float(st.get("rounding", tok["rounding"])), lambda x: tb("rounding", int(round(x))))
+        slider(win, into, "Border thickness", "The focused window's outline", 0, 4, 1,
+               float(st.get("border_size", tok["border_size"])), lambda x: tb("border_size", int(round(x))))
+        slider(win, into, "Blur strength", "How softly windows behind show through", 2, 16, 1,
+               float(st.get("blur_size", tok["blur_size"])), lambda x: tb("blur_size", int(round(x))))
+        group(page).add(fine)                    # its own box, under the tiles
+
+        ge = group(page, "Effects")
+        switch(win, ge, "Frosted blur", "Soft blur behind the bar, menus and see-through windows",
+               st.get("blur", "on") != "off", lambda on: tb("blur", "on" if on else "off"))
+        switch(win, ge, "Animations", "Windows slide and fade; off is calmer and faster",
+               st.get("animations", "on") != "off", lambda on: tb("animations", "on" if on else "off"))
+        switch(win, ge, "Focus follows mouse", "Pointing at a window makes it the active one, without a click",
+               st.get("focus_follows_mouse", "off") == "on", lambda on: tb("focus_follows_mouse", "on" if on else "off"))
+
+        app_rules_group(win, page)
+
+        def sync():
+            """The look changed (here, in Welcome, from Prime or a terminal): move the
+            selections to match, in place, so the page doesn't jump to the top."""
+            state["pending"] = 0
+            if page.get_root() is None:
+                return False
+            now2 = studio_state() or {}
+            mode_now = prime_tokens.load_tokens().get("mode", tok["mode"])
+            tok["mode"] = mode_now
+            for fb, value in ((modes, mode_now),):
+                if value in fb.prime_children and fb.prime_state["value"] != value:
+                    fb.prime_state["value"] = value
+                    fb.select_child(fb.prime_children[value])
+            hx = now2.get("accent")
+            sw = accent.prime_swatches
+            kids = {c.prime_value: c for c in walk_children(sw)}
+            if hx in kids and hx not in [c.prime_value for c in sw.get_selected_children()]:
+                sw.select_child(kids[hx])
+                accent.set_subtitle(GLib.markup_escape_text(dict((v, n) for n, v in ACCENTS).get(hx, f"Custom · #{hx}")))
+            wp = os.path.realpath(now2.get("wallpaper", "") or "")
+            for v, child in wall.prime_tiles.prime_children.items():
+                if v and os.path.realpath(v) == wp and not child.is_selected():
+                    wall.prime_tiles.prime_state["value"] = v
+                    wall.prime_tiles.select_child(child)
+            return False
+        state = {"pending": 0}
+
+        def changed(*_a):
+            if state["pending"]:
+                GLib.source_remove(state["pending"])
+            state["pending"] = GLib.timeout_add(500, sync)
+        mon = Gio.File.new_for_path(os.path.join(HOME, ".config/prime/theme/resolved.json")).monitor_file(
+            Gio.FileMonitorFlags.NONE, None)
+        mon.connect("changed", changed)
+        page.prime_monitor = mon                   # kept as long as the page is
+
+        g4 = group(page, "Advanced")
+        editor = next((e for e in ("gnome-text-editor", "mousepad", "kate", "gedit") if has(e)), "xdg-open")
+        opener(g4, "Edit the window & keyboard settings file", "Your own lines win over Prime's", [editor,
+               os.path.join(HOME, ".config/hypr/hyprland.conf")], "Edit")
+        opener(g4, "Preview the screen saver", "What shows before the screen locks", ["prime-screensaver"], "Preview")
+        reset_section_group(win, page, "appearance",
+                            subtitle="Mode, accent, wallpaper and windows — Prime's own look")
+        return page
+
+    # ── rules for one app's windows ──────────────────────────────────────────
+    def installed_apps():
+        """[(window class, name, icon)] for the apps in the menu, by name."""
+        apps, seen = [], set()
+        for a in Gio.AppInfo.get_all():
+            if not a.should_show() or not a.get_id():
+                continue
+            cls = (a.get_startup_wm_class() if hasattr(a, "get_startup_wm_class") else None) or a.get_id()[:-len(".desktop")]
+            if cls in seen:
+                continue
+            seen.add(cls)
+            apps.append((cls, a.get_display_name() or a.get_name() or cls, a.get_icon()))
+        return sorted(apps, key=lambda t: t[1].casefold())
+
+    def rule_words(rules):
+        words = []
+        for r in rules:
+            if r == "float on":
+                words.append("Floats")
+            elif r == "tile on":
+                words.append("Side by side")
+            elif r == "center on":
+                words.append("In the middle")
+            elif r == "pin on":
+                words.append("On every workspace")
+            elif r.startswith("workspace "):
+                words.append(f"Opens on workspace {r.split()[1]}")
+            elif r.startswith("opacity "):
+                try:
+                    words.append(f"{round(float(r.split()[1]) * 100)}% opaque")
+                except ValueError:
+                    words.append(r)
+            else:
+                words.append(r)
+        return " · ".join(words) or "Custom rule"
+
+    def app_rules_group(win, page):
+        gw = group(page, "Rules for one app", "How a particular app's windows open")
+        ok_wr, wr_res = toolbox_result("list_window_rules", {})
+        rules = (wr_res.get("window_rules", []) if isinstance(wr_res, dict) else []) or managed_state().get("window_rules", [])
+        apps = {cls: (name, icon) for cls, name, icon in installed_apps()}
+        for wr in rules:
+            mc = wr.get("match_class", "")
+            name, icon = apps.get(mc, (mc, None))
+            r = Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=GLib.markup_escape_text(rule_words(wr.get("rules", []))))
+            img = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
+            img.set_pixel_size(32)
+            r.add_prefix(img)
+            ch = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+            ch.update_property([Gtk.AccessibleProperty.LABEL], [f"Change the rule for {name}"])
+            ch.connect("clicked", lambda *_a, mc=mc, name=name, icon=icon, rr=wr.get("rules", []):
+                       rule_dialog(win, (mc, name, icon), rr))
+            rm = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
+            rm.update_property([Gtk.AccessibleProperty.LABEL], [f"Remove the rule for {name}"])
+            rm.connect("clicked", lambda *_a, mc=mc, name=name: (
+                toolbox_undoable(win, f"Rule for {name} removed", toolbox("remove_window_rule", {"match_class": mc})),
+                win.refresh()))
+            r.add_suffix(ch)
+            r.add_suffix(rm)
+            gw.add(r)
+        if not rules:
+            info(gw, "No app rules yet", "For example: always open the calculator floating, in the middle",
+                 "preferences-system-windows-symbolic")
+        buttons_row(gw, "Add a rule for an app", "Float it, centre it, keep it on every workspace or fade it",
+                    [("Add…", lambda *_a: rule_dialog(win), "suggested")])
+        return gw
+
+    def rule_dialog(win, app=None, existing=()):
+        """Choose an app (by name and icon), then how its windows open."""
+        d = Adw.Window(transient_for=win, modal=True, title="Rule for an app")
+        d.set_default_size(460, 600)
+        nav = Adw.NavigationView()
+        d.set_content(nav)
+
+        def options(cls, name, icon):
+            tv = Adw.ToolbarView()
+            hb = Adw.HeaderBar()
+            save = Gtk.Button(label="Save")
+            save.add_css_class("suggested-action")
+            hb.pack_end(save)
+            tv.add_top_bar(hb)
+            pg = Adw.PreferencesPage()
+            head = Adw.PreferencesGroup()
+            who = Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=GLib.markup_escape_text(cls))
+            img = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
+            img.set_pixel_size(40)
+            who.add_prefix(img)
+            head.add(who)
+            pg.add(head)
+            rg = Adw.PreferencesGroup(title="Its windows")
+            mode = Adw.ComboRow(title="Open", use_markup=False)
+            mode.set_model(Gtk.StringList.new(["As the window layout says", "Floating", "Side by side"]))
+            mode.set_selected(1 if "float on" in existing else 2 if "tile on" in existing else 0)
+            center = Adw.SwitchRow(title="In the middle of the screen", active="center on" in existing)
+            pin = Adw.SwitchRow(title="On every workspace", active="pin on" in existing)
+            ws_now = next((r.split()[1] for r in existing if r.startswith("workspace ")), "")
+            ws = Adw.ComboRow(title="Workspace", subtitle="Where it opens", use_markup=False)
+            ws.set_model(Gtk.StringList.new(["Wherever you are"] + [str(i) for i in range(1, 11)]))
+            ws.set_selected(int(ws_now) if ws_now.isdigit() else 0)
+            op_now = next((r.split()[1] for r in existing if r.startswith("opacity ")), "1")
+            opacity = Adw.SpinRow.new_with_range(30, 100, 5)
+            opacity.set_title("Opacity")
+            opacity.set_subtitle("Percent — below 100, what's behind shows through")
             try:
-                GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 32, 32, True)
-            except GLib.Error:
-                win.toast("Choose a readable image for the wallpaper.")
-            else:
-                changed("wallpaper", path)
+                opacity.set_value(round(float(op_now) * 100))
+            except ValueError:
+                opacity.set_value(100)
+            for row in (mode, center, pin, ws, opacity):
+                rg.add(row)
+            pg.add(rg)
+            tv.set_content(pg)
 
-        choose.connect("clicked", lambda *_: pick_file(win, "Choose a wallpaper", pick))
+            def do_save(*_a):
+                payload = {"match_class": cls, "mode": ["", "float", "tile"][mode.get_selected()],
+                           "center": center.get_active(), "pin": pin.get_active()}
+                if ws.get_selected() > 0:
+                    payload["workspace"] = str(ws.get_selected())
+                if opacity.get_value() < 100:
+                    payload["opacity"] = f"{opacity.get_value() / 100:.2f}"
+                good, msg = toolbox("add_window_rule", payload)
+                if not good:
+                    win.toast(msg or "Couldn't save the rule")
+                    return
+                d.close()
+                toolbox_undoable(win, f"Rule for {name} saved", (good, msg))
+                win.refresh()
+            save.connect("clicked", do_save)
+            save.update_property([Gtk.AccessibleProperty.LABEL], [f"Save the rule for {name}"])
+            return Adw.NavigationPage(title=name, child=tv, tag="options")
 
-        def choose_look(wallpaper, accent, text):
-            nonlocal syncing
-            draft.update(wallpaper=wallpaper, accent=accent, text=text)
-            syncing = True
-            accent_row.set_selected(next(i for i, (_, value) in enumerate(accents) if value == accent))
-            size_row.set_selected(next(i for i, (_, value) in enumerate(TEXT_SIZES) if value == text))
-            syncing = False
-            update_preview()
+        if app is not None:
+            nav.add(options(*app))
+        else:
+            tv = Adw.ToolbarView()
+            tv.add_top_bar(Adw.HeaderBar())
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=12, margin_end=12,
+                          margin_top=6, margin_bottom=12)
+            entry = Gtk.SearchEntry(placeholder_text="Find an app")
+            box.append(entry)
+            lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
+            lb.add_css_class("boxed-list")
+            for cls, name, icon in installed_apps():
+                r = Adw.ActionRow(title=GLib.markup_escape_text(name), activatable=True)
+                img = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
+                img.set_pixel_size(28)
+                r.add_prefix(img)
+                r.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+                r.prime_app = (cls, name, icon)
+                lb.append(r)
+            other = Adw.EntryRow(title="Or type its window class")
+            other.set_show_apply_button(True)
+            lb.append(other)
 
-        preset_looks = {name: (os.path.join(LAYER, "wallpapers", wallpaper), accent)
-                        for name, wallpaper, accent in presets}
+            def filt(row):
+                if not hasattr(row, "prime_app"):
+                    return True                         # the "type its class" row stays
+                q = entry.get_text().strip().casefold()
+                return not q or q in row.prime_app[1].casefold() or q in row.prime_app[0].casefold()
+            lb.set_filter_func(filt)
+            entry.connect("search-changed", lambda *_a: lb.invalidate_filter())
+            lb.connect("row-activated", lambda _l, row: hasattr(row, "prime_app") and nav.push(options(*row.prime_app)))
 
-        def choose_preset(name):
-            if name == "Current look":
-                choose_look(original["wallpaper"], original_accent, original["text"])
-            elif name == "Original look":
-                choose_look(*pinned)
-            else:
-                choose_look(*preset_looks[name], draft["text"])
-            return True, ""
-
-        preset_row = choice(win, g, "Preset", "Preview a wallpaper and accent",
-                            [(name, name) for name in ("Current look", *preset_looks, "Original look")],
-                            "Current look", choose_preset)
-
-        def run_change(args, done_message):
-            g.set_sensitive(False)
-            def finished(success):
-                g.set_sensitive(True)
-                if success and win.content_view.get_content() is page:
-                    win.show("appearance")
-            background(win, lambda: act(theme_tool, *args), done_message,
-                       "Could not change the appearance", refresh=False, on_complete=finished)
-
-        controls = Adw.ActionRow(title="Desktop appearance")
-        cancel_button = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
-
-        def cancel(*_args):
-            preset_row.set_selected(0)
-            choose_preset("Current look")
-
-        cancel_button.connect("clicked", cancel)
-        controls.add_suffix(cancel_button)
-        apply_button = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER)
-        apply_button.add_css_class("suggested-action")
-        apply_button.connect("clicked", lambda *_: run_change(
-            ("--studio-apply", draft["wallpaper"], draft["accent"], draft["text"]), "Appearance applied"))
-        controls.add_suffix(apply_button)
-        g.add(controls)
-        recovery = Adw.ActionRow(title="Previous appearance")
-        restore = Gtk.Button(label="Restore previous", valign=Gtk.Align.CENTER, sensitive=original["previous"])
-        restore.connect("clicked", lambda *_: run_change(("--studio-restore",), "Previous appearance restored"))
-        recovery.add_suffix(restore)
-        g.add(recovery)
-        update_preview()
+            def typed(*_a):
+                c = other.get_text().strip()
+                if c:
+                    nav.push(options(c, c, None))
+            other.connect("apply", typed)
+            sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=lb)
+            box.append(sc)
+            tv.set_content(box)
+            nav.add(Adw.NavigationPage(title="Choose an app", child=tv, tag="apps"))
+        d.present()
+        return d
 
     def p_dock(win):
         page = Adw.PreferencesPage()
@@ -3694,117 +4138,6 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(gk, "Use the bar from the keyboard", "Every bar item and its menu (Super+Alt+B)", ["prime-bar", "--keys"])
         reset_section_group(win, page, "bar",
                             subtitle="Clock and items — 24-hour time stays as set in Date & Time")
-        return page
-
-    def p_appearance(win):
-        page = Adw.PreferencesPage()
-        tok = prime_tokens.load_tokens()
-        st = managed()
-        gm = group(page, "Appearance mode", "Applies across Prime windows, the bar, menus, and terminal")
-        choice(win, gm, "Appearance mode", "Dark, Light, or High contrast", MODES, tok["mode"],
-               lambda mode: (
-                   done(ok("prime-theme", "--set-mode", mode), f"Appearance set to {mode.replace('-', ' ')}")
-                   if os.environ.get("PRIME_SETTINGS_DRY") else
-                   tb("appearance_mode", mode)
-               ))
-        appearance_studio(win, page)
-
-        g = group(page, "Window behaviour")
-        choice(win, g, "Window layout", "Free: windows float and open in the middle, like a Mac or Windows. "
-               "Tidy: they sit side by side. Super+Shift+V flips one window either way.",
-               [("Free (like a Mac or Windows)", "free"), ("Tidy (side by side)", "tidy")],
-               st.get("window_layout", "free"), lambda v: tb("window_layout", v))
-        cur_look = {"rounded": "standard", "airy": "spacious"}.get(st.get("look", "standard"), st.get("look", "standard"))
-        choice(win, g, "Window style", "Corners and the space between windows", LOOKS, cur_look,
-               lambda p: toolbox("set_look", {"preset": p}))
-
-        ge = group(page, "Window effects & layout")
-        slider(win, ge, "Inner window gaps", "Space between neighbouring windows", 0, 24, 1,
-               float(st.get("gaps_in", tok["gaps_in"])), lambda x: tb("gaps_in", int(round(x))))
-        slider(win, ge, "Outer screen gaps", "Space around the edges of the screen", 0, 32, 1,
-               float(st.get("gaps_out", tok["gaps_out"])), lambda x: tb("gaps_out", int(round(x))))
-        slider(win, ge, "Corner rounding", "How round window corners appear", 0, 30, 1,
-               float(st.get("rounding", tok["rounding"])), lambda x: tb("rounding", int(round(x))))
-        slider(win, ge, "Border thickness", "Width of the active window border", 0, 4, 1,
-               float(st.get("border_size", tok["border_size"])), lambda x: tb("border_size", int(round(x))))
-        switch(win, ge, "Frosted blur", "Soft background blur behind panels and floating windows",
-               st.get("blur", "on") != "off", lambda on: tb("blur", "on" if on else "off"))
-        slider(win, ge, "Blur strength", "How softly background windows blur through", 2, 16, 1,
-               float(st.get("blur_size", tok["blur_size"])), lambda x: tb("blur_size", int(round(x))))
-        switch(win, ge, "Animations", "Windows slide and fade; off is calmer and faster",
-               st.get("animations", "on") != "off", lambda on: tb("animations", "on" if on else "off"))
-        switch(win, ge, "Focus follows mouse", "Moving the pointer over a window focuses it without clicking",
-               st.get("focus_follows_mouse", "off") == "on", lambda on: tb("focus_follows_mouse", "on" if on else "off"))
-
-        gw = group(page, "Window rules", "Choose how specific apps open by default")
-        ok_wr, wr_res = toolbox_result("list_window_rules", {})
-        rules = (wr_res.get("window_rules", []) if isinstance(wr_res, dict) else []) or managed_state().get("window_rules", [])
-
-        def open_rule_dialog():
-            d = Adw.Window(transient_for=win, modal=True, title="Add window rule")
-            d.set_default_size(440, -1)
-            tv = Adw.ToolbarView()
-            tv.add_top_bar(Adw.HeaderBar())
-            pg = Adw.PreferencesPage()
-            rg = Adw.PreferencesGroup(description="Match an app by its class name (e.g. firefox, kitty, steam).")
-            cls_row = Adw.EntryRow(title="App class")
-            mode_row = Adw.ComboRow(title="Window mode", use_markup=False)
-            mode_row.set_model(Gtk.StringList.new(["Default", "Always float", "Always tile"]))
-            center_row = Adw.SwitchRow(title="Center when opening")
-            pin_row = Adw.SwitchRow(title="Pin to all workspaces")
-            ws_row = Adw.EntryRow(title="Open on workspace (1–10, optional)")
-            op_row = Adw.EntryRow(title="Opacity (0.3–1.0, optional)")
-            for r in (cls_row, mode_row, center_row, pin_row, ws_row, op_row):
-                rg.add(r)
-            pg.add(rg)
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            box.append(pg)
-            bt = Gtk.Button(label="Save rule", halign=Gtk.Align.END, margin_end=16, margin_bottom=16)
-            bt.add_css_class("suggested-action")
-            box.append(bt)
-            tv.set_content(box)
-            d.set_content(tv)
-
-            def save_rule(*_a):
-                modes = ["", "float", "tile"]
-                payload = {
-                    "match_class": cls_row.get_text().strip(),
-                    "mode": modes[mode_row.get_selected()],
-                    "center": center_row.get_active(),
-                    "pin": pin_row.get_active(),
-                }
-                if ws_row.get_text().strip():
-                    payload["workspace"] = ws_row.get_text().strip()
-                if op_row.get_text().strip():
-                    payload["opacity"] = op_row.get_text().strip()
-                good, msg = toolbox("add_window_rule", payload)
-                win.toast(msg or ("Rule saved" if good else "Couldn't save rule"))
-                if good:
-                    d.close()
-                    win.refresh()
-            bt.connect("clicked", save_rule)
-            d.present()
-
-        for wr in rules:
-            mc = wr.get("match_class", "")
-            desc = ", ".join(wr.get("rules", [])) or "Custom rule"
-            buttons_row(gw, mc, desc, [
-                ("Remove", lambda mc=mc: (
-                    win.toast(toolbox("remove_window_rule", {"match_class": mc})[1] or f"Removed rule for {mc}"),
-                    win.refresh(),
-                ), ""),
-            ])
-        if not rules:
-            info(gw, "No custom window rules yet", "Add one to float, pin, or place a specific app automatically")
-        buttons_row(gw, "Add a window rule", "Override floating, tiling, workspace, or opacity for one app",
-                    [("Add rule…", open_rule_dialog, "suggested")])
-
-        g4 = group(page, "Advanced")
-        opener(g4, "Edit the window & keyboard settings file", "Your own lines win over Prime's", ["gnome-text-editor",
-               os.path.join(HOME, ".config/hypr/hyprland.conf")], "Edit")
-        g3 = group(page, "Screen saver")
-        opener(g3, "Preview the screen saver", "What shows before the screen locks", ["prime-screensaver"], "Preview")
-        reset_section_group(win, page, "appearance")
         return page
 
     def p_notifications(win):
@@ -4074,18 +4407,23 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                st.get("mouse_acceleration", "off") == "on", lambda on: tb("mouse_acceleration", "on" if on else "off"))
         switch(win, g, "Left-handed", "Swap the left and right buttons",
                st.get("left_handed", "off") == "on", lambda on: tb("left_handed", "on" if on else "off"))
-        switch(win, g, "Natural scrolling", "Content follows your fingers, like on a phone",
-               st.get("natural_scroll", "on") == "on", lambda on: tb("natural_scroll", "on" if on else "off"))
+        wheel = st.get("mouse_natural_scroll", st.get("natural_scroll", "off"))
+        switch(win, g, "Natural scrolling", "The wheel moves the page like a phone screen",
+               wheel == "on", lambda on: tb("mouse_natural_scroll", "on" if on else "off"))
         g2 = group(page, "Touchpad")
         if sh("prime-settings", "--tap-guard") == "blocked":
             info(g2, "Tap to click is off", "This driver can close your desktop when you tap. Use the physical buttons below the touchpad.")
         else:
             switch(win, g2, "Tap to click", "A light tap counts as a click",
                    st.get("tap_to_click", "on") == "on", lambda on: tb("tap_to_click", "on" if on else "off"))
+        switch(win, g2, "Natural touchpad scrolling", "Content follows your fingers, like on a phone",
+               st.get("natural_scroll", "on") == "on", lambda on: tb("natural_scroll", "on" if on else "off"))
         switch(win, g2, "Touchpad works while typing", "Off: a palm on the touchpad can't move the cursor while you type",
                st.get("touchpad_while_typing", "off") == "on", lambda on: tb("touchpad_while_typing", "on" if on else "off"))
         g3 = group(page, "Gestures")
-        info(g3, "Swipe with three fingers", "Left or right moves between workspaces")
+        info(g3, "Swipe with three fingers", "Left or right: the next or previous workspace. Up or down: minimised windows",
+             "input-touchpad-symbolic")
+        info(g3, "Swipe with four fingers", "Left or right: moves the window. Up or down: full screen", "input-touchpad-symbolic")
         reset_section_group(win, page, "mouse")
         return page
 
@@ -6504,30 +6842,20 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if win.list.get_selected_row().pid != "appearance":
             fails.append("home navigation")
         appearance = win.built["appearance"]
-        mode_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Appearance mode")
-        if mode_row is None:
-            fails.append("Appearance mode selector missing")
-        else:
-            mode_row.set_selected(1)
-            mode_row.set_selected(0)
-            print("  PASS  Appearance mode selector switches cleanly")
-        preset_row = find_widget(appearance, lambda w: isinstance(w, Adw.ComboRow) and w.get_title() == "Preset")
-        apply_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Apply")
-        cancel_button = find_widget(appearance, lambda w: isinstance(w, Gtk.Button) and w.get_label() == "Cancel")
-        if all((preset_row, apply_button, cancel_button)):
-            initial = sh(os.path.join(BIN, "prime-theme"), "--studio-state")
-            preset_row.set_selected(3)   # Ember
-            if not apply_button.get_sensitive():
-                preset_row.set_selected(2)   # Aurora, if Ember is already applied
-            good = apply_button.get_sensitive()
-            cancel_button.emit("clicked")
-            good = good and not apply_button.get_sensitive() and preset_row.get_selected() == 0
-            good = good and sh(os.path.join(BIN, "prime-theme"), "--studio-state") == initial
-        else:
-            good = False
-        print(f"  {'PASS' if good else 'FAIL'}  Appearance preset preview and Cancel leave the saved theme alone")
+        # the look applies the moment it's picked, so this only reads: never pick here
+        tiles = []
+        find_widget(appearance, lambda w: isinstance(w, Gtk.FlowBox) and tiles.append(w) and False)
+        state_now = json.loads(sh(os.path.join(BIN, "prime-theme"), "--studio-state") or "{}")
+        chosen = [[c.prime_value for c in fb.get_selected_children()] for fb in tiles]
+        mode_ok = bool(tiles) and list(getattr(tiles[0], "prime_children", {})) == ["dark", "light", "high-contrast"] \
+            and chosen[0] == [prime_tokens.load_tokens()["mode"]]
+        accent_ok = len(tiles) > 1 and chosen[1] == [state_now.get("accent")]
+        wall_ok = len(tiles) > 2 and len(chosen[2]) == 1 and \
+            os.path.realpath(chosen[2][0]) == os.path.realpath(state_now.get("wallpaper", ""))
+        good = mode_ok and accent_ok and wall_ok
+        print(f"  {'PASS' if good else 'FAIL'}  Appearance shows the mode, accent and wallpaper that are set now")
         if not good:
-            fails.append("appearance preview")
+            fails.append("appearance pickers")
         win.search.set_text("sound")
         win.open_first_match()
         if win.list.get_selected_row().pid != "sound":

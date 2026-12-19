@@ -104,6 +104,8 @@ jobs:
         run: bash tests/check-settings-wifi.sh
       - name: Settings Bluetooth (look, pair with code/PIN/passkey, refuse, timeout, cancel, forget, radio, no adapter)
         run: bash tests/check-settings-bluetooth.sh
+      - name: Settings Sound (output test, level meters, mute, capture stops on exit, no source)
+        run: bash tests/check-settings-sound.sh
       - name: Welcome navigation
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py
       - name: Desktop text scaling

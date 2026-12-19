@@ -10,6 +10,8 @@ Items accepted for later. Not blocking the Phase 2 gate unless marked otherwise.
 
 ## Clean-up
 
+- **Apostrophes show as `&apos;` in row subtitles.** The shared `choice()` helper (and others) escape text with `GLib.markup_escape_text` and then set `use_markup=False`, so the escape is rendered literally. Visible wherever a subtitle contains an apostrophe, for example Sound's "the screen&apos;s speakers". Found during task 4; pre-existing, not introduced by Phase 2. The fix is to stop escaping where markup is already off, which touches a helper used by most pages, so it wants its own change with a full regression run.
+
 - **ShellCheck 0.12:** 23 warnings in 11 files that predate Phase 2. The worst is `layer/system/updates/prime-system-update` with 8. Twelve come from the checks new in 0.12 (SC2336/SC2337). `tests/check-shellcheck.sh` fails until they are fixed or justified.
 
 ## Deferred hardware checks
@@ -27,6 +29,8 @@ Run Settings from the branch under test on the ProBook, on Sean's network.
 7. Press the Wi-Fi hardware key (if fitted). The page explains it, without a dead switch. Press it again to restore.
 8. The bar's network icon opens Settings at Wi-Fi & Network.
 
-### Bluetooth with a real device (Sean present)
+### Bluetooth with a real device (Sean present, scheduled 19 Dec 2026, non-blocking)
 
-See the [Bluetooth report](bluetooth-2026-12-18.md#real-device-run-needs-sean).
+Deferred by Sean to a session with him present. Follow the steps in the [Bluetooth report](bluetooth-2026-12-18.md#real-device-run-needs-sean). The existing paired device on the desktop is left untouched throughout.
+
+**After it passes:** remove `blueman` from `os/arch/packages.txt` and `os/cachyos/archiso/packages_prime.x86_64`, plus its window rule in `layer/default/hypr/windows.conf`, so Settings is the only pairing agent. Then decide whether Settings registers as the default agent so incoming requests reach it. Blueman stays installed until then.

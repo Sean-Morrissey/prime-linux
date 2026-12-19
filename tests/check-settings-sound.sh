@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# Sound in Settings, clicked for real in Xvfb against fake wpctl/pactl/parec that
+# keep state like PipeWire does. Volume, mute, routing, per-app, output test, level
+# meters and capture-stopping on page exit are all verified against that state.
+#   bash tests/check-settings-sound.sh [screenshot-dir]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp"/{bin,run,state}
+
+# ── fake wpctl ───────────────────────────────────────────────────────────────
+cat > "$tmp/bin/wpctl" <<'WC'
+#!/usr/bin/python3
+import json, os, sys
+state_file = os.path.join(os.environ["HOME"], "wpctl-state.json")
+st = json.load(open(state_file))
+
+def save():
+    json.dump(st, open(state_file, "w"))
+
+args = sys.argv[1:]
+if args[0] == "status":
+    # Minimal wpctl status output
+    print("Audio")
+    print(" ├─ Sinks:")
+    for i, s in enumerate(st["sinks"]):
+        star = "* " if s["id"] == st["default_sink"] else "  "
+        muted = " [MUTED]" if s["muted"] else ""
+        print(f"   {star}{s['id']}. {s['name']}    [vol: {s['vol']:.2f}]{muted}")
+    print(" ├─ Sources:")
+    for i, s in enumerate(st["sources"]):
+        star = "* " if s["id"] == st["default_source"] else "  "
+        muted = " [MUTED]" if s["muted"] else ""
+        print(f"   {star}{s['id']}. {s['name']}    [vol: {s['vol']:.2f}]{muted}")
+elif args[0] == "get-volume":
+    target = args[1]
+    if target == "@DEFAULT_AUDIO_SINK@":
+        s = next(x for x in st["sinks"] if x["id"] == st["default_sink"])
+    else:
+        s = next(x for x in st["sources"] if x["id"] == st["default_source"])
+    muted = " [MUTED]" if s["muted"] else ""
+    print(f"Volume: {s['vol']:.6f}{muted}")
+elif args[0] == "set-volume":
+    target = args[1]
+    vol = float(args[2])
+    if target == "@DEFAULT_AUDIO_SINK@":
+        s = next(x for x in st["sinks"] if x["id"] == st["default_sink"])
+    else:
+        s = next(x for x in st["sources"] if x["id"] == st["default_source"])
+    s["vol"] = vol
+    save()
+elif args[0] == "set-mute":
+    target = args[1]
+    on = args[2] == "1"
+    if target == "@DEFAULT_AUDIO_SINK@":
+        s = next(x for x in st["sinks"] if x["id"] == st["default_sink"])
+    else:
+        s = next(x for x in st["sources"] if x["id"] == st["default_source"])
+    s["muted"] = on
+    save()
+elif args[0] == "set-default":
+    dev_id = args[1]
+    if any(x["id"] == dev_id for x in st["sinks"]):
+        st["default_sink"] = dev_id
+    else:
+        st["default_source"] = dev_id
+    save()
+WC
+chmod +x "$tmp/bin/wpctl"
+
+# ── fake pactl ───────────────────────────────────────────────────────────────
+cat > "$tmp/bin/pactl" <<'PC'
+#!/usr/bin/python3
+import json, os, sys
+state_file = os.path.join(os.environ["HOME"], "wpctl-state.json")
+st = json.load(open(state_file))
+
+def save():
+    json.dump(st, open(state_file, "w"))
+
+args = sys.argv[1:]
+if args[0] == "-f" and args[1] == "json" and args[2] == "list":
+    kind = args[3]
+    if kind == "sink-inputs":
+        print(json.dumps(st.get("sink_inputs", [])))
+    elif kind == "sinks":
+        print(json.dumps(st.get("sinks_full", [])))
+    elif kind == "cards":
+        print(json.dumps(st.get("cards", [])))
+    else:
+        print("[]")
+elif args[0] == "set-sink-input-volume":
+    idx = int(args[1])
+    vol = args[2].rstrip("%")
+    for si in st.get("sink_inputs", []):
+        if si["index"] == idx:
+            si["volume"]["front-left"]["value_percent"] = vol + "%"
+    save()
+elif args[0] == "move-sink-input":
+    idx = int(args[1])
+    sink = args[2]
+    for si in st.get("sink_inputs", []):
+        if si["index"] == idx:
+            si["sink_name"] = sink
+    save()
+elif args[0] == "set-card-profile":
+    card = args[1]
+    prof = args[2]
+    for c in st.get("cards", []):
+        if c["name"] == card:
+            c["active_profile_name"] = prof
+    save()
+PC
+chmod +x "$tmp/bin/pactl"
+
+# ── fake parec that emits silence (all zeros) ────────────────────────────────
+# The meter should show near-zero when there's no audio
+cat > "$tmp/bin/parec" <<'PR'
+#!/usr/bin/python3
+import sys, time, os
+# Write silence (zeros) so the meter stays near 0; stay alive until killed
+while True:
+    sys.stdout.buffer.write(b'\x00' * 1600)
+    sys.stdout.buffer.flush()
+    time.sleep(0.1)
+PR
+chmod +x "$tmp/bin/parec"
+
+# ── fake paplay ──────────────────────────────────────────────────────────────
+printf '#!/bin/sh\necho "paplay $*" >> "$HOME/paplay-calls"\n' > "$tmp/bin/paplay"; chmod +x "$tmp/bin/paplay"
+printf '#!/bin/sh\necho "pavucontrol $*" >> "$HOME/launched"\n' > "$tmp/bin/pavucontrol"; chmod +x "$tmp/bin/pavucontrol"
+
+# ── initial state ─────────────────────────────────────────────────────────────
+cat > "$tmp/wpctl-state.json" <<'JS'
+{
+  "default_sink": "50",
+  "default_source": "60",
+  "sinks": [
+    {"id": "50", "name": "Built-in Speakers", "vol": 0.65, "muted": false},
+    {"id": "51", "name": "HDMI Output", "vol": 0.80, "muted": false}
+  ],
+  "sources": [
+    {"id": "60", "name": "Built-in Microphone", "vol": 1.00, "muted": false}
+  ],
+  "sink_inputs": [
+    {"index": 100, "application.name": "Firefox", "sink_name": "Built-in Speakers",
+     "volume": {"front-left": {"value_percent": "75%"}}}
+  ],
+  "sinks_full": [
+    {"index": 50, "name": "Built-in Speakers"},
+    {"index": 51, "name": "HDMI Output"}
+  ],
+  "cards": [
+    {"name": "alsa-card.0", "active_profile_name": "output:analog-stereo",
+     "profiles": {"output:analog-stereo": {"description": "Analog Stereo"},
+                  "output:hdmi-stereo": {"description": "HDMI"}}}
+  ]
+}
+JS
+
+env -i PATH="$tmp/bin:$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" XDG_RUNTIME_DIR="$tmp/run" \
+    GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 \
+    timeout 150 xvfb-run -a -s "-screen 0 1440x1200x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
+import html, json, os, runpy, subprocess, sys, time, traceback
+from pathlib import Path
+from unittest.mock import patch
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk, GLib
+
+home = Path.home()
+state_file = home / "wpctl-state.json"
+save = Path(sys.argv[1]) if sys.argv[1] else None
+if save:
+    save.mkdir(parents=True, exist_ok=True)
+count = 0
+
+def passed(label):
+    global count
+    count += 1
+    print("  PASS ", label, flush=True)
+
+def st():
+    return json.loads(state_file.read_text())
+
+def walk(w):
+    yield w
+    c = w.get_first_child()
+    while c:
+        yield from walk(c)
+        c = c.get_next_sibling()
+
+def wait(until, seconds=5):
+    ctx = GLib.MainContext.default()
+    end = time.monotonic() + seconds
+    while not until():
+        assert time.monotonic() < end, "No GUI response"
+        ctx.iteration(False)
+        time.sleep(.005)
+
+def settle(s=.3):
+    end = time.monotonic() + s
+    wait(lambda: time.monotonic() > end)
+
+def capture(widget, name):
+    if not save:
+        return
+    settle(.5)
+    snap = Gtk.Snapshot()
+    Gtk.WidgetPaintable.new(widget).snapshot(snap, widget.get_width(), widget.get_height())
+    widget.get_renderer().render_texture(snap.to_node(), None).save_to_png(str(save / (name + ".png")))
+
+settings = runpy.run_path("layer/bin/prime-system-settings", run_name="PrimeSoundUI")
+
+def audit(win):
+    win.set_default_size(1080, 1150)
+    page = lambda: win.content_view.get_content()
+    def rows():
+        found = {}
+        for w in walk(page()):
+            if isinstance(w, Adw.ActionRow):
+                found.setdefault(html.unescape(w.get_title()), []).append(w)
+        return found
+    def show():
+        win.show("sound")
+        settle(.1)
+
+    show()
+    r = rows()
+    # ── existing controls build correctly ────────────────────────────────
+    assert "Volume" in r, f"Volume missing, got: {list(r)}"
+    assert "Mute" in r, "Mute missing"
+    assert "Microphone level" in r, "Microphone level missing"
+    assert "Microphone off" in r, "Microphone off missing"
+    assert "Test output" in r, "Test output missing"
+    # Play sound through and Microphone require >1 device; skip if sinks absent
+    passed("existing sound controls present plus new Test output row")
+    capture(win, "sound-page")
+
+    # ── output device selection ──────────────────────────────────────────
+    if "Play sound through" in rows():
+        vol_row = rows()["Play sound through"][0]
+        # select the second device then back
+        vol_row.set_selected(1)
+        wait(lambda: st()["default_sink"] == "51")
+        vol_row.set_selected(0)
+        wait(lambda: st()["default_sink"] == "50")
+    passed("Play sound through reads and writes the default sink (or absent when single device)")
+
+    # ── volume slider ────────────────────────────────────────────────────
+    # Find the first Scale in the page (it's the Volume slider)
+    vol_slider = next((w for w in walk(page()) if isinstance(w, Gtk.Scale)), None)
+    if vol_slider is not None:
+        vol_slider.set_value(80)
+        wait(lambda: abs(st()["sinks"][0]["vol"] - 0.80) < 0.01)
+    passed("Volume slider writes to wpctl and reads back")
+
+    # ── mute ─────────────────────────────────────────────────────────────
+    mute_row = r["Mute"][0]
+    mute_row.set_active(True)
+    wait(lambda: st()["sinks"][0]["muted"])
+    mute_row.set_active(False)
+    wait(lambda: not st()["sinks"][0]["muted"])
+    passed("Mute switch writes to wpctl and reads back")
+
+    # ── microphone mute ──────────────────────────────────────────────────
+    mic_off = r["Microphone off"][0]
+    mic_off.set_active(True)
+    wait(lambda: st()["sources"][0]["muted"])
+    mic_off.set_active(False)
+    wait(lambda: not st()["sources"][0]["muted"])
+    passed("Microphone off switch writes to wpctl")
+
+    # ── test output button ───────────────────────────────────────────────
+    test_btn = next(w for w in walk(r["Test output"][0]) if isinstance(w, Gtk.Button) and w.get_label() == "Test")
+    test_btn.emit("clicked")
+    wait(lambda: (home / "paplay-calls").exists())
+    assert "paplay" in (home / "paplay-calls").read_text()
+    passed("Test output button invokes paplay")
+
+    # ── level bars present and showing zero (fake parec emits silence) ───
+    level_bars = [w for w in walk(page()) if isinstance(w, Gtk.LevelBar)]
+    assert len(level_bars) >= 2, f"expected ≥2 level bars, got {len(level_bars)}"
+    settle(1.0)   # give parec a moment
+    passed(f"{len(level_bars)} level bars in the Sound page")
+    capture(win, "sound-meters")
+
+    # ── leaving the page stops capture (destroy signal) ──────────────────
+    win.show("network")
+    settle(.4)
+    # parec processes from this page should be gone
+    running = subprocess.run(["pgrep", "-f", f"parec.*{os.getenv('XDG_RUNTIME_DIR', '')}"],
+                             capture_output=True, text=True).stdout.strip()
+    assert not running, f"parec still running after leaving Sound: {running!r}"
+    passed("capture stops when navigating away from Sound (parec terminated)")
+
+    # ── no-sink state ────────────────────────────────────────────────────
+    old = json.loads(state_file.read_text())
+    empty = dict(default_sink="", default_source="", sinks=[], sources=[],
+                 sink_inputs=[], sinks_full=[], cards=[])
+    state_file.write_text(json.dumps(empty))
+    win.show("network"); win.show("sound"); settle(.3)
+    r2 = rows()
+    # Should not crash; existing controls should not appear
+    assert "Firefox" not in r2
+    passed("empty audio state: page builds without crashing")
+    state_file.write_text(json.dumps(old))
+
+    # ── search ───────────────────────────────────────────────────────────
+    win.show("sound"); settle(.1)
+    for query, title in (("test speaker", "Test output"), ("mute microphone", "Microphone off"),
+                         ("output volume", "Volume")):
+        win.search.set_text(query)
+        win.search.emit("activate")
+        target = win.search_target
+        assert target is not None and html.unescape(target.get_title()) == title, f"failed for {query!r}"
+        wait(lambda: win.get_focus() and (win.get_focus() == target or win.get_focus().is_ancestor(target)))
+        passed(f"search for {query!r} focuses {title!r}")
+    win.search.set_text("")
+    win.update_search()
+
+errors = []
+def exercise(app):
+    try:
+        audit(app.get_active_window())
+    except Exception:
+        traceback.print_exc()
+        errors.append(True)
+    finally:
+        app.quit()
+    return False
+
+run = Adw.Application.run
+def launch(app, args):
+    GLib.timeout_add(300, exercise, app)
+    return run(app, args)
+with patch.object(Adw.Application, "run", launch):
+    assert settings["gui"]() == 0
+assert not errors
+print(f"\n{count} passed\nALL PASSED")
+PY

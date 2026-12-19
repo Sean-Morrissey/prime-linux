@@ -39,6 +39,12 @@ sunset/location scheduling.
 | D24 | Closing the lid | Laptops only: **Sleep / Lock the screen / Keep running**, separately on battery and plugged in; logind's own setting via the root helper `prime-lid` (password). With a second screen it keeps running (logind default, left alone). Default: sleep both ways | Windows-style choice, applies at the login screen too |
 | D25 | Dimming | Shown only with a built-in screen (backlight). Never after the lock: a dim later than the lock happens a minute before it, and the row says so | A desktop monitor can't be dimmed; dimming a locked screen is pointless |
 | D26 | Power modes | Only the modes the machine offers (Performance needs CPU support); "Power saver" on a desktop, "Battery saver" with a battery. Group named **Energy** | No choice that fails; words that fit the machine |
+| D27 | Shortcuts that must always exist | **Spotlight (Super+Space), Start menu (Super+X), Settings (Super+I), Lock screen (Super+L), Close window (Super+Q), the shortcut list (Super+/)**: they can move to other keys but can't be turned off, and nothing else can take their keys | Nobody can lock themselves out of the desktop |
+| D28 | Keys a shortcut can't use | A key on its own (except Print, Menu, F13–F24); Shift + a key; **Ctrl + a key and Ctrl+Shift + a key** (copy, paste, new tab belong to the app) unless with Esc or Print. Super or Alt makes anything fine | The desktop never steals an app's keys |
+| D29 | When the new keys are taken | The recorder says what has them; **Replace** (red) gives them over and the other shortcut is left **Off**, listed as "Off · usually …" with Reset. Reset won't put a shortcut back on keys something else has now; **Reset all** keeps any change whose usual keys you gave to your own shortcut, and says which | Nothing silently disappears; no two things on one key |
+| D30 | What can't be re-keyed | Volume/brightness/media keys, mouse bindings and the lock screen's own keys | Hardware keys mean one thing; scope cut |
+| D31 | Keyboard layouts | Up to **four** (XKB's limit), the first is the default ("Make default" moves one up). Variants (Dvorak, Colemak…) aren't offered in the page; hand-written `kb_variant` lines in keyboard.conf are kept | Scope cut (first-10-users); four is the hard limit anyway |
+| D32 | Dialogs under Hyprland | hyprbars draws its title bar **on top of a dialog's own header** too, so every Prime dialog shows its title twice (seen in the Keyboard VM frame; same for every app's dialogs). Recommended: no hyprbars on modal dialogs — a window rule, proven in the VM — in the visual premium pass | Cross-app; one rule fixes all of them |
 
 ## Clean-up
 
@@ -49,6 +55,11 @@ sunset/location scheduling.
   `swaync-client -D` unbounded; with no notification daemon on the bus it waits forever (found in
   task 6, where test runs left 30 such processes behind). Settings and `prime-toggle` are fixed;
   these two addons want the same `timeout 3`.
+- **`tests/check-lock-clock.sh` flaked** 2 runs in 7 at the task 13 gate ("the theme file's clock
+  format didn't win": two pictures that should match didn't). It compares screenshots of hyprlock,
+  which fades in; the test's own lock config now turns animations off (4 of 4 runs passed since). Watch it.
+- **The Windows · macOS · Prime parity table** on the Keyboard page lists Prime's usual keys, not
+  ones you changed. Fine for a "what's the default" table; revisit if people rely on it.
 - **"Reset to defaults" button repeats its row title** on every page (shared helper). The button
   could just say "Reset". Cosmetic; do it in the visual premium pass.
 
@@ -128,3 +139,8 @@ The existing paired device stays untouched throughout.
 - [ ] Desktop: power menu › Sleep. Wake it with the keyboard: the lock screen is up, the password unlocks, Wi-Fi/Ethernet is back by itself.
 - [ ] Keep awake on, then Sleep again: it still wakes to the lock screen. Switch Keep awake off.
 - [ ] ProBook (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.
+
+### K. Shortcuts on the real desktop (5 min) — `--page keyboard`
+- [ ] Keyboard shortcuts › Change… › Files: press Super+Y, Set. Press Super+Y — Files opens; Super+E does nothing.
+- [ ] Open Files again in the list and press Super+L: it is recorded (and refused) — the screen does not lock. Esc. Now Super+L locks; unlock.
+- [ ] Reset all: Super+E opens Files again. Add a layout (any), Super+Ctrl+Space switches (the bar shows it), then Remove it.

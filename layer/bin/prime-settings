@@ -98,7 +98,13 @@ NAMED_KEYS = {"space": "space", "enter": "Return", "return": "Return", "tab": "T
               "down": "down", "slash": "slash", "/": "slash", "comma": "comma", ",": "comma",
               "period": "period", ".": "period", "minus": "minus", "-": "minus",
               "equal": "equal", "=": "equal", "backspace": "backspace", "insert": "Insert",
-              "pageup": "Prior", "pagedown": "Next", "escape": "Escape", "esc": "Escape"}
+              "pageup": "Prior", "pagedown": "Next", "escape": "Escape", "esc": "Escape",
+              "menu": "Menu", "bracketleft": "bracketleft", "[": "bracketleft",
+              "bracketright": "bracketright", "]": "bracketright", "semicolon": "semicolon",
+              ";": "semicolon", "apostrophe": "apostrophe", "'": "apostrophe", "grave": "grave",
+              "`": "grave", "backslash": "backslash", "\\": "backslash"}
+# Keys that work on their own, with no modifier: nobody types with them
+LONE_KEYS = {"Print", "Menu"} | {f"F{n}" for n in range(13, 25)}
 PRIME_ACTIONS = {   # target -> (description, dispatcher+args)
     "spotlight": ("Spotlight search", "exec, $bin/prime-spotlight"),
     "menu": ("Prime menu", "exec, $bin/prime-menu"),
@@ -533,10 +539,21 @@ def render_block(state):
     if nl_warm is not None:
         out.append(f"exec-once = hyprsunset -t {nl_warm}")
 
+    # Shortcuts: every unbind first, then every bind, so two shortcuts can swap keys
+    unbinds, binds = [], []
+    defaults = {b["id"]: b for b in default_binds()} if state.get("shortcut_changes") else {}
+    for c in state.get("shortcut_changes", []):
+        b = defaults.get(c.get("id"))
+        if not b:
+            continue
+        unbinds.append(f"unbind = {b['mods']}, {b['key']}")
+        if not c.get("off"):                        # (a built-in on the new keys was turned off, so unbound above)
+            binds.append(f"bind{b['flags']}d = {c['mods']}, {c['key']}, {b['description']}, {b['dispatch']}")
     for sc in state["shortcuts"]:
-        if sc.get("replace"):
-            out.append(f"unbind = {sc['mods']}, {sc['key']}")
-        out.append(f"bindd = {sc['mods']}, {sc['key']}, {sc['description']}, {sc['dispatch']}")
+        if sc.get("replace"):                       # written before shortcut_changes existed
+            unbinds.append(f"unbind = {sc['mods']}, {sc['key']}")
+        binds.append(f"bindd = {sc['mods']}, {sc['key']}, {sc['description']}, {sc['dispatch']}")
+    out += list(dict.fromkeys(unbinds)) + binds
 
     for wr in state.get("window_rules", []):
         mc = wr.get("match_class", "").strip()
@@ -900,13 +917,13 @@ def parse_keys(keys):
         key = k.upper()
     elif re.fullmatch(r"[0-9]", k):
         key = k
-    elif re.fullmatch(r"f([1-9]|1[0-2])", k):
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", k):
         key = k.upper()
     elif k in NAMED_KEYS:
         key = NAMED_KEYS[k]
     else:
-        raise Refuse(f"'{key}' isn't a key Prime can bind — use a letter, a number, F1–F12, or Space/Enter/Tab/Print/arrows")
-    if not mods:
+        raise Refuse(f"'{key}' isn't a key Prime can bind — use a letter, a number, F1–F24, or Space/Enter/Tab/Print/arrows")
+    if not mods and key not in LONE_KEYS:
         raise Refuse("a shortcut needs Super, Ctrl or Alt — a single key would stop you typing it")
     order = ["SUPER", "CTRL", "ALT", "SHIFT"]
     mods.sort(key=order.index)
@@ -917,29 +934,128 @@ def keys_label(mods, key):
     names = {"SUPER": "Super", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
     k = {"space": "Space", "return": "Enter", "slash": "/", "comma": ",", "period": ".", "minus": "-",
          "equal": "=", "left": "Left", "right": "Right", "up": "Up", "down": "Down", "tab": "Tab",
-         "print": "Print", "backspace": "Backspace"}.get(key.lower(), key if len(key) > 1 else key.upper())
+         "print": "Print", "backspace": "Backspace", "escape": "Esc", "menu": "Menu",
+         "bracketleft": "[", "bracketright": "]", "semicolon": ";", "apostrophe": "'", "grave": "`",
+         "backslash": "\\", "delete": "Delete", "home": "Home", "end": "End", "prior": "PageUp",
+         "next": "PageDown", "insert": "Insert"}.get(key.lower(), key if len(key) > 1 else key.upper())
     return "+".join([names[m] for m in mods.split()] + [k])
 
 
-def existing_binds():
-    """(mods, key) -> description for Prime's defaults and enabled add-ons."""
+MOD_ORDER = ["SUPER", "CTRL", "ALT", "SHIFT"]
+# Shortcuts a person must always have: they can move to other keys, but can't be
+# turned off, and their keys can't be given to anything else.
+ESSENTIAL = {"SUPER|space", "SUPER|x", "SUPER|i", "SUPER|l", "SUPER|q", "SUPER|slash"}
+# Keys that are the app's, not the desktop's: Ctrl+C, Ctrl+Shift+T and so on
+APP_KEYS_NOTE = "Ctrl+… and Ctrl+Shift+… belong to the app you're using (copy, paste, new tab…) — add Super or Alt"
+
+
+def _norm_mods(text):
+    ms = [m for m in str(text).upper().split() if m in MOD_ORDER]
+    return " ".join(sorted(set(ms), key=MOD_ORDER.index))
+
+
+def shortcut_id(mods, key):
+    return f"{_norm_mods(mods)}|{str(key).strip().lower()}"
+
+
+def default_binds():
+    """Prime's own keyboard shortcuts and those of enabled add-ons, in file order:
+    [{id, mods, key, flags, description, dispatch, section}]. Mouse buttons, the
+    lock screen's own submap and hardware keys (volume, brightness) are left out:
+    they aren't anyone's to re-key."""
     files = [os.path.join(LAYER, "default/hypr/bindings.conf")] + [
         os.path.join(LAYER, "addons", a, "hypr.conf") for a in enabled_addons()]
-    binds = {}
+    out, seen = [], set()
     for f in files:
+        section, submap = "Add-ons" if "/addons/" in f else "Other", None
         try:
-            for line in open(f):
-                m = re.match(r"^bind([a-z]*)\s*=\s*([^,]*),\s*([^,]+),\s*(.*)$", line.strip())
-                if not m:
-                    continue
-                mods = " ".join(sorted(m.group(2).upper().split(), key=lambda x: ["SUPER", "CTRL", "ALT", "SHIFT"].index(x)
-                                       if x in ("SUPER", "CTRL", "ALT", "SHIFT") else 9))
-                rest = m.group(4)
-                desc = rest.split(",")[0].strip() if "d" in m.group(1) else rest.strip()
-                binds[(mods, m.group(3).strip().lower())] = desc
+            lines = open(f, encoding="utf-8").read().splitlines()
         except OSError:
-            pass
-    return binds
+            continue
+        for line in lines:
+            t = line.strip()
+            h = re.match(r"^#\s*──\s*(.+?)\s*─", t)
+            if h:
+                section = h.group(1).split("(")[0].strip()
+                continue
+            sm = re.match(r"^submap\s*=\s*(\S+)", t)
+            if sm:
+                submap = None if sm.group(1) == "reset" else sm.group(1)
+                continue
+            m = re.match(r"^bind([a-z]*)\s*=\s*([^,]*),\s*([^,]+),\s*(.*)$", t)
+            if not m or submap:
+                continue
+            flags, mods, key, rest = m.group(1), _norm_mods(m.group(2)), m.group(3).strip(), m.group(4)
+            if "m" in flags or key.lower().startswith(("mouse", "xf86")):
+                continue
+            if "d" in flags:
+                desc, _, dispatch = rest.partition(",")
+            else:
+                desc, dispatch = rest, rest
+            sid = shortcut_id(mods, key)
+            if sid in seen:
+                continue
+            seen.add(sid)
+            out.append({"id": sid, "mods": mods, "key": key, "flags": flags.replace("d", ""),
+                        "description": desc.strip(), "dispatch": dispatch.strip(), "section": section})
+    return out
+
+
+def effective_binds(st=None):
+    """What each set of keys does now: {(mods, key.lower()): row}. A row is a built-in
+    shortcut (moved or not), or one added through Prime. Built-ins turned off are absent."""
+    st = load_state() if st is None else st
+    changes = {c.get("id"): c for c in st.get("shortcut_changes", [])}
+    out = {}
+    for b in default_binds():
+        c = changes.get(b["id"])
+        if c and c.get("off"):
+            continue
+        mods, key = (c["mods"], c["key"]) if c else (b["mods"], b["key"])
+        out[(mods, key.lower())] = dict(b, mods=mods, key=key, changed=bool(c), custom=False,
+                                        essential=b["id"] in ESSENTIAL)
+    for sc in st.get("shortcuts", []):
+        out[(sc["mods"], sc["key"].lower())] = {"id": "custom|" + shortcut_id(sc["mods"], sc["key"]),
+                                                 "mods": sc["mods"], "key": sc["key"], "flags": "",
+                                                 "description": sc["description"], "dispatch": sc["dispatch"],
+                                                 "section": "Added by you", "changed": False, "custom": True,
+                                                 "essential": False}
+    return out
+
+
+def existing_binds():
+    """(mods, key) -> description of what those keys do now."""
+    return {k: v["description"] for k, v in effective_binds().items()}
+
+
+def check_new_keys(mods, key):
+    """Why these keys can't be a desktop shortcut, or None."""
+    ms = set(mods.split())
+    special = re.fullmatch(r"Escape|Print", key)
+    if not ms - {"SHIFT"} and key not in LONE_KEYS:
+        return "a shortcut needs Super, Ctrl or Alt — a single key would stop you typing it"
+    if "SUPER" not in ms and "ALT" not in ms and "CTRL" in ms and not special:
+        return APP_KEYS_NOTE
+    return None
+
+
+def shortcut_rows(st=None):
+    """Every shortcut for Settings: built-ins in file order (with their state), then yours."""
+    st = load_state() if st is None else st
+    changes = {c.get("id"): c for c in st.get("shortcut_changes", [])}
+    rows = []
+    for b in default_binds():
+        c = changes.get(b["id"])
+        mods, key = (c["mods"], c["key"]) if c and not c.get("off") else (b["mods"], b["key"])
+        rows.append({"id": b["id"], "section": b["section"], "description": b["description"],
+                     "keys": "" if c and c.get("off") else keys_label(mods, key),
+                     "default_keys": keys_label(b["mods"], b["key"]), "changed": bool(c),
+                     "off": bool(c and c.get("off")), "essential": b["id"] in ESSENTIAL, "custom": False})
+    for sc in st.get("shortcuts", []):
+        rows.append({"id": "custom|" + shortcut_id(sc["mods"], sc["key"]), "section": "Added by you",
+                     "description": sc["description"], "keys": keys_label(sc["mods"], sc["key"]),
+                     "default_keys": "", "changed": False, "off": False, "essential": False, "custom": True})
+    return rows
 
 
 def desktop_apps(category=None):
@@ -1097,7 +1213,7 @@ def _onoff(v):
 
 def _layout(v):
     v = str(v).strip().lower().replace(" ", "")
-    if not re.fullmatch(r"[a-z]{2,3}(,[a-z]{2,3}){0,3}", v):
+    if not re.fullmatch(r"[a-z]{2,8}(,[a-z]{2,8}){0,3}", v):
         raise Refuse(f"'{v}' isn't a keyboard layout code — use something like us, gb, de, fr")
     known = set()
     try:
@@ -1313,42 +1429,203 @@ def _app_or_action(action, target):
     raise Refuse("action is app, prime or window")
 
 
+def _taken(mods, key, st, ignore_id=None):
+    """The row that has these keys now (not counting ignore_id), or None."""
+    row = effective_binds(st).get((mods, key.lower()))
+    return None if row is None or row["id"] == ignore_id else row
+
+
+def _displace(st, row):
+    """Free a row's keys for something else: a built-in is turned off, one of yours removed."""
+    if row["custom"]:
+        st["shortcuts"] = [x for x in st["shortcuts"] if shortcut_id(x["mods"], x["key"]) != row["id"][7:]]
+    else:
+        st.setdefault("shortcut_changes", [])
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != row["id"]]
+        st["shortcut_changes"].append({"id": row["id"], "off": True})
+
+
 def t_add_shortcut(a):
     mods, key = parse_keys(str(a.get("keys", "")))
     desc, dispatch, action_text = _app_or_action(a.get("action"), a.get("target", ""))
     label = keys_label(mods, key)
-    taken = existing_binds().get((mods, key.lower()))
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    st = load_state()
+    taken = _taken(mods, key, st)
+    if taken and taken["custom"]:
+        taken = None                    # one of yours on the same keys: this replaces it
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
     replace = bool(a.get("replace"))
     if taken and not replace:
-        raise Refuse(f"{label} already does '{taken}'. Ask the user if they want to replace it "
+        raise Refuse(f"{label} already does '{taken['description']}'. Ask the user if they want to replace it "
                      "(then call add_shortcut again with replace=true), or pick other keys.")
 
     def mutate(st):
-        st["shortcuts"] = [s for s in st["shortcuts"] if (s["mods"], s["key"].lower()) != (mods, key.lower())]
-        st["shortcuts"].append({"mods": mods, "key": key, "description": desc, "dispatch": dispatch,
-                                "replace": bool(taken)})
-    summary = f"make {label} {action_text}" + (f" (instead of '{taken}')" if taken else "")
+        st["shortcuts"] = [x for x in st["shortcuts"] if (x["mods"], x["key"].lower()) != (mods, key.lower())]
+        if taken:
+            _displace(st, taken)
+        st["shortcuts"].append({"mods": mods, "key": key, "description": desc, "dispatch": dispatch})
+    summary = f"make {label} {action_text}" + (f" (instead of '{taken['description']}')" if taken else "")
     return _state_change(summary, mutate, f"{label} now does: {desc}.")
 
 
 def t_remove_shortcut(a):
     mods, key = parse_keys(str(a.get("keys", "")))
     st = load_state()
-    if not any((s["mods"], s["key"].lower()) == (mods, key.lower()) for s in st["shortcuts"]):
+    if not any((x["mods"], x["key"].lower()) == (mods, key.lower()) for x in st["shortcuts"]):
         raise Refuse(f"Prime didn't add a shortcut on {keys_label(mods, key)}, so there's nothing of Prime's to remove")
 
     def mutate(st):
-        st["shortcuts"] = [s for s in st["shortcuts"] if (s["mods"], s["key"].lower()) != (mods, key.lower())]
+        st["shortcuts"] = [x for x in st["shortcuts"] if (x["mods"], x["key"].lower()) != (mods, key.lower())]
     label = keys_label(mods, key)
     return _state_change(f"remove the shortcut on {label} that Prime added", mutate,
-                         f"Removed {label} (any built-in shortcut on it is back).")
+                         f"Removed {label}.")
+
+
+def _builtin(ident):
+    """A built-in shortcut named by its usual keys (Super+E) or its id (SUPER|e)."""
+    if "|" in ident:
+        sid = ident.strip()
+    else:
+        mods, key = parse_keys(ident) if re.search(r"[+ ]", ident.strip()) else ("", ident.strip())
+        sid = shortcut_id(mods, key)
+    b = next((x for x in default_binds() if x["id"] == sid), None)
+    if b is None:
+        raise Refuse(f"'{ident}' isn't one of Prime's shortcuts — name it by its usual keys, like Super+E")
+    return b
+
+
+def _set_custom(sc, keys, replace):
+    """Move one of the shortcuts the person added to other keys (or remove it)."""
+    old = keys_label(sc["mods"], sc["key"])
+    if not keys:
+        return t_remove_shortcut({"keys": old})
+    mods, key = parse_keys(keys)
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    label = keys_label(mods, key)
+    st = load_state()
+    taken = _taken(mods, key, st, ignore_id="custom|" + shortcut_id(sc["mods"], sc["key"]))
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
+    if taken and not replace:
+        raise Refuse(f"{label} already does '{taken['description']}'. Replace it (replace=true), or pick other keys.")
+
+    def mutate(st):
+        if taken:
+            _displace(st, taken)
+        for x in st["shortcuts"]:
+            if (x["mods"], x["key"].lower()) == (sc["mods"], sc["key"].lower()):
+                x["mods"], x["key"] = mods, key
+    return _state_change(f"move '{sc['description']}' from {old} to {label}", mutate,
+                         f"{label} now does: {sc['description']}." +
+                         (f" '{taken['description']}' has no shortcut now." if taken else ""))
+
+
+def _mine(ident, st):
+    """One of the person's own shortcuts, named custom|MODS|key or by its keys — unless
+    those keys are the usual keys of a built-in (then the built-in is meant)."""
+    if ident.startswith("custom|"):
+        sid = ident[7:]
+    elif "|" in ident:
+        return None
+    else:
+        try:
+            sid = shortcut_id(*parse_keys(ident))
+        except Refuse:
+            return None
+        if any(x["id"] == sid for x in default_binds()):
+            return None
+    return next((x for x in st["shortcuts"] if shortcut_id(x["mods"], x["key"]) == sid), None)
+
+
+def t_set_shortcut(a):
+    ident = str(a.get("shortcut", "")).strip()
+    keys = str(a.get("keys", "")).strip()
+    st = load_state()
+    mine = _mine(ident, st)
+    if mine:
+        return _set_custom(mine, keys, bool(a.get("replace")))
+    b = _builtin(ident)
+    if not keys:                                   # turn it off
+        if b["id"] in ESSENTIAL:
+            raise Refuse(f"'{b['description']}' can't be turned off — everyone needs it. Give it other keys instead.")
+
+        def off(st):
+            st.setdefault("shortcut_changes", [])
+            st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+            st["shortcut_changes"].append({"id": b["id"], "off": True})
+        return _state_change(f"turn off the shortcut for '{b['description']}'", off,
+                             f"'{b['description']}' has no shortcut now. Reset brings it back.")
+    mods, key = parse_keys(keys)
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    label = keys_label(mods, key)
+    taken = _taken(mods, key, st, ignore_id=b["id"])
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
+    if taken and not a.get("replace"):
+        raise Refuse(f"{label} already does '{taken['description']}'. Replace it (replace=true), or pick other keys.")
+
+    def mutate(st):
+        if taken:
+            _displace(st, taken)
+        st.setdefault("shortcut_changes", [])
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+        if (mods, key.lower()) != (b["mods"], b["key"].lower()):
+            st["shortcut_changes"].append({"id": b["id"], "mods": mods, "key": key})
+    summary = f"make {label} do '{b['description']}'" + (f" (instead of '{taken['description']}')" if taken else "")
+    return _state_change(summary, mutate, f"{label} now does: {b['description']}." +
+                         (f" '{taken['description']}' has no shortcut now." if taken else ""))
+
+
+def t_reset_shortcut(a):
+    ident = str(a.get("shortcut", "")).strip()
+    st = load_state()
+    if ident == "all":
+        mine = {(x["mods"], x["key"].lower()) for x in st["shortcuts"]}
+        usual = {b_["id"]: b_ for b_ in default_binds()}
+        kept = [c for c in st.get("shortcut_changes", []) if c.get("id") in usual and
+                (usual[c["id"]]["mods"], usual[c["id"]]["key"].lower()) in mine]
+
+        def all_(st):
+            st["shortcut_changes"] = kept
+        note = "Every shortcut is back on its usual keys. Yours are kept."
+        if kept:
+            names = ", ".join(f"'{usual[c['id']]['description']}'" for c in kept)
+            note = (f"Every shortcut is back on its usual keys except {names}: "
+                    "you gave those keys to a shortcut of your own.")
+        return _state_change("put every Prime shortcut back on its usual keys", all_, note)
+    b = _builtin(ident)
+    if not any(c.get("id") == b["id"] for c in st.get("shortcut_changes", [])):
+        raise Refuse(f"'{b['description']}' is already on its usual keys")
+    taken = _taken(b["mods"], b["key"], st, ignore_id=b["id"])
+    if taken:
+        raise Refuse(f"{keys_label(b['mods'], b['key'])} is now '{taken['description']}' — change or remove that one first.")
+
+    def mutate(st):
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+    return _state_change(f"put '{b['description']}' back on {keys_label(b['mods'], b['key'])}", mutate,
+                         f"'{b['description']}' is back on {keys_label(b['mods'], b['key'])}.")
 
 
 def t_list_shortcuts(a):
     def do():
-        rows = [f"{keys_label(m, k)} — {d}" for (m, k), d in existing_binds().items() if m or not k.startswith("xf86")]
-        rows += [f"{keys_label(s['mods'], s['key'])} — {s['description']} (added by Prime)" for s in load_state()["shortcuts"]]
-        return {"shortcuts": rows}, None
+        items = shortcut_rows()
+        rows = [f"{r['keys'] or 'off'} — {r['description']}" + (" (added by Prime)" if r["custom"] else
+                " (changed)" if r["changed"] else "") for r in items]
+        seen, window = set(), []
+        for t, (d, _c) in WINDOW_ACTIONS.items():
+            if d not in seen:
+                seen.add(d)
+                window.append([t, d])
+        return {"shortcuts": rows, "items": items,
+                "actions": {"prime": [[t, d] for t, (d, _c) in PRIME_ACTIONS.items()], "window": window}}, None
     return Plan("list the keyboard shortcuts", do)
 
 
@@ -1658,6 +1935,7 @@ def t_reset_settings(a):
             if sec == "all":
                 st["settings"] = {}
                 st["shortcuts"] = []
+                st["shortcut_changes"] = []
                 st["window_rules"] = []
                 run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
                 run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])

@@ -86,10 +86,32 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "remove the shortcut on {keys} that Prime added",
-      "description": "Remove a shortcut that Prime added earlier (Prime's built-in shortcuts can't be removed, only replaced with add_shortcut replace=true).",
+      "description": "Remove a shortcut that Prime added earlier. Prime's built-in shortcuts are changed or turned off with set_shortcut instead.",
       "parameters": {"type": "object", "properties": {
         "keys": {"type": "string"}
       }, "required": ["keys"], "additionalProperties": false}
+    },
+    {
+      "name": "set_shortcut",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "change the keys of the shortcut usually on {shortcut} to {keys}",
+      "description": "Move one of Prime's built-in shortcuts to other keys, or turn it off. shortcut: its usual keys, e.g. Super+E (see list_shortcuts). keys: the new keys like Super+Y, or an empty string to turn it off. Lock screen, Start menu, Spotlight, Settings, Close window and the shortcut list can't be turned off, and their keys can't be taken. Set replace=true only when the user agreed to replace what is on the new keys (that one then has no shortcut).",
+      "parameters": {"type": "object", "properties": {
+        "shortcut": {"type": "string"},
+        "keys": {"type": "string"},
+        "replace": {"type": "boolean"}
+      }, "required": ["shortcut", "keys"], "additionalProperties": false}
+    },
+    {
+      "name": "reset_shortcut",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "put the shortcut usually on {shortcut} back on its usual keys",
+      "description": "Put one of Prime's built-in shortcuts back on its usual keys (shortcut: those keys, e.g. Super+E), or every one of them (shortcut: all). Shortcuts the user added stay.",
+      "parameters": {"type": "object", "properties": {
+        "shortcut": {"type": "string"}
+      }, "required": ["shortcut"], "additionalProperties": false}
     },
     {
       "name": "list_apps",

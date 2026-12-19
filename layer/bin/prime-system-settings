@@ -400,6 +400,78 @@ def managed() -> dict:
     return s if isinstance(s, dict) else {}
 
 
+# ── keyboard: layouts and shortcut keys ──────────────────────────────────────
+XKB_LST = lambda: os.environ.get("PRIME_XKB_LST", "/usr/share/X11/xkb/rules/base.lst")  # noqa: E731
+MAX_LAYOUTS = 4                       # XKB keeps four layouts at most
+
+
+def xkb_layouts() -> list:
+    """[(code, name)] of every keyboard layout this computer knows, by name."""
+    out, sect = [], False
+    try:
+        for line in open(XKB_LST(), encoding="utf-8", errors="ignore"):
+            if line.startswith("!"):
+                sect = line.strip() == "! layout"
+                continue
+            if sect and line.strip():
+                code, _, name = line.strip().partition(" ")
+                out.append((code, name.strip() or code))
+    except OSError:
+        pass
+    return sorted(out, key=lambda c: c[1].casefold())
+
+
+def layout_name(code: str, known: dict | None = None) -> str:
+    known = dict(xkb_layouts()) if known is None else known
+    return known.get(code, code)
+
+
+def current_layouts() -> list:
+    return [c for c in (sh("prime-keyboard", "current") or "us").split(",") if c] or ["us"]
+
+
+# Key names as Settings shows them -> GTK key names, for the keycaps
+_ACCEL_KEYS = {"/": "slash", ",": "comma", ".": "period", "-": "minus", "=": "equal", "[": "bracketleft",
+               "]": "bracketright", ";": "semicolon", "'": "apostrophe", "`": "grave", "\\": "backslash",
+               "Space": "space", "Enter": "Return", "Esc": "Escape", "Backspace": "BackSpace",
+               "PageUp": "Page_Up", "PageDown": "Page_Down"}
+_ACCEL_MODS = {"Super": "<Super>", "Ctrl": "<Control>", "Alt": "<Alt>", "Shift": "<Shift>"}
+
+
+def accel_for(label: str) -> str:
+    """'Super+Shift+/' -> '<Super><Shift>slash' (what Gtk.ShortcutLabel draws as keycaps)."""
+    *mods, key = label.split("+")
+    k = _ACCEL_KEYS.get(key, key.lower() if len(key) == 1 else key)
+    return "".join(_ACCEL_MODS.get(m, "") for m in mods) + k
+
+
+# GTK key names a shortcut can use -> the name Prime's toolbox reads
+_PRESS_KEYS = {"space": "Space", "return": "Enter", "kp_enter": "Enter", "tab": "Tab", "iso_left_tab": "Tab",
+               "print": "Print", "delete": "Delete", "home": "Home", "end": "End", "left": "Left",
+               "right": "Right", "up": "Up", "down": "Down", "slash": "/", "comma": ",", "period": ".",
+               "minus": "-", "equal": "=", "backspace": "Backspace", "insert": "Insert", "page_up": "PageUp",
+               "page_down": "PageDown", "escape": "Esc", "menu": "Menu", "bracketleft": "[",
+               "bracketright": "]", "semicolon": ";", "apostrophe": "'", "grave": "`", "backslash": "\\"}
+MODIFIER_KEYS = {"super_l", "super_r", "control_l", "control_r", "alt_l", "alt_r", "shift_l", "shift_r",
+                 "meta_l", "meta_r", "hyper_l", "hyper_r", "iso_level3_shift", "caps_lock", "num_lock"}
+
+
+def keys_from_press(key_name: str, mods: set) -> str | None:
+    """A key press as Prime writes it ('Super+Shift+E'), or None if that key can't be
+    a shortcut. key_name is GTK's name for the key without Shift (e.g. 'e', 'slash');
+    mods is a set of 'Super', 'Ctrl', 'Alt', 'Shift'."""
+    k = key_name.lower()
+    if re.fullmatch(r"[a-z0-9]", k):
+        key = k.upper()
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", k):
+        key = k.upper()
+    elif k in _PRESS_KEYS:
+        key = _PRESS_KEYS[k]
+    else:
+        return None
+    return "+".join([m for m in ("Super", "Ctrl", "Alt", "Shift") if m in mods] + [key])
+
+
 def theme_conf() -> dict:
     return prime_tokens.parse_theme_conf(Path(CFG) / "theme.conf")
 
@@ -1345,7 +1417,12 @@ ROW_TARGETS = {
                       "Send a test notification": ("test notification",)},
     "power": {"Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
               "Turn off display after": ("screen off", "dim"), "Keep awake": (), "Power mode": ()},
-    "keyboard": {"Repeat delay": (), "Repeat speed": (), "Every keyboard shortcut": ("shortcuts",)},
+    "keyboard": {"Repeat delay": (), "Repeat speed": (), "Try it here": ("test typing",),
+                 "Keyboard shortcuts": ("shortcuts", "change shortcut", "rebind", "shortcut keys",
+                                        "reset shortcuts"),
+                 "Add a shortcut": ("add shortcut", "custom shortcut", "my own shortcut"),
+                 "Add a layout": ("add layout", "keyboard layout", "type in another language"),
+                 "Shortcut sheet": ("cheat sheet",)},
     "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (), "Natural scrolling": ()},
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
@@ -3857,12 +3934,493 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         reset_section_group(win, page, "mouse")
         return page
 
+    # ── Keyboard ────────────────────────────────────────────────────────────
+    def shortcut_data():
+        ok_, r = toolbox_result("list_shortcuts", {})
+        return r if ok_ and isinstance(r, dict) else {}
+
+    def shortcut_items():
+        return shortcut_data().get("items", [])
+
+    def keycaps(keys):
+        """Keys drawn as keycaps (Super + E), or a dim 'Off'."""
+        if not keys:
+            lbl = Gtk.Label(label="Off", valign=Gtk.Align.CENTER)
+            lbl.add_css_class("dim-label")
+            return lbl
+        accel = accel_for(keys)
+        ok_, *_ = Gtk.accelerator_parse(accel)
+        if ok_:
+            cap = getattr(Adw, "ShortcutLabel", None) or Gtk.ShortcutLabel   # Adw's from 1.8; Gtk's is deprecated
+            w = cap(accelerator=accel, valign=Gtk.Align.CENTER)
+        else:
+            w = Gtk.Label(label=keys, valign=Gtk.Align.CENTER)
+        w.update_property([Gtk.AccessibleProperty.LABEL], [keys])
+        return w
+
+    def press_mods(state):
+        m = set()
+        if state & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK | Gdk.ModifierType.HYPER_MASK):
+            m.add("Super")
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            m.add("Ctrl")
+        if state & Gdk.ModifierType.ALT_MASK:
+            m.add("Alt")
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            m.add("Shift")
+        return m
+
+    def key_recorder(d, on_keys, on_cancel, on_held=None):
+        """Listen for a key press on window d while recording. The desktop's own
+        shortcuts are paused meanwhile, so pressing Super+L records it rather than
+        locking. on_keys('Super+E') or on_keys(None) for a key that can't be used;
+        Esc on its own calls on_cancel. Returns (start, stop)."""
+        rec = {"on": False}
+        ctl = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+
+        def surface():
+            s_ = d.get_surface()
+            return s_ if isinstance(s_, Gdk.Toplevel) else None
+
+        def start():
+            if not rec["on"] and surface():
+                surface().inhibit_system_shortcuts(None)
+            rec["on"] = True
+
+        def stop():
+            if rec["on"] and surface():
+                surface().restore_system_shortcuts()
+            rec["on"] = False
+
+        def pressed(c, keyval, keycode, state):
+            if not rec["on"]:
+                return False
+            name = Gdk.keyval_name(keyval) or ""
+            mods = press_mods(state)
+            if name.lower() in MODIFIER_KEYS:
+                if on_held:
+                    held = {"super": "Super", "meta": "Super", "hyper": "Super", "control": "Ctrl",
+                            "alt": "Alt", "shift": "Shift"}.get(name.lower().split("_")[0])
+                    on_held(mods | ({held} if held else set()))
+                return True
+            if not mods and name == "Escape":
+                on_cancel()
+                return True
+            base = name
+            try:
+                ok_, kv, *_ = d.get_display().translate_key(keycode, 0, c.get_group())
+                if ok_ and Gdk.keyval_name(kv):
+                    base = Gdk.keyval_name(kv)
+            except (TypeError, AttributeError):
+                pass
+            on_keys(keys_from_press(base, mods))
+            return True
+
+        def released(_c, keyval, _keycode, state):
+            if rec["on"] and on_held and (Gdk.keyval_name(keyval) or "").lower() in MODIFIER_KEYS:
+                on_held(set())
+        ctl.connect("key-pressed", pressed)
+        ctl.connect("key-released", released)
+        d.add_controller(ctl)
+        d.connect("close-request", lambda *_: (stop(), False)[1])
+        return start, stop
+
+    def shortcut_dialog(parent, item, items, after, toast):
+        """Change one shortcut: press the new keys. Shows what already has them and
+        offers to replace it; Esc cancels. after() runs once something changed."""
+        d = Adw.Window(transient_for=parent, modal=True, title="Change shortcut")
+        d.set_default_size(460, -1)
+        d.set_resizable(False)
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
+        cancel = Gtk.Button(label="Cancel")
+        hb.pack_start(cancel)
+        setb = Gtk.Button(label="Set", sensitive=False)
+        setb.add_css_class("suggested-action")
+        hb.pack_end(setb)
+        tv.add_top_bar(hb)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=24, margin_bottom=24,
+                      margin_start=24, margin_end=24)
+        title = Gtk.Label(label=f"Press the new keys for “{item['description']}”", wrap=True,
+                          justify=Gtk.Justification.CENTER)
+        title.add_css_class("title-4")
+        box.append(title)
+        cap = Adw.Bin(height_request=48, halign=Gtk.Align.CENTER)
+        box.append(cap)
+        note = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        note.add_css_class("dim-label")
+        box.append(note)
+        extra = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        box.append(extra)
+        tv.set_content(box)
+        d.set_content(tv)
+        state = {"keys": None, "replace": False}
+        others = {i["keys"]: i for i in items if i["keys"] and i["id"] != item["id"]}
+
+        def show_keys(keys, text=""):
+            cap.set_child(keycaps(keys) if keys else Gtk.Label(label=text or "…"))
+            if not keys and text:
+                cap.get_child().add_css_class("title-2")
+
+        def held(mods):
+            if state["keys"] is None:
+                show_keys(None, "+".join(m for m in ("Super", "Ctrl", "Alt", "Shift") if m in mods) + "+…"
+                          if mods else "…")
+
+        def setting_note(text, warn=False):
+            note.set_text(text)
+            (note.add_css_class if warn else note.remove_css_class)("warning")
+
+        def idle_note():
+            usual = (f"Usually {item['default_keys']}. " if item.get("default_keys") and item["changed"] else "")
+            setting_note(usual + "Esc cancels.")
+
+        def got(keys):
+            state["replace"] = False
+            setb.set_label("Set")
+            setb.remove_css_class("destructive-action")
+            setb.add_css_class("suggested-action")
+            if keys is None:
+                state["keys"] = None
+                show_keys(None, "…")
+                setb.set_sensitive(False)
+                setting_note("That key can't be part of a shortcut — try a letter, number, F-key or arrow.", True)
+                return
+            state["keys"] = keys
+            show_keys(keys)
+            if keys == item["keys"]:
+                setb.set_sensitive(False)
+                setting_note("That's already its shortcut. Press other keys, or Esc to cancel.")
+                return
+            taken = others.get(keys)
+            if taken and taken["essential"]:
+                setb.set_sensitive(False)
+                setting_note(f"{keys} is “{taken['description']}”, which everyone needs — press other keys.", True)
+            elif taken:
+                state["replace"] = True
+                setb.set_label("Replace")
+                setb.remove_css_class("suggested-action")
+                setb.add_css_class("destructive-action")
+                setb.set_sensitive(True)
+                setting_note(f"{keys} already does “{taken['description']}”. Replace makes it do "
+                             f"“{item['description']}” instead, and “{taken['description']}” gets no shortcut.", True)
+            else:
+                setb.set_sensitive(True)
+                setting_note("Press other keys to try again.")
+            start()                                   # keep listening: another press replaces this one
+
+        start, stop = key_recorder(d, got, d.close, held)
+
+        def apply(args, tool="set_shortcut"):
+            good, msg = toolbox(tool, args)
+            if good:
+                d.close()
+                toast(msg)
+                after()
+            else:
+                setting_note(msg or "That didn't change — try other keys.", True)
+                start()
+
+        setb.connect("clicked", lambda *_: (stop(), apply({"shortcut": item["id"], "keys": state["keys"],
+                                                           "replace": state["replace"]})))
+        cancel.connect("clicked", lambda *_: d.close())
+        if item["changed"] and not item["custom"]:
+            b = Gtk.Button(label=f"Reset to {item['default_keys']}")
+            b.connect("clicked", lambda *_: (stop(), apply({"shortcut": item["id"]}, "reset_shortcut")))
+            extra.append(b)
+        if item["custom"]:
+            b = Gtk.Button(label="Remove")
+            b.add_css_class("destructive-action")
+            b.connect("clicked", lambda *_: (stop(), apply({"shortcut": item["id"], "keys": ""})))
+            extra.append(b)
+        elif not item["essential"] and not item["off"]:
+            b = Gtk.Button(label="Turn off")
+            b.connect("clicked", lambda *_: (stop(), apply({"shortcut": item["id"], "keys": ""})))
+            extra.append(b)
+        elif item["essential"]:
+            setb.set_tooltip_text("This one can move to other keys but can't be turned off")
+        show_keys(None, "…")
+        idle_note()
+        d.present()
+        GLib.idle_add(lambda: (start(), False)[1])
+        d.recorder = (start, stop)
+        d.got = got
+        return d
+
+    def short_msg(msg):
+        """A toolbox message without its undo hint (Settings has Undo on the Reset page)."""
+        return re.sub(r"\s*\(It can be undone:.*\)$", "", msg or "")
+
+    def shortcuts_window(win):
+        """Every shortcut, by section: search, press to change, reset."""
+        d = Adw.Window(transient_for=win, modal=True, title="Keyboard shortcuts")
+        d.set_default_size(640, 760)
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
+        reset_all = Gtk.Button(label="Reset all")
+        reset_all.set_tooltip_text("Put every shortcut back on its usual keys (yours are kept)")
+        hb.pack_start(reset_all)
+        tv.add_top_bar(hb)
+        entry = Gtk.SearchEntry(placeholder_text="Find a shortcut", margin_start=12, margin_end=12, margin_top=6)
+        holder = Adw.Bin(vexpand=True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(entry)
+        box.append(holder)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.rows, d.groups = [], []
+
+        def fill():
+            items = shortcut_items()
+            d.items = items
+            page = Adw.PreferencesPage()
+            d.rows, d.groups = [], []
+            changed = sum(1 for i in items if i["changed"])
+            reset_all.set_sensitive(changed > 0)
+            sections = {}
+            for it in items:
+                sections.setdefault(it["section"], []).append(it)
+            for sec, its in sections.items():
+                g = Adw.PreferencesGroup(title=GLib.markup_escape_text(sec))
+                page.add(g)
+                d.groups.append(g)
+                for it in its:
+                    sub = ("Off · usually " + it["default_keys"] if it["off"] else
+                           "Changed · usually " + it["default_keys"] if it["changed"] else "")
+                    r = Adw.ActionRow(title=GLib.markup_escape_text(it["description"]),
+                                      subtitle=GLib.markup_escape_text(sub), activatable=True)
+                    r.add_suffix(keycaps(it["keys"]))
+                    r.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+                    r.item, r.group = it, g
+                    r.words = search_text(" ".join([it["description"], it["keys"], it["default_keys"], sec]))
+                    r.connect("activated", lambda _r, it=it: shortcut_dialog(d, it, d.items, after,
+                                                                            lambda m: win.toast(short_msg(m))))
+                    g.add(r)
+                    d.rows.append(r)
+            empty = Adw.PreferencesGroup()
+            d.empty = Adw.StatusPage(icon_name="system-search-symbolic", title="No shortcut matches")
+            empty.add(d.empty)
+            page.add(empty)
+            holder.set_child(page)
+            d.page = page
+            filt()
+
+        def filt(*_a):
+            words = search_text(entry.get_text()).split()
+            shown = set()
+            for r in d.rows:
+                vis = all(w in r.words for w in words)
+                r.set_visible(vis)
+                if vis:
+                    shown.add(r.group)
+            for g in d.groups:
+                g.set_visible(g in shown)
+            d.empty.set_visible(not shown)
+
+        def after():
+            fill()
+            win.refresh()
+
+        def do_reset_all(*_a):
+            good, msg = toolbox("reset_shortcut", {"shortcut": "all"})
+            win.toast(short_msg(msg) or "That didn't change")
+            after()
+        reset_all.connect("clicked", do_reset_all)
+        entry.connect("search-changed", filt)
+        fill()
+        d.present()
+        entry.grab_focus()
+        d.search, d.fill = entry, fill
+        return d
+
+    def layout_picker(win, on_pick):
+        """Choose a keyboard layout to add, by name or code."""
+        d = Adw.Window(transient_for=win, modal=True, title="Add a keyboard layout")
+        d.set_default_size(460, 600)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        entry = Gtk.SearchEntry(placeholder_text="Find a language or country", margin_start=12, margin_end=12,
+                                margin_top=6)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
+        lb.add_css_class("boxed-list")
+        on = set(current_layouts())
+        for code, name in xkb_layouts():
+            if code in on:
+                continue
+            r = Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=code, activatable=True)
+            r.code = code
+            r.words = search_text(f"{name} {code}")
+            r.connect("activated", lambda _r, code=code: (d.close(), on_pick(code)))
+            lb.append(r)
+        lb.set_filter_func(lambda row: all(w in row.words for w in search_text(entry.get_text()).split()))
+        entry.connect("search-changed", lambda *_: lb.invalidate_filter())
+        sc = Gtk.ScrolledWindow(vexpand=True, child=Adw.Clamp(child=lb, margin_top=12, margin_bottom=12,
+                                                              margin_start=12, margin_end=12))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(entry)
+        box.append(sc)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.search, d.list = entry, lb
+        d.present()
+        entry.grab_focus()
+        return d
+
+    def add_shortcut_dialog(win, data):
+        """Your own shortcut: what it does (an app, a Prime tool or a window action),
+        then press its keys."""
+        items = data.get("items", [])
+        acts = data.get("actions", {})
+        d = Adw.Window(transient_for=win, modal=True, title="Add a shortcut")
+        d.set_default_size(480, -1)
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
+        cancel = Gtk.Button(label="Cancel")
+        hb.pack_start(cancel)
+        addb = Gtk.Button(label="Add", sensitive=False)
+        addb.add_css_class("suggested-action")
+        hb.pack_end(addb)
+        tv.add_top_bar(hb)
+        pg = Adw.PreferencesPage()
+        ga = Adw.PreferencesGroup(title="What it does")
+        apps = sorted((a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id()),
+                      key=lambda a: a.get_display_name().casefold())
+        kinds = [("app", "Open an app", [(a.get_id(), a.get_display_name()) for a in apps]),
+                 ("prime", "Open a Prime tool", [tuple(x) for x in acts.get("prime", [])]),
+                 ("window", "Do something to the window", [tuple(x) for x in acts.get("window", [])])]
+        kind = Adw.ComboRow(title="Kind", model=Gtk.StringList.new([k[1] for k in kinds]))
+        target = Adw.ComboRow(title="App", enable_search=True)
+        target.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        ga.add(kind)
+        ga.add(target)
+        pg.add(ga)
+        gk = Adw.PreferencesGroup(title="Keys")
+        keys_row = Adw.ActionRow(title="Shortcut", subtitle="Press Record, then the keys")
+        cap = Adw.Bin(valign=Gtk.Align.CENTER)
+        keys_row.add_suffix(cap)
+        rec = Gtk.Button(label="Record", valign=Gtk.Align.CENTER)
+        keys_row.add_suffix(rec)
+        gk.add(keys_row)
+        pg.add(gk)
+        tv.set_content(pg)
+        d.set_content(tv)
+        state = {"keys": None, "replace": False, "recording": False}
+        taken_by = {i["keys"]: i for i in items if i["keys"]}
+
+        def fill_targets(*_a):
+            k = kinds[kind.get_selected()]
+            target.set_title({"app": "App", "prime": "Tool", "window": "Action"}[k[0]])
+            target.set_model(Gtk.StringList.new([name for _t, name in k[2]]))
+            target.set_selected(0)
+        kind.connect("notify::selected", fill_targets)
+        fill_targets()
+
+        def ready():
+            addb.set_sensitive(bool(state["keys"]) and not state.get("blocked"))
+
+        def got(keys):
+            stop()
+            state["recording"], state["replace"], state["blocked"] = False, False, False
+            rec.set_label("Record")
+            addb.set_label("Add")
+            addb.remove_css_class("destructive-action")
+            addb.add_css_class("suggested-action")
+            if keys is None:
+                state["keys"] = None
+                cap.set_child(None)
+                keys_row.set_subtitle("That key can't be part of a shortcut — try a letter, number, F-key or arrow")
+                return ready()
+            state["keys"] = keys
+            cap.set_child(keycaps(keys))
+            t = taken_by.get(keys)
+            if t and t["essential"]:
+                state["blocked"] = True
+                keys_row.set_subtitle(GLib.markup_escape_text(
+                    f"That's “{t['description']}”, which everyone needs — record other keys"))
+            elif t:
+                state["replace"] = True
+                addb.set_label("Replace")
+                addb.remove_css_class("suggested-action")
+                addb.add_css_class("destructive-action")
+                keys_row.set_subtitle(GLib.markup_escape_text(
+                    f"Already “{t['description']}” — Replace gives these keys to the new one"))
+            else:
+                keys_row.set_subtitle("Record again to change")
+            ready()
+
+        def held(mods):
+            if state["recording"]:
+                cap.set_child(Gtk.Label(label="+".join(m for m in ("Super", "Ctrl", "Alt", "Shift") if m in mods)
+                                        + "+…" if mods else "…"))
+
+        def cancel_rec():
+            stop()
+            state["recording"] = False
+            rec.set_label("Record")
+            cap.set_child(keycaps(state["keys"]) if state["keys"] else None)
+            keys_row.set_subtitle("Press Record, then the keys")
+
+        start, stop = key_recorder(d, got, cancel_rec, held)
+
+        def toggle_rec(*_a):
+            if state["recording"]:
+                return cancel_rec()
+            state["recording"] = True
+            rec.set_label("Stop")
+            cap.set_child(Gtk.Label(label="…"))
+            keys_row.set_subtitle("Press the keys now · Esc stops")
+            start()
+        rec.connect("clicked", toggle_rec)
+
+        def save(*_a):
+            k = kinds[kind.get_selected()]
+            i = target.get_selected()
+            if not k[2] or i >= len(k[2]):
+                return win.toast("Pick what the shortcut does")
+            good, msg = toolbox("add_shortcut", {"keys": state["keys"], "action": k[0], "target": k[2][i][0],
+                                                 "replace": state["replace"]})
+            if good:
+                d.close()
+                win.toast(short_msg(msg))
+                win.refresh()
+            else:
+                keys_row.set_subtitle(GLib.markup_escape_text(short_msg(msg) or "That didn't work"))
+        addb.connect("clicked", save)
+        cancel.connect("clicked", lambda *_: d.close())
+        d.present()
+        d.kind, d.target, d.got, d.toggle_rec = kind, target, got, toggle_rec
+        return d
+
     def p_keyboard(win):
         page = Adw.PreferencesPage()
         st = managed()
-        g = group(page, "Layouts")
-        info(g, "In use", sh("prime-keyboard", "current") or "us", "input-keyboard-symbolic")
-        opener(g, "Add or remove layouts", "Languages you type in; Super+Ctrl+Space switches", ["prime-keyboard"], "Change")
+        known = dict(xkb_layouts())
+        on = current_layouts()
+
+        def set_layouts(codes, yes):
+            good, msg = tb("keyboard_layout", ",".join(codes))
+            win.toast(yes if good else (msg or "That didn't change"))
+            win.refresh()
+
+        g = group(page, "Layouts", "Super+Ctrl+Space switches between them" if len(on) > 1 else
+                  "Add another to type in more than one language")
+        for i, code in enumerate(on):
+            btns = []
+            if i > 0:
+                btns.append(("Make default", lambda code=code: set_layouts(
+                    [code] + [c for c in on if c != code], f"{layout_name(code, known)} is the default now"), ""))
+            if len(on) > 1:
+                btns.append(("Remove", lambda code=code: set_layouts(
+                    [c for c in on if c != code], f"Removed {layout_name(code, known)}"), ""))
+            buttons_row(g, layout_name(code, known), "" if len(on) == 1 else code + (" · Default" if i == 0 else ""),
+                        btns)
+        if len(on) < MAX_LAYOUTS:
+            buttons_row(g, "Add a layout", "Another language or keyboard style",
+                        [("Add…", lambda: layout_picker(win, lambda code: set_layouts(
+                            on + [code], f"Added {layout_name(code, known)} — Super+Ctrl+Space switches")), "")])
+        else:
+            info(g, "Add a layout", f"Up to {MAX_LAYOUTS} — remove one to add another")
+
         g2 = group(page, "Typing")
         slider(win, g2, "Repeat delay", "How long to hold a key before it repeats", 150, 1000, 25,
                float(st.get("key_repeat_delay", 600)), lambda x: tb("key_repeat_delay", int(round(x))),
@@ -3870,88 +4428,29 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         slider(win, g2, "Repeat speed", "How fast a held key repeats", 10, 80, 1,
                float(st.get("key_repeat_rate", 25)), lambda x: tb("key_repeat_rate", int(round(x))),
                fmt=lambda x: f"{x:.0f} a second")
+        g2.add(Adw.EntryRow(title="Try it here"))
+
+        data = shortcut_data()
+        items = data.get("items", [])
+        changed = [i for i in items if i["changed"]]
         g3 = group(page, "Shortcuts")
-        opener(g3, "Every keyboard shortcut", "Searchable; pick one to run it (Super+/)", ["prime-keys"], "Show")
+        buttons_row(g3, "Keyboard shortcuts",
+                    (f"{len(changed)} changed · " if changed else "") + "See every shortcut and change its keys",
+                    [("Change…", lambda: shortcuts_window(win), "")])
+        opener(g3, "Shortcut sheet", "Super+/ shows them over any app; pick one to run it", ["prime-keys"], "Show")
         opener(g3, "Coming from Windows or macOS?", "Import bookmarks & files, Ctrl vs Cmd mode, app equivalents", ["prime-switch"], "Open")
         opener(g3, "Printable shortcut parity sheet", "Export or print the Windows / macOS / Prime Linux reference sheet", ["prime-switch", "--tab=parity"], "Print")
 
-        gm = group(page, "Custom shortcuts", "Shortcuts you added here (built-in shortcuts stay safe underneath)")
-        custom_sc = managed_state().get("shortcuts", [])
-
-        def _fmt_keys(mods, key):
-            names = {"SUPER": "Super", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
-            return "+".join([names.get(m, m) for m in str(mods).split()] + [str(key)])
-
-        def open_add_shortcut():
-            d = Adw.Window(transient_for=win, modal=True, title="Add shortcut")
-            d.set_default_size(460, -1)
-            tv = Adw.ToolbarView()
-            tv.add_top_bar(Adw.HeaderBar())
-            pg = Adw.PreferencesPage()
-            mg = Adw.PreferencesGroup(title="Keys", description="Pick at least one modifier key and a key.")
-            mod_box = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-            mod_checks = {}
-            for m_label in ("Super", "Ctrl", "Alt", "Shift"):
-                cb = Gtk.CheckButton(label=m_label, active=(m_label == "Super"))
-                mod_box.append(cb)
-                mod_checks[m_label] = cb
-            mod_row = Adw.ActionRow(title="Modifiers")
-            mod_row.add_suffix(mod_box)
-            key_row = Adw.EntryRow(title="Key (e.g. B, F5, Space, Return)")
-            mg.add(mod_row)
-            mg.add(key_row)
-            pg.add(mg)
-
-            ag = Adw.PreferencesGroup(title="Action", description="App name (e.g. firefox), Prime action (spotlight, menu, lock…), or window action (close, float, workspace-1…).")
-            act_row = Adw.ComboRow(title="Kind", use_markup=False)
-            act_row.set_model(Gtk.StringList.new(["Open an app", "Prime tool", "Window action"]))
-            tgt_row = Adw.EntryRow(title="Target")
-            rep_row = Adw.SwitchRow(title="Replace existing shortcut if already taken")
-            for r in (act_row, tgt_row, rep_row):
-                ag.add(r)
-            pg.add(ag)
-
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            box.append(pg)
-            bt = Gtk.Button(label="Save shortcut", halign=Gtk.Align.END, margin_end=16, margin_bottom=16)
-            bt.add_css_class("suggested-action")
-            box.append(bt)
-            tv.set_content(box)
-            d.set_content(tv)
-
-            def save_sc(*_a):
-                mods = [m for m, cb in mod_checks.items() if cb.get_active()]
-                k = key_row.get_text().strip()
-                if not mods or not k:
-                    win.toast("Pick a modifier and type a key")
-                    return
-                kinds = ["app", "prime", "window"]
-                payload = {
-                    "keys": "+".join(mods + [k]),
-                    "action": kinds[act_row.get_selected()],
-                    "target": tgt_row.get_text().strip(),
-                    "replace": rep_row.get_active(),
-                }
-                good, msg = toolbox("add_shortcut", payload)
-                win.toast(msg or ("Shortcut added" if good else "Couldn't add shortcut"))
-                if good:
-                    d.close()
-                    win.refresh()
-            bt.connect("clicked", save_sc)
-            d.present()
-
-        for sc in custom_sc:
-            k_lbl = _fmt_keys(sc.get("mods", ""), sc.get("key", ""))
-            buttons_row(gm, k_lbl, sc.get("description", ""), [
-                ("Remove", lambda k_lbl=k_lbl: (
-                    win.toast(toolbox("remove_shortcut", {"keys": k_lbl})[1] or f"Removed {k_lbl}"),
-                    win.refresh(),
-                ), ""),
-            ])
-        if not custom_sc:
-            info(gm, "No custom shortcuts added yet", "Add one below to launch an app or action with your own keys")
-        buttons_row(gm, "Add a shortcut", "Bind Super/Ctrl/Alt + a key to an app or window action",
-                    [("Add shortcut…", open_add_shortcut, "suggested")])
+        gm = group(page, "Your shortcuts", "Keys you set up to open an app or do something")
+        for it in (i for i in items if i["custom"]):
+            r = Adw.ActionRow(title=GLib.markup_escape_text(it["description"]), activatable=True)
+            r.add_suffix(keycaps(it["keys"]))
+            r.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+            r.connect("activated", lambda _r, it=it: shortcut_dialog(win, it, items, win.refresh,
+                                                                     lambda m: win.toast(short_msg(m))))
+            gm.add(r)
+        buttons_row(gm, "Add a shortcut", "Open an app, a Prime tool or a window action with your own keys",
+                    [("Add…", lambda: add_shortcut_dialog(win, data), "")])
 
         g4 = group(page, "Typing tools")
         opener(g4, "Emoji", "Super+Ctrl+E", ["prime-emoji"], "Open")
@@ -5202,7 +5701,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         g2 = group(page, "Keyboard")
         r = Adw.ActionRow(title="Keyboard layouts",
-                          subtitle=GLib.markup_escape_text(sh("prime-keyboard", "current").replace(",", ", ") or "us"))
+                          subtitle=GLib.markup_escape_text(", ".join(layout_name(c) for c in current_layouts())))
         b = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
         b.update_property([Gtk.AccessibleProperty.LABEL], ["Change keyboard layouts"])
         b.connect("clicked", lambda *_: win.show("keyboard"))

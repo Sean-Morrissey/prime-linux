@@ -21,6 +21,9 @@ label='general {
   hide_cursor = true
   immediate_render = true
 }
+animations {
+  enabled = false
+}
 background {
   monitor =
   color = rgb(000000)

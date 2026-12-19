@@ -274,7 +274,7 @@ def audit(win):
 
     # ── keyboard, search ─────────────────────────────────────────────────
     show()
-    assert sub("Keyboard layouts") == "us, de"
+    assert sub("Keyboard layouts") == "English (US), German", sub("Keyboard layouts")
     button(row("Keyboard layouts")).emit("clicked")
     settle(.3)
     assert win.content.get_title() == "Keyboard", win.content.get_title()

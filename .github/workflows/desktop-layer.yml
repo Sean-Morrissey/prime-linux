@@ -30,7 +30,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q shellcheck jq lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
             gir1.2-gtk-4.0 gir1.2-adw-1 \
-            papirus-icon-theme rsync
+            papirus-icon-theme rsync xdotool
           # the backup suites mount small tmpfs "drives" in an unprivileged user namespace
           sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p "$HOME/.local/bin" && ln -sf "$(command -v fdfind)" "$HOME/.local/bin/fd"
@@ -130,6 +130,8 @@ jobs:
         run: bash tests/check-settings-storage.sh
       - name: Settings Power & Battery (power modes, keep awake as an idle inhibitor, idle timers, lid on battery and plugged in, desktop vs laptop)
         run: bash tests/check-settings-power.sh
+      - name: Settings Keyboard (layouts, key repeat, every shortcut — record, conflict, replace, turn off, reset, your own)
+        run: bash tests/check-settings-keyboard.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

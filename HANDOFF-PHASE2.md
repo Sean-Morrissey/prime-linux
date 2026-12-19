@@ -150,7 +150,7 @@ The following block runs all 34 gate and supplemental commands on the checkout u
       run_prime_suite "$suite"
       count=$((count + 1))
     done < "$manifest"
-    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=34 ;; *) expected=20 ;; esac
+    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=35 ;; *) expected=20 ;; esac
     if (( count != expected )); then echo "Incomplete group $group"; failed=1; fi
   done
   exit "$failed"

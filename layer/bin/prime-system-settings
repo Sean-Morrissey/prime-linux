@@ -474,6 +474,126 @@ def vpn_file_type(path: str) -> str:
     return ""
 
 
+# ── Wi-Fi: everything is read back from NetworkManager, never assumed ───────
+HOTSPOT_NAME = "Hotspot"
+
+
+def wifi_live() -> dict:
+    """The Wi-Fi card as NetworkManager reports it right now."""
+    live = {"device": "", "state": "", "name": "", "ssid": "", "hw": "missing", "radio": "disabled"}
+    for line in sh("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device").splitlines():
+        f = nm_fields(line)
+        if len(f) >= 4 and f[1] == "wifi":
+            live.update(device=f[0], state=f[2], name=f[3] if f[2] == "connected" else "")
+            break
+    radio = nm_fields(sh("nmcli", "-t", "-f", "WIFI-HW,WIFI", "radio")) + ["", ""]
+    live.update(hw=radio[0] or "missing", radio=radio[1] or "disabled")
+    if live["name"]:
+        live["ssid"] = sh("nmcli", "-g", "802-11-wireless.ssid", "connection", "show", "id", live["name"])
+    return live
+
+
+def signal_word(s: int) -> str:
+    return "strong" if s >= 70 else "good" if s >= 45 else "weak" if s >= 25 else "very weak"
+
+
+def wifi_networks(rescan: bool = False) -> list:
+    """Networks in range, one per name, strongest first, the connected one on top."""
+    out = sh("nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list",
+             "--rescan", "yes" if rescan else "no", timeout=25 if rescan else 6)
+    best = {}
+    for line in out.splitlines():
+        f = nm_fields(line)
+        if len(f) < 4 or not f[3]:
+            continue                                # a hidden network has no name to show
+        ssid, sec = f[3], f[2].strip()
+        sig = int(f[1]) if f[1].isdigit() else 0
+        old = best.get(ssid, {"signal": -1, "in_use": False})
+        best[ssid] = {"ssid": ssid, "signal": max(sig, old["signal"]), "in_use": old["in_use"] or f[0] == "*",
+                      "secured": sec not in ("", "--"), "enterprise": "802.1X" in sec,
+                      "wpa": "WPA1" in sec or "WPA2" in sec}          # WPA3-only (SAE) has no 8-character minimum
+    return sorted(best.values(), key=lambda n: (not n["in_use"], -n["signal"], n["ssid"].casefold()))
+
+
+def wifi_uuids() -> set:
+    return {f[0] for f in (nm_fields(l) for l in sh("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show").splitlines())
+            if len(f) >= 2 and f[1] == "802-11-wireless"}
+
+
+def nm_verified(result: tuple, check) -> tuple:
+    """A change only counts when NetworkManager shows it afterwards."""
+    good, why = result
+    if not good or os.environ.get("PRIME_SETTINGS_DRY"):
+        return good, why
+    return (True, "") if check() else (False, "it didn't take effect")
+
+
+def nm_run(cmd: list, stdin: str | None = None, timeout: float = 60, job: dict | None = None) -> tuple:
+    """(exit code, output) for an nmcli change that a Cancel button can stop.
+    A password only ever travels on stdin."""
+    if os.environ.get("PRIME_SETTINGS_DRY"):
+        print("ACT", " ".join(cmd), "(+1 line(s) on stdin)" if stdin else "", flush=True)
+        return 0, ""
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except OSError as e:
+        return 127, str(e)
+    if job is not None:
+        job["proc"] = p
+        if job.get("cancelled"):
+            p.terminate()
+    try:
+        out, _ = p.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out = p.communicate()[0]
+        return 124, out or ""
+    return p.returncode, out or ""
+
+
+def wifi_failure(rc: int, out: str) -> tuple:
+    low = out.lower()
+    if re.search(r"secrets were required|802-11-wireless-security|psk|wrong password|authentication|"
+                 r"supplicant-disconnect|no secrets", low):
+        return "password", ""
+    if "no network with ssid" in low or "not found" in low:
+        return "notfound", ""
+    if rc == 124 or "timeout" in low or "timed out" in low:
+        return "timeout", ""
+    return "failed", out.strip().splitlines()[-1][:120] if out.strip() else ""
+
+
+def wifi_join(ssid: str, password: str = "", hidden: bool = False, job: dict | None = None) -> tuple:
+    """Join a network and confirm NetworkManager is really on it.
+    Returns (result, detail): ok, password, notfound, timeout, cancelled or failed.
+    A failed or cancelled first join leaves no half-made saved network behind,
+    and the network the computer was on before is brought back."""
+    job = {} if job is None else job
+    before = wifi_uuids()
+    previous = wifi_live()["name"]
+    saved = any(n == ssid for n, k, _a in nm_connections() if k == "wifi")
+    ask = ["--ask"] if password else []
+    if saved:
+        cmd = ["nmcli", "--wait", "45", *ask, "connection", "up", "id", ssid]
+    else:
+        cmd = ["nmcli", "--wait", "45", *ask, "device", "wifi", "connect", ssid, *(["hidden", "yes"] if hidden else [])]
+    rc, out = nm_run(cmd, stdin=(password + "\n") if password else None, timeout=60, job=job)
+    if job.get("cancelled"):
+        result = ("cancelled", "")
+    elif rc == 0 and (os.environ.get("PRIME_SETTINGS_DRY") or wifi_live()["ssid"] == ssid):
+        return "ok", ""
+    elif rc == 0:
+        result = ("failed", "it said yes, but the computer isn't on that network")
+    else:
+        result = wifi_failure(rc, out)
+    for uuid in wifi_uuids() - before:
+        act("nmcli", "connection", "delete", "uuid", uuid)
+    if previous and previous != ssid and wifi_live()["name"] != previous:
+        act("nmcli", "--wait", "30", "connection", "up", "id", previous, timeout=40)
+    return result
+
+
 def printers() -> tuple:
     """([(name, ready?)], default name) from CUPS."""
     names = []
@@ -646,7 +766,10 @@ ROW_TARGETS = {
                       "High contrast": (), "Pointer size": ("cursor size",), "Text size": ()},
     "sound": {"Volume": ("output volume",), "Mute": (), "Microphone level": ("input volume",),
               "Microphone off": ("mute microphone",), "Play sound through": ("output device",)},
-    "network": {"Wi-Fi": ("wifi",), "Choose a network": ("join wifi",), "Hotspot": ()},
+    "network": {"Wi-Fi": ("wifi",), "Choose a network": ("join wifi", "nearby networks", "scan for networks"),
+                "Join a hidden network": ("hidden network",), "Hotspot": (),
+                "Add a VPN from a file": ("openvpn", "wireguard"), "Private network (Tailscale)": ("tailscale",),
+                "Advanced network settings": ("proxy", "fixed address")},
     "bluetooth": {"Bluetooth": ()},
     "notifications": {"Do not disturb": ("dnd",), "Open the notification centre": ("notification history",)},
     "power": {"Dim screen after": (), "Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
@@ -1285,65 +1408,299 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     def done(flag, yes, no="That didn't change — try again, or Get help"):
         return (True, yes) if flag else (False, no)
 
+    def confirm(win, heading, body, button, on_yes):
+        """Ask before something that can't be undone from here. Escape or Cancel does nothing."""
+        d = Adw.AlertDialog(heading=heading, body=body)
+        d.add_response("cancel", "Cancel")
+        d.add_response("yes", button)
+        d.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_default_response("cancel")
+        d.set_close_response("cancel")
+        d.connect("response", lambda _d, r: on_yes() if r == "yes" else None)
+        d.present(win)
+        return d
+
+    def wifi_dialog(win, ssid="", secured=True, wpa=True, message=""):
+        """Join a network inside Settings. ssid="" asks for a hidden network's name.
+        Wrong password: stay open and ask again. Cancel or Escape stops a join in
+        progress and leaves things as they were. The password is never shown or logged."""
+        hidden = not ssid
+        d = Adw.Window(transient_for=win, modal=True, title="Join a hidden network" if hidden else f"Join {ssid}")
+        d.set_default_size(460, -1)
+        d.prime_wifi = True
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
+        pg = Adw.PreferencesPage()
+        intro = ("Type the network's name exactly as it is written (capitals count)." if hidden else
+                 f"Type the password for {ssid}." if secured else
+                 f"{ssid} is open: people nearby can see what you send that isn't already protected (most websites are).")
+        g = Adw.PreferencesGroup(description=GLib.markup_escape_text(intro))
+        name_row = Adw.EntryRow(title="Network name") if hidden else None
+        pw_row = Adw.PasswordEntryRow(title="Password" if secured and not hidden else "Password (leave empty if it has none)") \
+            if secured or hidden else None
+        for r in (name_row, pw_row):
+            if r is not None:
+                g.add(r)
+        pg.add(g)
+        status = Gtk.Label(label=message, wrap=True, xalign=0, margin_start=24, margin_end=24, margin_top=2,
+                           visible=bool(message))
+        status.add_css_class("error" if message else "dim-label")
+        status.update_property([Gtk.AccessibleProperty.LABEL], [message])
+        spinner = Gtk.Spinner(visible=False)
+        cancel = Gtk.Button(label="Cancel")
+        join = Gtk.Button(label="Join")
+        join.add_css_class("suggested-action")
+        bar = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_end=16, margin_bottom=16, margin_top=8)
+        for w in (spinner, cancel, join):
+            bar.append(w)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(pg)
+        box.append(status)
+        box.append(bar)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.prime_rows = {"name": name_row, "password": pw_row, "status": status, "join": join, "cancel": cancel}
+        job = {}
+
+        def say(text, error=True):
+            status.set_label(text)
+            status.set_visible(bool(text))
+            status.remove_css_class("error" if not error else "dim-label")
+            status.add_css_class("error" if error else "dim-label")
+            status.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+        def busy(on):
+            spinner.set_visible(on)
+            spinner.set_spinning(on)
+            if on:
+                cancel.grab_focus()                 # keyboard stays useful: Enter or Escape stops the join
+            join.set_sensitive(not on)
+            for r in (name_row, pw_row):
+                if r is not None:
+                    r.set_sensitive(not on)
+
+        def finished(name, result, detail):
+            job.clear()
+            if d.prime_closed:
+                return False
+            busy(False)
+            if result == "ok":
+                d.prime_closed = True
+                d.close()
+                win.toast(f"Connected to {name}")
+                win.refresh()
+            elif result == "cancelled":
+                d.prime_closed = True
+                d.close()
+                win.toast(f"Didn't join {name}")
+                win.refresh()
+            elif result == "password":
+                pw_row.set_text("")
+                say(f"{name} didn't accept that password. Check it (capitals count) and try again.")
+                pw_row.grab_focus()
+            elif result == "notfound":
+                say(f"Can't find {name}. Check the name and that you're close enough to it.")
+                (name_row or join).grab_focus()
+            elif result == "timeout":
+                say(f"{name} didn't answer in time. Move closer to it and try again.")
+            else:
+                say(f"Couldn't join {name}{' — ' + detail if detail else ''}.")
+            return False
+
+        def go(*_a):
+            if job:
+                return
+            name = name_row.get_text().strip() if hidden else ssid
+            pw = pw_row.get_text() if pw_row is not None else ""
+            if not name:
+                say("Type the network's name first.")
+                name_row.grab_focus()
+                return
+            if secured and not hidden and not pw:
+                say("Type the password first.")
+                pw_row.grab_focus()
+                return
+            if pw and wpa and not 8 <= len(pw) <= 63:
+                say("Wi-Fi passwords are 8 to 63 characters. Check it and try again.")
+                pw_row.grab_focus()
+                return
+            say(f"Joining {name}…", error=False)
+            busy(True)
+            job["name"] = name
+
+            def run():
+                try:
+                    result, detail = wifi_join(name, pw, hidden=hidden, job=job)
+                except Exception as e:              # noqa: BLE001 — say it, don't crash the window
+                    result, detail = "failed", str(e)[:120]
+                GLib.idle_add(finished, name, result, detail)
+            threading.Thread(target=run, daemon=True).start()
+
+        def stop_join():
+            """True while a join is being stopped: the join thread closes the window once it has tidied up."""
+            if not job:
+                return False
+            job["cancelled"] = True
+            say("Stopping…", error=False)
+            cancel.set_sensitive(False)
+            p = job.get("proc")
+            if p is not None and p.poll() is None:
+                p.terminate()
+            return True
+
+        def stop(*_a):
+            if not stop_join():
+                d.prime_closed = True
+                d.close()
+
+        def close_request(*_a):
+            if stop_join():
+                return True
+            d.prime_closed = True
+            return False
+
+        d.prime_closed = False
+        join.connect("clicked", go)
+        cancel.connect("clicked", stop)
+        d.connect("close-request", close_request)
+        esc = Gtk.ShortcutController()
+        esc.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("Escape"),
+                                          Gtk.CallbackAction.new(lambda *_a: (stop(), True)[1])))
+        d.add_controller(esc)
+        for r in (name_row, pw_row):
+            if r is not None:
+                r.connect("entry-activated", go)
+        d.present()
+        (pw_row if pw_row is not None and not hidden else name_row or join).grab_focus()
+        if not secured and not hidden:
+            join.grab_focus()
+        return d
+
+    def wifi_connect_saved(win, name, net=None):
+        """Reconnect to a saved network; if its password has changed, ask for the new one."""
+        def run():
+            result, detail = wifi_join(name)
+            def report():
+                if result == "ok":
+                    win.toast(f"Connected to {name}")
+                elif result == "password":
+                    wifi_dialog(win, name, True, (net or {}).get("wpa", True),
+                                f"{name}'s password has changed or wasn't saved. Type it to connect.")
+                elif result == "notfound":
+                    win.toast(f"{name} isn't in range right now")
+                else:
+                    win.toast(f"Couldn't connect to {name}{' — ' + detail if detail else ''}")
+                win.refresh()
+                return False
+            GLib.idle_add(report)
+        win.toast(f"Connecting to {name}…")
+        threading.Thread(target=run, daemon=True).start()
+
+    def wifi_disconnect(win, name):
+        background(win, lambda: nm_verified(act("nmcli", "connection", "down", "id", name, timeout=30),
+                                            lambda: wifi_live()["name"] != name),
+                   f"Disconnected from {name}", f"Couldn't disconnect from {name}")
+
+    def wifi_forget(win, name):
+        confirm(win, f"Forget {name}?",
+                "This computer stops joining it by itself, and you'll need its password to join again.",
+                "Forget",
+                lambda: background(win, lambda: nm_verified(act("nmcli", "connection", "delete", "id", name),
+                                                            lambda: name not in {n for n, _k, _a in nm_connections()}),
+                                   f"Forgot {name}", f"Couldn't forget {name}"))
+
     # ── pages ───────────────────────────────────────────────────────────────
     def p_network(win):
         page = Adw.PreferencesPage()
         g = group(page, "Wi-Fi")
         if has("nmcli"):
-            radio = sh("nmcli", "-t", "-f", "WIFI", "radio")
-            conn = sh("nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active")
-            wifi_name = ""
-            wired = False
-            for l in conn.splitlines():
-                f = nm_fields(l)
-                if len(f) >= 2:
-                    if f[1] == "802-11-wireless" and not wifi_name:
-                        wifi_name = f[0]
-                    elif f[1] == "802-3-ethernet":
-                        wired = True
-            switch(win, g, "Wi-Fi", f"Connected to {wifi_name}" if wifi_name else "Not connected to a Wi-Fi network",
-                   radio == "enabled", lambda on: done(ok("nmcli", "radio", "wifi", "on" if on else "off"),
-                                                        f"Wi-Fi is {'on' if on else 'off'}"))
-            opener(g, "Choose a network", "See the networks around you and join one", ["prime-wifi"], "Choose")
+            live = wifi_live()
+            conns = nm_connections()
+            wired = any(k == "wired" and a for _n, k, a in conns)
+            saved_names = {n for n, k, _a in conns if k == "wifi" and n != HOTSPOT_NAME}
+            has_card = bool(live["device"]) and live["hw"] != "missing"
+            hotspot_on = live["name"] == HOTSPOT_NAME
+            if not has_card:
+                info(g, "Wi-Fi", "This computer has no Wi-Fi card that Prime can use. A cable or a USB Wi-Fi adapter works.",
+                     "network-wireless-offline-symbolic")
+            elif live["hw"] != "enabled":
+                info(g, "Wi-Fi", "Switched off by a key or switch on the computer (often a key with an aeroplane or antenna). "
+                     "Press it, then come back here.", "network-wireless-disabled-symbolic")
+            else:
+                on = live["radio"] == "enabled"
+                switch(win, g, "Wi-Fi",
+                       ("Sharing this computer's internet (Hotspot)" if hotspot_on else
+                        f"Connected to {live['ssid'] or live['name']}" if live["name"] else
+                        "On · not connected" if on else "Off"),
+                       on, lambda on: done(ok("nmcli", "radio", "wifi", "on" if on else "off"),
+                                           f"Wi-Fi is {'on' if on else 'off'}"))
+                if on:
+                    nets = [] if hotspot_on else wifi_networks()
+
+                    def rescan():
+                        background(win, lambda: (True, str(len(wifi_networks(rescan=True)))),
+                                   "Looked for networks again", "Couldn't look for networks")
+                    buttons_row(g, "Choose a network",
+                                ("Turn the hotspot off to join a network" if hotspot_on else
+                                 f"{len(nets)} network{'s' if len(nets) != 1 else ''} nearby" if nets else
+                                 "No networks found yet"),
+                                [] if hotspot_on else [("Look again", rescan, "")])
+                    for net in nets[:25]:
+                        n = net["ssid"]
+                        known = n in saved_names
+                        bits = (["Connected"] if net["in_use"] else ["Saved"] if known else []) + \
+                               [f"{signal_word(net['signal'])} signal",
+                                "work or school sign-in" if net["enterprise"] else "secured" if net["secured"] else "open"]
+                        if net["in_use"]:
+                            buttons = [("Disconnect", lambda n=n: wifi_disconnect(win, n), "")]
+                        elif net["enterprise"] and not known:
+                            buttons = [("Set up…", lambda: launch("nm-connection-editor"), "")] if has("nm-connection-editor") else []
+                            bits.append("set up in Advanced network settings")
+                        elif known:
+                            buttons = [("Connect", lambda n=n, net=net: wifi_connect_saved(win, n, net), "")]
+                        else:
+                            buttons = [("Join…", lambda n=n, net=net: wifi_dialog(win, n, net["secured"], net["wpa"]), "suggested")]
+                        sub = " · ".join(bits)
+                        r = buttons_row(g, n, sub[:1].upper() + sub[1:], buttons,
+                                        "network-wireless-signal-" + ("excellent" if net["signal"] >= 70 else "good" if net["signal"] >= 45
+                                                                      else "ok" if net["signal"] >= 25 else "weak") + "-symbolic")
+                        r.prime_network = n
+                else:
+                    info(g, "Choose a network", "Turn Wi-Fi on to see the networks around you")
             g2 = group(page, "Connection")
             info(g2, "Cable (Ethernet)", "Connected" if wired else "Not connected")
             ip = sh("ip", "-4", "-brief", "address", "show", "scope", "global")
             info(g2, "This computer's address on the network", " · ".join(l.split()[2].split("/")[0] for l in ip.splitlines() if len(l.split()) > 2) or "none")
-            conns = nm_connections()
-            # saved Wi-Fi: forget the ones you don't use (and the wrong password for one)
+            # saved Wi-Fi: connect, disconnect or forget, even when they're out of range
             gs = group(page, "Saved Wi-Fi networks", "This computer joins these by itself when they're near")
-            saved = [(n, act_) for n, k, act_ in conns if k == "wifi"]
-            for n, active in saved:
+            for n in sorted(saved_names, key=str.casefold):
+                active = live["name"] == n
                 buttons_row(gs, n, "Connected now" if active else "Saved",
-                            [("Forget", lambda n=n: background(win, lambda: act("nmcli", "connection", "delete", "id", n),
-                                                               f"Forgot {n}", f"Couldn't forget {n}"), "")],
+                            ([("Disconnect", lambda n=n: wifi_disconnect(win, n), "")] if active else
+                             [("Connect", lambda n=n: wifi_connect_saved(win, n), "")] if has_card and live["radio"] == "enabled" else []) +
+                            [("Forget…", lambda n=n: wifi_forget(win, n), "destructive")],
                             "network-wireless-symbolic")
-            if not saved:
-                info(gs, "No saved networks yet", "Choose a network above and it's saved here")
-
-            def join_hidden(vals):
-                ssid, pw = vals[0].strip(), vals[1]
-                if not ssid:
-                    win.toast("Type the network's name first")
-                    return
-                background(win, lambda: act("nmcli", "--ask", "device", "wifi", "connect", ssid, "hidden", "yes",
-                                            stdin=(pw + "\n") if pw else "\n", timeout=60),
-                           f"Joined {ssid}", f"Couldn't join {ssid} (check the name and password)")
-            buttons_row(gs, "Join a hidden network", "One that doesn't show in the list — type its exact name",
-                        [("Join…", lambda: form_dialog(win, "Join a hidden network",
-                                                         "Type the network's name exactly as it is written (capitals count).",
-                                                         [("Network name", False), ("Password", True)], "Join", join_hidden), "")])
+            if not saved_names:
+                info(gs, "No saved networks yet", "Join a network above and it's saved here")
+            if has_card and live["hw"] == "enabled" and live["radio"] == "enabled" and not hotspot_on:
+                buttons_row(gs, "Join a hidden network", "One that doesn't show in the list — type its exact name",
+                            [("Join…", lambda: wifi_dialog(win), "")])
 
             # VPN: a school's or work's VPN arrives as a file — add it, then switch it on and off here
             gv = group(page, "VPN", "A private connection to your school or work. They give you a file to add")
             vpns = [(n, act_) for n, k, act_ in conns if k == "vpn"]
             for n, active in vpns:
                 switch(win, gv, n, "Connected" if active else "Off", active,
-                       lambda on, n=n: (background(win, lambda: act("nmcli", "connection", "up" if on else "down", "id", n, timeout=90),
+                       lambda on, n=n: (background(win, lambda on=on: nm_verified(
+                                                       act("nmcli", "connection", "up" if on else "down", "id", n, timeout=90),
+                                                       lambda: any(c == n and a for c, _k, a in nm_connections()) == on),
                                                    f"{n} is {'connected' if on else 'off'}", f"{n} didn't {'connect' if on else 'switch off'}"),
                                         (True, ""))[1])
-                buttons_row(gv, f"Remove {n}", "", [("Remove", lambda n=n: background(win, lambda: act("nmcli", "connection", "delete", "id", n),
-                                                                                      f"{n} removed", f"Couldn't remove {n}"), "")])
+                buttons_row(gv, f"Remove {n}", "", [("Remove…", lambda n=n: confirm(
+                    win, f"Remove {n}?", "You'll need the VPN file again to add it back.", "Remove",
+                    lambda: background(win, lambda: nm_verified(act("nmcli", "connection", "delete", "id", n),
+                                                                lambda: n not in {c for c, _k, _a in nm_connections()}),
+                                       f"{n} removed", f"Couldn't remove {n}")), "destructive")])
 
             def add_vpn(path):
                 kind = vpn_file_type(path)
@@ -1357,12 +1714,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
             # hotspot: share this computer's internet with a phone or tablet
             gh = group(page, "Hotspot", "Share this computer's internet with a phone or another computer")
-            hot = any(n == "Hotspot" and act_ for n, _k, act_ in conns)
+            hot = hotspot_on
 
             def hotspot(on):
                 if on:
                     def work():
-                        good, why = act("nmcli", "device", "wifi", "hotspot", timeout=40)
+                        good, why = nm_verified(act("nmcli", "device", "wifi", "hotspot", "con-name", HOTSPOT_NAME, timeout=40),
+                                                lambda: wifi_live()["name"] == HOTSPOT_NAME)
                         if good:
                             pw = re.search(r"Password:\s*(\S+)", sh("nmcli", "device", "wifi", "show-password"))
                             GLib.idle_add(lambda: win.toast(f"Hotspot on — password: {pw.group(1)}" if pw else "Hotspot on") and False)
@@ -1370,9 +1728,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     background(win, work, "Hotspot on — the password is shown on this page",
                                "This Wi-Fi card can't share right now (it may be connected elsewhere)")
                 else:
-                    background(win, lambda: act("nmcli", "connection", "down", "id", "Hotspot"), "Hotspot off")
+                    background(win, lambda: nm_verified(act("nmcli", "connection", "down", "id", HOTSPOT_NAME),
+                                                        lambda: wifi_live()["name"] != HOTSPOT_NAME),
+                               "Hotspot off", "Couldn't turn the hotspot off")
                 return True, ""
-            switch(win, gh, "Hotspot", "While it's on, this computer's Wi-Fi is used for sharing", hot, hotspot)
+            if not has_card or live["hw"] != "enabled":
+                info(gh, "Hotspot", "Needs a working Wi-Fi card")
+            elif live["radio"] != "enabled":
+                info(gh, "Hotspot", "Turn Wi-Fi on to share this computer's internet")
+            else:
+                switch(win, gh, "Hotspot", "While it's on, this computer's Wi-Fi is used for sharing", hot, hotspot)
             if hot:
                 pw = re.search(r"Password:\s*(\S+)", sh("nmcli", "device", "wifi", "show-password"))
                 ssid = re.search(r"SSID:\s*(.+)", sh("nmcli", "device", "wifi", "show-password"))

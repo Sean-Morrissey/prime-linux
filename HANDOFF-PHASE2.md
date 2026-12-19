@@ -150,8 +150,7 @@ The following block runs all 34 gate and supplemental commands on the checkout u
       run_prime_suite "$suite"
       count=$((count + 1))
     done < "$manifest"
-    expected=20
-    if [[ $group == rc5-supplement ]]; then expected=14; fi
+    case $group in rc5-supplement) expected=14 ;; phase2-gate) expected=21 ;; *) expected=20 ;; esac
     if (( count != expected )); then echo "Incomplete group $group"; failed=1; fi
   done
   exit "$failed"
@@ -162,7 +161,7 @@ For the focused Settings loop, replace the entire `for group … done` section a
 
 ```bash
   run_prime_suite tests/check-update-ui.sh "$logs/screens"
-  for suite in tests/check-{settings-app,foundation-ui,menus,static,syntax}.sh \
+  for suite in tests/check-{settings-app,settings-wifi,foundation-ui,menus,static,syntax}.sh \
                tests/check-spotlight-providers.py; do
     run_prime_suite "$suite"
   done

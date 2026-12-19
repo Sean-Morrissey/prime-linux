@@ -1,0 +1,239 @@
+page	title	kind	action	readback	cond	search	tested	line	gap
+about	Computer	info	read-only	live read on build				2850	
+about	Processor	info	read-only	live read on build				2851	
+about	Graphics	info	read-only	live read on build				2852	
+about	Memory	info	read-only	live read on build			yes	2854	
+about	System	info	read-only	live read on build			yes	2856	
+about	Prime version	info	read-only	live read on build				2858	
+about	Check and fix the desktop	opener	opens prime-doctor					2860	no exact search target; no test names it
+about	Get help	opener	opens prime-help				yes	2861	no exact search target
+about	Restore desktop settings	opener	opens prime-desktop-backup restore					2862	opens a Rofi picker; no exact search target; no test names it
+about	Undo the last change made here	custom ActionRow	custom handler	see source				2863	no exact search target; no test names it
+about	About Prime	opener	opens prime-about					2868	no exact search target; no test names it
+about	Save desktop settings now	opener	opens prime-menu --run style.save					2870	no exact search target; no test names it
+about	Restart the bar	opener	opens prime-bar restart					2871	no exact search target; no test names it
+about	Reload window settings	opener	opens prime-menu --run style.reload					2872	no exact search target; no test names it
+accessibility	Screen reader	switch	lambda on: tb('screen_reader', 'on' if on else 'of	sr_on		exact	yes	2762	
+accessibility	High contrast	switch	lambda on: tb('appearance_mode', 'high-contrast' i	tok['mode'] == 'high-contrast'		exact	yes	2764	
+accessibility	Text size	choice	prime-theme --set-text	th.get('TEXT', 'default')		exact	yes	2767	
+accessibility	Pointer size	choice	lambda v: tb('cursor_size', v)	str(st.get('cursor_size', tok['cursor_size']))		exact	yes	2769	
+accessibility	Reduce motion	switch	lambda on: tb('reduce_motion', 'on' if on else 'of	tok['reduce_motion']		exact	yes	2771	
+accessibility	Screen magnifier	info	read-only	live read on build				2773	
+accessibility	Use the bar from the keyboard	opener	opens prime-bar --keys					2775	no exact search target; no test names it
+accessibility	Every keyboard shortcut	opener	opens prime-keys				yes	2776	no exact search target
+accounts	Name	info	read-only	live read on build			yes	2700	
+accounts	Account	info	read-only	live read on build				2701	
+accounts	Set up my computer again	opener	opens prime-welcome					2702	no exact search target; no test names it
+accounts	Change your password	custom ActionRow	custom handler	see source				2704	no exact search target; no test names it
+appearance	Wallpaper	custom ActionRow	custom handler	see source			yes	1775	no exact search target
+appearance	Accent colour	choice	calls changed	original_accent				1817	no exact search target; no test names it
+appearance	Custom accent colour (hex)	custom EntryRow	custom handler	see source				1819	no exact search target; no test names it
+appearance	Text size	choice	calls changed	original['text']			yes	1833	no exact search target
+appearance	Choose a wallpaper	dialog	pick_file					1846	no test names it
+appearance	Preset	choice	choose_preset	'Current look'				1869	no exact search target; no test names it
+appearance	Desktop appearance	custom ActionRow	custom handler	see source				1882	no exact search target; no test names it
+appearance	Previous appearance	custom ActionRow	custom handler	see source				1897	no exact search target; no test names it
+appearance	Appearance mode	choice	prime-theme --set-mode	tok['mode']				1926	no exact search target; no test names it
+appearance	Window layout	choice	lambda v: tb('window_layout', v)	st.get('window_layout', 'free')		exact	yes	1935	
+appearance	Window style	choice	calls toolbox	cur_look				1940	no exact search target; no test names it
+appearance	Inner window gaps	slider	calls round	float(st.get('gaps_in', tok['gaps_in']))				1944	no exact search target; no test names it
+appearance	Outer screen gaps	slider	calls round	float(st.get('gaps_out', tok['gaps_out']))				1946	no exact search target; no test names it
+appearance	Corner rounding	slider	calls round	float(st.get('rounding', tok['rounding']))		exact	yes	1948	
+appearance	Border thickness	slider	calls round	float(st.get('border_size', tok['border_size']))				1950	no exact search target; no test names it
+appearance	Frosted blur	switch	lambda on: tb('blur', 'on' if on else 'off')	st.get('blur', 'on') != 'off'		exact	yes	1952	
+appearance	Blur strength	slider	calls round	float(st.get('blur_size', tok['blur_size']))				1954	no exact search target; no test names it
+appearance	Animations	switch	lambda on: tb('animations', 'on' if on else 'off')	st.get('animations', 'on') != 'off'		exact	yes	1956	
+appearance	Focus follows mouse	switch	lambda on: tb('focus_follows_mouse', 'on' if on el	st.get('focus_follows_mouse', 'off') == 'on'				1958	no exact search target; no test names it
+appearance	App class	custom EntryRow	custom handler	see source				1972	no exact search target; no test names it
+appearance	Window mode	custom ComboRow	custom handler	see source				1973	no exact search target; no test names it
+appearance	Center when opening	custom SwitchRow	custom handler	see source				1975	no exact search target; no test names it
+appearance	Pin to all workspaces	custom SwitchRow	custom handler	see source				1976	no exact search target; no test names it
+appearance	Open on workspace (1–10, optional)	custom EntryRow	custom handler	see source				1977	no exact search target; no test names it
+appearance	Opacity (0.3–1.0, optional)	custom EntryRow	custom handler	see source				1978	no exact search target; no test names it
+appearance	‹mc›	buttons_row	buttons desc		per item: wr			2013	no test names it
+appearance	No custom window rules yet	info	read-only	live read on build	not rules			2020	
+appearance	Add a window rule	buttons_row	buttons 'Override floating, tiling, workspace, o					2021	no exact search target; no test names it
+appearance	Edit the window & keyboard settings file	opener	opens gnome-text-editor ‹os.path.join(HOME, '.config/hypr/hyprlan›					2025	opens an external app; no exact search target; no test names it
+appearance	Preview the screen saver	opener	opens prime-screensaver					2028	no exact search target; no test names it
+apps	App Store	opener	opens gnome-software			exact	yes	2399	opens an external app
+apps	Packs and add-ons	opener	opens prime-addon pick				yes	2400	opens a Rofi picker; no exact search target
+apps	Make a website into an app	opener	opens prime-webapp					2401	opens a Rofi picker; no exact search target; no test names it
+apps	Web browser	info	read-only	live read on build				2405	
+apps	File manager	info	read-only	live read on build				2406	
+apps	Change the default apps	opener	opens prime-default-apps			exact	yes	2407	opens a Rofi picker
+apps	‹name›	switch	flip	not hidden	per item: f			2431	no test names it
+apps	Nothing extra starts with the computer	info	read-only	live read on build	not shown			2434	
+assistant	AI assistant	switch	calls pack	on				2373	no exact search target; no test names it
+assistant	Local model	info	read-only	live read on build				2377	
+assistant	Offline search	info	read-only	live read on build				2378	
+assistant	Ask Prime	buttons_row	buttons 'Use a model running on this computer'				yes	2379	no exact search target
+assistant	Permission	choice	prime-settings autonomy	cur			yes	2386	no exact search target
+assistant	What Prime changed	opener	opens prime-panel --title What Prime changed -- ‹os.path.join(BIN, 'prime-settings')› log 30					2388	no exact search target; no test names it
+assistant	Ask Prime	pack_group	pack_group		on & per item: sec & sec.get('id') == 'prime'		yes	2393	no exact search target
+bluetooth	Bluetooth	switch	bluetoothctl power	on	has('bluetoothctl') and os.path.isdir('/sys/c	exact	yes	1418	
+bluetooth	‹name›	buttons_row	buttons 'Connected' if is_conn else 'Not connect		has('bluetoothctl') and os.path.isdir('/sys/c & per item: (mac, name)			1429	no test names it
+bluetooth	No paired devices yet	info	read-only	live read on build	has('bluetoothctl') and os.path.isdir('/sys/c & not paired			1452	
+bluetooth	Scan for nearby devices	buttons_row	buttons 'Looks for devices in pairing mode for 1		has('bluetoothctl') and os.path.isdir('/sys/c			1454	no exact search target; no test names it
+bluetooth	Connect a device	opener	opens prime-bluetooth		has('bluetoothctl') and os.path.isdir('/sys/c			1465	opens a Rofi picker; no exact search target; no test names it
+bluetooth	Pair a new device	opener	opens blueman-manager		has('bluetoothctl') and os.path.isdir('/sys/c			1466	opens an external app; no exact search target; no test names it
+bluetooth	Bluetooth	missing	missing		not has('bluetoothctl') and os.path.isdir('/s	exact	yes	1468	
+camera	‹name›	info	read-only	live read on build	per item: (dev, name)			2091	
+camera	No camera found	info	read-only	live read on build	not cams			2093	
+camera	Using the camera now	info	read-only	live read on build				2099	
+camera	Test the camera	opener	opens ‹app›		cams and app			2102	no exact search target; no test names it
+camera	The camera test app (Update everything adds it)	missing	missing		not cams and app & cams			2104	no test names it
+camera	Microphone	choice	wpctl set-default	in_default	ins		yes	2108	no exact search target
+camera	The microphone is off	buttons_row	buttons 'Nobody can hear you'		'[MUTED]' in mv			2115	no exact search target; no test names it
+camera	Test the microphone	buttons_row	buttons 'Records 5 seconds, then plays it back'		has('pw-record')			2126	no exact search target; no test names it
+camera	More sound settings	goto	goes to page sound					2128	no exact search target; no test names it
+datetime	Time zone	info	read-only	live read on build				2667	
+datetime	Set the time automatically	switch	timedatectl set-ntp	props.get('NTP', 'no') == 'yes'		exact	yes	2668	
+datetime	Change time zone	choice	timedatectl set-timezone	props.get('Timezone', '')	zones	exact	yes	2673	
+datetime	Next today	info	read-only	live read on build				2678	
+datetime	Open Timetable	opener	opens prime-timetable					2679	no exact search target; no test names it
+display	‹GLib.markup_escape_text(desc)›	custom ExpanderRow	custom handler	see source	per item: mo			1602	no test names it
+display	Resolution & refresh rate	custom ComboRow	custom handler	see source	per item: mo & modes			1622	no exact search target; no test names it
+display	Scale	custom ComboRow	custom handler	see source	per item: mo			1632	no exact search target; no test names it
+display	Adaptive sync	custom ComboRow	custom handler	see source	per item: mo			1641	no exact search target; no test names it
+display	Screens	info	read-only	live read on build	not mons		yes	1651	
+display	Arrange screens	opener	opens nwg-displays					1652	opens an external app; no exact search target; no test names it
+display	Brightness	slider	brightnessctl -c	pct	has('brightnessctl') and sh('brightnessctl', 	exact	yes	1657	
+display	Night light	switch	lambda on: tb('night_light', 'on' if on else 'off'	st.get('night_light', 'off') != 'off'		exact	yes	1661	
+display	Night light warmth	slider	calls round	float(st.get('night_light_temp', 4500))		exact	yes	1663	
+display	After a screenshot	choice	lambda v: tb('after_screenshot', v)	st.get('after_screenshot', 'buttons')		exact	yes	1672	
+display	Take a screenshot now	opener	opens prime-snip area					1674	no exact search target; no test names it
+display	Record part of the screen	opener	opens prime-record area					1676	no exact search target; no test names it
+display	Record the whole screen with sound	opener	opens prime-record screen --sound					1677	no exact search target; no test names it
+display	Pick a colour from the screen	opener	opens prime-colour					1678	no exact search target; no test names it
+dock	Show the dock	choice	lambda v: tb('dock_mode', v)	st.get('dock_mode', 'autohide')		exact	yes	1910	
+dock	Position	choice	lambda v: tb('dock_position', v)	st.get('dock_position', 'bottom')	normal	exact	yes	1914	
+dock	Size	choice	lambda v: tb('dock_size', v)	st.get('dock_size', 'medium')	normal	exact	yes	1916	
+gaming	Gaming pack	switch	calls pack	on				2349	no exact search target; no test names it
+gaming	Performance mode	switch	calls 	sh(pg, 'perf', 'status') == 'performance'	on and os.access(os.path.join(LAYER, 'addons/			2354	no exact search target; no test names it
+gaming	FPS overlay	switch	calls 	sh(pg, 'hud', 'status') == 'on'	on and os.access(os.path.join(LAYER, 'addons/		yes	2357	no exact search target
+gaming	Tips for the best performance	opener	opens prime-panel --title Gaming tips -- ‹pg› tips		on and os.access(os.path.join(LAYER, 'addons/			2360	no exact search target; no test names it
+gaming	Games and tools	pack_group	pack_group		per item: sec & sec.get('id') == 'gaming'			2363	no exact search target; no test names it
+gaming	‹name›	info	read-only	live read on build	per item: (name, drv)			2366	
+graphics	‹name›	info	read-only	live read on build	per item: (name, drv)			2304	
+graphics	How busy, right now	info	read-only	live read on build	load			2309	
+graphics	Hardware video decoding	info	read-only	live read on build				2315	
+graphics	NVIDIA	info	read-only	live read on build	any(('nvidia' in n.lower() for n, _ in cards)		yes	2317	
+keyboard	In use	info	read-only	live read on build				2162	
+keyboard	Add or remove layouts	opener	opens prime-keyboard					2163	opens a Rofi picker; no exact search target; no test names it
+keyboard	Repeat delay	slider	calls round	float(st.get('key_repeat_delay', 600))		exact	yes	2165	
+keyboard	Repeat speed	slider	calls round	float(st.get('key_repeat_rate', 25))		exact	yes	2168	
+keyboard	Every keyboard shortcut	opener	opens prime-keys			exact	yes	2172	
+keyboard	Coming from Windows or macOS?	opener	opens prime-switch					2173	no exact search target; no test names it
+keyboard	Printable shortcut parity sheet	opener	opens prime-switch --tab=parity					2174	no exact search target; no test names it
+keyboard	Modifiers	custom ActionRow	custom handler	see source				2196	no exact search target; no test names it
+keyboard	Key (e.g. B, F5, Space, Return)	custom EntryRow	custom handler	see source				2198	no exact search target; no test names it
+keyboard	Kind	custom ComboRow	custom handler	see source				2204	no exact search target; no test names it
+keyboard	Target	custom EntryRow	custom handler	see source				2206	no exact search target; no test names it
+keyboard	Replace existing shortcut if already taken	custom SwitchRow	custom handler	see source				2207	no exact search target; no test names it
+keyboard	‹k_lbl›	buttons_row	buttons sc.get('description', '')		per item: sc			2243	no test names it
+keyboard	No custom shortcuts added yet	info	read-only	live read on build	not custom_sc			2250	
+keyboard	Add a shortcut	buttons_row	buttons 'Bind Super/Ctrl/Alt + a key to an app o					2251	no exact search target; no test names it
+keyboard	Emoji	opener	opens prime-emoji					2255	opens a Rofi picker; no exact search target; no test names it
+keyboard	Clipboard history	opener	opens prime-clip-picker					2256	opens a Rofi picker; no exact search target; no test names it
+keyboard	{…}  →  {…}	info	read-only	live read on build	per item: (act_name, win_k, ma			2278	
+mouse	Pointer speed	slider	lambda x: tb('mouse_speed', f'{x:.2f}')	float(st.get('mouse_speed', 0))		exact	yes	2137	
+mouse	Acceleration	switch	lambda on: tb('mouse_acceleration', 'on' if on els	st.get('mouse_acceleration', 'off') == 'on'				2139	no exact search target; no test names it
+mouse	Left-handed	switch	lambda on: tb('left_handed', 'on' if on else 'off'	st.get('left_handed', 'off') == 'on'				2141	no exact search target; no test names it
+mouse	Natural scrolling	switch	lambda on: tb('natural_scroll', 'on' if on else 'o	st.get('natural_scroll', 'on') == 'on'		exact	yes	2143	
+mouse	Tap to click is off	info	read-only	live read on build	sh('prime-settings', '--tap-guard') == 'block			2147	
+mouse	Tap to click	switch	lambda on: tb('tap_to_click', 'on' if on else 'off	st.get('tap_to_click', 'on') == 'on'	not sh('prime-settings', '--tap-guard') == 'b	exact	yes	2149	
+mouse	Touchpad works while typing	switch	lambda on: tb('touchpad_while_typing', 'on' if on 	st.get('touchpad_while_typing', 'off') == 'on'				2151	no exact search target; no test names it
+mouse	Swipe with three fingers	info	read-only	live read on build				2154	
+network	Wi-Fi	switch	nmcli radio	radio == 'enabled'	has('nmcli')	exact	yes	1304	
+network	Choose a network	opener	opens prime-wifi		has('nmcli')	exact	yes	1307	opens a Rofi picker
+network	Cable (Ethernet)	info	read-only	live read on build	has('nmcli')			1309	
+network	This computer's address on the network	info	read-only	live read on build	has('nmcli')			1311	
+network	‹n›	buttons_row	buttons 'Connected now' if active else 'Saved'		has('nmcli') & per item: (n, active)			1317	no test names it
+network	No saved networks yet	info	read-only	live read on build	has('nmcli') & not saved			1322	
+network	Join a hidden network	buttons_row	buttons "One that doesn't show in the list — typ		has('nmcli')			1332	no exact search target; no test names it
+network	Join a hidden network	dialog	dialog		has('nmcli')			1333	no test names it
+network	‹n›	switch	nmcli connection	active	has('nmcli') & per item: (n, active)			1341	no test names it
+network	Remove {…}	buttons_row	buttons ''		has('nmcli') & per item: (n, active)			1345	no test names it
+network	Add a VPN from a file	buttons_row	buttons 'An .ovpn (OpenVPN) or .conf (WireGuard)		has('nmcli')			1355	no exact search target; no test names it
+network	Choose the VPN file	dialog	pick_file		has('nmcli')			1356	no test names it
+network	Hotspot	switch	hotspot	hot	has('nmcli')	exact	yes	1375	
+network	Join it with	info	read-only	live read on build	has('nmcli') & hot			1379	
+network	Advanced network settings	opener	opens nm-connection-editor		has('nmcli')			1382	opens an external app; no exact search target; no test names it
+network	Network settings	missing	missing		not has('nmcli')			1385	no test names it
+network	Private network (Tailscale)	switch	tailscale up	ts_on	has('tailscale')			1404	no exact search target; no test names it
+network	Private network (Tailscale)	info	read-only	live read on build	not has('tailscale')			1409	
+notifications	Do not disturb	switch	prime-toggle dnd	dnd		exact	yes	2036	
+notifications	Open the notification centre	opener	opens swaync-client -t -sw			exact	yes	2039	opens an external app
+power	Charge	info	read-only	live read on build	bat			2047	
+power	Battery health	info	read-only	live read on build	bat & bat.get('health')			2049	
+power	Power mode	choice	prime-power-profile	cur	cur	exact	yes	2053	
+power	Power modes are unavailable	opener	opens ‹os.path.join(BIN, 'prime-fix')› power-modes		not cur & has('powerprofilesctl')			2057	no exact search target; no test names it
+power	Power modes	missing	missing		not cur & not has('powerprofilesctl')			2060	no test names it
+power	Keep awake	switch	prime-toggle idle	idle		exact	yes	2062	
+power	Dim screen after	choice	lambda m: tb('idle_dim', m * 60)	nearest_min(st.get('idle_dim', 540), 10)		exact	yes	2072	
+power	Lock screen after	choice	lambda m: tb('idle_lock', m * 60)	nearest_min(st.get('idle_lock', 600), 10)		exact	yes	2074	
+power	Turn off display after	choice	lambda m: tb('idle_screen_off', m * 60)	nearest_min(st.get('idle_screen_off', 1200), 20)		exact	yes	2076	
+power	Sleep after	choice	lambda m: tb('idle_suspend', m * 60)	nearest_min(st.get('idle_suspend', 0), 0)		exact	yes	2078	
+power	Lock, sleep, restart or shut down	opener	opens prime-power-menu					2082	no exact search target; no test names it
+printers	Printing	missing	missing		not has('lpstat')			2601	no test names it
+printers	‹nice›	buttons_row	buttons ('Default printer · ' if n == default el		per item: (n, ready)			2621	no test names it
+printers	No printers yet	info	read-only	live read on build	not names			2624	
+printers	‹name.replace('_', ' ')›	buttons_row	buttons uri.split('/')[2] if '//' in uri else ur		per item: (name, uri)			2638	no test names it
+printers	None found	info	read-only	live read on build	not found			2642	
+printers	Look for printers	buttons_row	buttons 'Takes a few seconds'					2649	no exact search target; no test names it
+printers	‹prn.replace('_', ' ')›	buttons_row	buttons f"Job {job.rsplit('-', 1)[-1]}"		per item: (job, prn)			2654	no test names it
+printers	Nothing waiting to print	info	read-only	live read on build	not jobs			2657	
+printers	Advanced printer settings	opener	opens system-config-printer					2659	opens an external app; no exact search target; no test names it
+processor	Model	info	read-only	live read on build			yes	2286	
+processor	Cores	info	read-only	live read on build				2287	
+processor	How busy, right now	info	read-only	live read on build				2288	
+processor	Temperature	info	read-only	live read on build	c['temp']			2290	
+processor	Power mode	choice	prime-power-profile	cur	cur		yes	2294	no exact search target
+processor	What's using it	opener	opens prime-activity					2296	no exact search target; no test names it
+region	Language and formats	info	read-only	live read on build				2688	
+region	Keyboard layouts	info	read-only	live read on build				2689	
+region	Keyboard layouts	opener	opens prime-keyboard					2690	opens a Rofi picker; no exact search target; no test names it
+security	‹msg›	opener	opens ‹os.path.join(BIN, 'prime-fix')› ‹repair›		per item: r & fix and repair and (lvl in ('bad', 'warn'))			2549	no test names it
+security	‹msg›	info	read-only	live read on build	per item: r & not fix and repair and (lvl in ('bad', 'warn'			2552	
+security	Safety check	info	read-only	live read on build	not rows			2555	
+security	Firewall	switch	pkexec ufw	fw_on		exact	yes	2560	
+security	Limit remote sign-in to local network	switch	pkexec	ssh_on				2568	no exact search target; no test names it
+security	Fix private file permissions	buttons_row	buttons "Make Prime's private files and saved co					2575	no exact search target; no test names it
+security	Apply recommended protection	buttons_row	buttons "Turn on Prime's firewall and safe netwo					2583	no exact search target; no test names it
+security	Full security check	opener	opens prime-panel --title Security check -- ‹os.path.join(BIN, 'prime-security')› status					2593	no exact search target; no test names it
+security	Get a file back	opener	opens prime-file-history			exact	yes	2595	opens a Rofi picker
+sound	Sound	missing	missing		not has('wpctl')		yes	1474	
+sound	Play sound through	choice	wpctl set-default	out_default	outs	exact	yes	1479	
+sound	Volume	slider	wpctl set-volume	round(float(m.group(1)) * 100) if m else 50		exact	yes	1484	
+sound	Mute	switch	wpctl set-mute	'[MUTED]' in v		exact	yes	1487	
+sound	Microphone	choice	wpctl set-default	in_default	ins		yes	1493	no exact search target
+sound	Microphone level	slider	wpctl set-volume	round(float(mm.group(1)) * 100) if mm else 100		exact	yes	1497	
+sound	Microphone off	switch	wpctl set-mute	'[MUTED]' in mv		exact	yes	1501	
+sound	‹name›	slider	pactl set-sink-input-volume	vol	per item: (idx, name, vol)			1509	no test names it
+sound	{…} plays through	choice	pactl move-sink-input	sinks.get(where.get(idx), ('', ''))[0]	per item: (idx, name, vol) & len(sinks) > 1			1513	no test names it
+sound	Nothing is playing right now	info	read-only	live read on build	not streams			1518	
+sound	‹desc›	choice	pactl set-card-profile	active	cards & per item: (card, desc, active,			1524	no test names it
+sound	Advanced mixer	opener	opens pavucontrol					1528	opens an external app; no exact search target; no test names it
+storage	‹label›	usage_bar	read-only bar	live read on build	per item: (label, total, free)			2324	
+storage	Trash	custom ActionRow	custom handler	see source				2328	no exact search target; no test names it
+storage	Open the file manager	opener	opens xdg-open ‹HOME›					2338	no exact search target; no test names it
+storage	Snapshots of your files	info	read-only	live read on build				2341	
+storage	Get a file back	opener	opens prime-file-history				yes	2342	opens a Rofi picker; no exact search target
+updates	Update policy	info	read-only	live read on build	os.access(engine, os.X_OK)		yes	2458	
+updates	Updates paused for repair	info	read-only	live read on build	os.access(engine, os.X_OK) & recovery == 'required'		yes	2471	
+updates	Updates paused for recovery	info	read-only	live read on build	os.access(engine, os.X_OK) & not recovery == 'required' & recovery == 'trial'		yes	2473	
+updates	Last successful check or update	info	read-only	live read on build	os.access(engine, os.X_OK) & status.get('last_success')		yes	2477	
+updates	Couldn’t check for updates	info	read-only	live read on build	os.access(engine, os.X_OK) & status.get('check_failed')		yes	2479	
+updates	‹'Last automatic update' if last.get('mod›	info	read-only	live read on build	os.access(engine, os.X_OK) & last			2483	
+updates	Recovery snapshot	info	read-only	live read on build	os.access(engine, os.X_OK) & last & status.get('recovery_snapshot')		yes	2485	
+updates	Restart recommended	info	read-only	live read on build	os.access(engine, os.X_OK) & last & not recovery and boot and (last.get('restart'		yes	2488	
+updates	Update history	info	read-only	live read on build	os.access(engine, os.X_OK)			2490	
+updates	Automatic updater	info	read-only	live read on build	not os.access(engine, os.X_OK)			2492	
+updates	Install updates	choice	calls change	sh('prime-update-policy', 'get')	ready and (not recovery)	exact	yes	2508	
+updates	Update window starts	choice	calls set_hour	str(win_start)	ready and (not recovery)	exact	yes	2521	
+updates	Update window ends	choice	calls set_hour	str(win_end)	ready and (not recovery)	exact	yes	2523	
+updates	Pause automatic updates for 7 days	switch	calls change	paused	ready and (not recovery)	exact	yes	2525	
+updates	Update everything	opener	opens prime-update		recovery != 'trial'	exact	yes	2531	
+updates	What's waiting	opener	opens prime-update --check			exact	yes	2532	
+updates	Undo the last update	opener	opens prime-update --undo			exact	yes	2533	
+updates	System snapshots	opener	opens prime-snapshots			exact	yes	2534	

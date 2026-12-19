@@ -53,3 +53,23 @@ rc5-supplement	tests/check-window.sh	19
 rc5-supplement	tests/check-help.sh	5
 rc5-supplement	tests/check-portable.sh	8
 rc5-supplement	tests/check-checkup.sh	12
+phase2-gate	tests/check-first-session.py	12
+phase2-gate	tests/check-recovery.py	36
+phase2-gate	tests/check-touchpad.sh	9
+phase2-gate	tests/check-foundation-ui.sh	15
+phase2-gate	tests/check-hypr-lua.sh	52
+phase2-gate	tests/check-installer-exit.sh	8
+phase2-gate	tests/check-menus.sh	18
+phase2-gate	tests/check-no-rewind.sh	10
+phase2-gate	tests/check-settings-app.sh	36
+phase2-gate	tests/check-static.sh	40
+phase2-gate	tests/check-syntax.sh	262 files checked
+phase2-gate	tests/check-titlebars.sh	5
+phase2-gate	tests/check-update-aur-panel.sh	7
+phase2-gate	tests/check-update-private.sh	4
+phase2-gate	tests/check-update-rewritten.sh	4
+phase2-gate	tests/check-update-ui.sh	59
+phase2-gate	tests/check-virgl.sh	19
+phase2-gate	tests/check-wake.sh	33
+phase2-gate	tests/check-waybar-updates.sh	26
+phase2-gate	backends/arch/test-system-update.sh	256

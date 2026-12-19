@@ -116,14 +116,14 @@ These are historical runs. Always report the revision you actually tested. [Per-
 
 Run Bash from the repository root as a non-root test user. For Fish, start `bash` before pasting. See the Tools step in [desktop CI](.github/workflows/desktop-layer.yml) for GTK 3/4, Adwaita, PyGObject, Cairo, Xvfb, icons, jq, Lua, fd, ShellCheck and mock application setup. Also use Git, GnuPG, coreutils and Python 3. Signing tests use only generated disposable identities in temporary repositories. Never supply Sean's key.
 
-The following block runs all 34 gate and supplemental commands on the checkout under test. It keeps separate temporary homes and logs. To reproduce a historical result, use a disposable checkout at that exact commit and point `manifest` at the absolute TSV path in this handoff checkout. Use `groups=(rc4-verified)` for rc.4. Changing the group alone does not change source revisions.
+The following block runs all 34 gate and supplemental commands on the checkout under test. It keeps separate temporary homes and logs. To reproduce a historical result, use a disposable checkout at that exact commit and point `manifest` at the absolute TSV path in this handoff checkout. Use `groups=(rc4-verified)` for rc.4 and `groups=(rc5-gate rc5-supplement)` for rc.5. `phase2-gate` is the current Settings branch baseline (59 update and navigation checks since `6814d3e`). Changing the group alone does not change source revisions.
 
 ```bash
 (
   set -eu
   umask 022
   manifest="$PWD/docs/audits/phase1-close/tests.tsv"
-  groups=(rc5-gate rc5-supplement)
+  groups=(phase2-gate rc5-supplement)
   logs=$(mktemp -d)
   printf 'Evidence in %s\n' "$logs"
   git rev-parse HEAD

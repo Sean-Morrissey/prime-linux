@@ -12,6 +12,7 @@ import tempfile
 STATE = Path('/var/lib/prime-linux/updates')
 MARK = STATE / 'recovery-trial'
 ENTRIES = Path('/boot/loader/entries')
+MODULES = Path('/usr/lib/modules')
 ROOT = r'@(?:prime-[0-9a-f]{12})?'
 SHARED = {'/root': '@root', '/srv': '@srv', '/var/cache': '@cache',
           '/var/tmp': '@tmp', '/var/log': '@log'}
@@ -160,10 +161,27 @@ def write_new(path, content):
         os.fsync(f.fileno())
 
 
+def can_keep(original, trial=None):
+    # Keep switches only one default. Other explicit loaders would continue to
+    # boot their old root against images updated from the newly kept system.
+    expected = {original} if trial is None else {original, trial}
+    try:
+        if {p.name for p in ENTRIES.iterdir() if p.suffix.lower() == '.conf'} != expected:
+            return False
+        entries = json.loads(run('bootctl', 'list', '--json=short'))
+        explicit = [e['id'] for e in entries if e['type'] in ('type1', 'type2')]
+        if len(explicit) != len(expected) or set(explicit) != expected:
+            return False
+        return sum((p / 'vmlinuz').is_file() for p in MODULES.iterdir()) == 1
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError):
+        # Missing inventory only rules out a permanent switch.
+        return False
+
+
 def stage(snap, uuid, new, fstab, config, original, digest):
     require(re.fullmatch('[0-9a-f]{64}', digest))
     name = new[1:] + '.conf'
-    record = json.dumps([new, original, config, digest]) + '\n'
+    record = json.dumps([new, original, config, digest, can_keep(original)]) + '\n'
     # The new root gets its own history. Snapper cleanup must never prune the original.
     # Never recursively clean a mount directory, even on unmount failure.
     directory = tempfile.mkdtemp(dir='/run')
@@ -195,7 +213,8 @@ def stage(snap, uuid, new, fstab, config, original, digest):
 
 
 def finish(action, digest):
-    new, original, config, expected = json.loads(MARK.read_text())
+    # Four-field receipts from earlier versions must still allow a return.
+    new, original, config, expected, *eligibility = json.loads(MARK.read_text())
     require(digest == expected and re.fullmatch('[0-9a-f]{64}', digest))
     require(re.fullmatch('@prime-[0-9a-f]{12}', new))
     name = new[1:] + '.conf'
@@ -203,10 +222,11 @@ def finish(action, digest):
     require((ENTRIES / name).read_text() == config)
     if action == 'keep':
         require(entry['id'] == name and run('findmnt', '-no', 'FSROOT', '-M', '/') == '/' + new)
+        require(len(eligibility) == 1 and eligibility[0] is True and can_keep(original, name))
         checked_mounts(Path('/etc/fstab').read_text().splitlines(), root_uuid())
         require(run('findmnt', '-no', 'FSROOT', '-M', '/.snapshots') == '/' + new + '-store')
         require(run('findmnt', '-no', 'UUID', '-M', '/.snapshots') == run('findmnt', '-no', 'UUID', '-M', '/'))
-        require(Path('/usr/lib/modules', os.uname().release, 'vmlinuz').is_file())
+        require((MODULES / os.uname().release / 'vmlinuz').is_file())
         run('systemctl', 'is-active', 'NetworkManager', 'display-manager')
         run('snapper', '-c', 'root', 'create', '--description', 'Prime recovery baseline')
         run('bootctl', 'set-default', name)

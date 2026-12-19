@@ -1,0 +1,9 @@
+layer/bin/prime-auth-agent
+tests/check-touchpad.sh
+layer/bin/prime-missing-packages
+layer/bin/prime-snapshots
+layer/default/hypr/autostart.conf
+layer/system/updates/prime-recovery
+tests/check-recovery.py
+tests/check-update-ui.sh
+tests/check-virgl.sh

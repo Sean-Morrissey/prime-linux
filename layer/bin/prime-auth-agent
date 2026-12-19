@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# prime:summary=start the password prompt for this desktop session
+# Hyprpolkit can fail to create a GBM buffer on 2D virtio after suspend.
+# Use KDE's agent there. The system polkit policy still controls authorization.
+set -u
+shopt -s nullglob
+software_display() {
+    [[ $(systemd-detect-virt 2>/dev/null) == kvm ]] || return 1
+    local path flags
+    for path in /sys/class/drm/card[0-9]*/device/virtio*; do
+        [[ $path =~ /card[0-9]+/device/virtio[0-9]+$ ]] || continue
+        [[ $(readlink -f "$path/driver") == /sys/bus/virtio/drivers/virtio_gpu ]] || continue
+        read -r flags < "$path/features" || continue
+        [[ $flags =~ ^0[01]+$ ]] && return 0
+    done
+    return 1
+}
+if [[ ${1:-} == --needs-kde ]]; then
+    software_display
+    exit $?
+fi
+if software_display && [[ -x /usr/lib/polkit-kde-authentication-agent-1 ]]; then
+    systemctl --user start plasma-polkit-agent.service && exit 0
+fi
+exec systemctl --user start hyprpolkitagent

@@ -2,6 +2,7 @@
 """Exercise the layout parser without devices, mounts or privileges."""
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 import json
@@ -124,6 +125,89 @@ class Recovery(unittest.TestCase):
     def test_unknown_directive(self):
         with self.assertRaises(ValueError):
             self.run_plan(boot=entry + 'efi /boot.efi\n')
+
+
+class Keep(unittest.TestCase):
+    original = 'linux.conf'
+    trial = new[1:] + '.conf'
+    digest = 'a' * 64
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.entries = self.base / 'entries'
+        self.entries.mkdir()
+        self.modules = self.base / 'modules'
+        (self.modules / 'main').mkdir(parents=True)
+        (self.modules / 'main/vmlinuz').touch()
+        self.mark = self.base / 'recovery-trial'
+        self.record = [new, self.original, entry, self.digest]
+        self.mark.write_text(json.dumps(self.record + [True]))
+        self.inventory = [{'id': 'auto-reboot-to-firmware-setup', 'type': 'auto'}]
+        self.add_entry(self.original)
+        self.command = Mock(side_effect=self.run_command)
+        scope = patch.dict(recovery['finish'].__globals__, ENTRIES=self.entries,
+                           MODULES=self.modules, MARK=self.mark, STATE=self.base,
+                           run=self.command, selected=lambda: {'id': self.trial})
+        scope.start()
+        self.addCleanup(scope.stop)
+
+    def run_command(self, *args):
+        if args == ('bootctl', 'list', '--json=short'):
+            return json.dumps(self.inventory)
+        if args == ('findmnt', '-no', 'FSROOT', '-M', '/'):
+            return '/' + new
+        self.fail(f'Unexpected command {args}')
+
+    def add_entry(self, name):
+        self.inventory.append({'id': name, 'type': 'type1'})
+        (self.entries / name).write_text(entry)
+
+    def test_single_kernel_with_firmware_menu(self):
+        self.assertTrue(recovery['can_keep'](self.original))
+        self.add_entry(self.trial)
+        self.assertTrue(recovery['can_keep'](self.original, self.trial))
+
+    def test_second_kernel_even_without_an_entry(self):
+        (self.modules / 'lts').mkdir()
+        (self.modules / 'lts/vmlinuz').touch()
+        self.assertFalse(recovery['can_keep'](self.original))
+
+    def test_unlisted_menu_file_and_unified_image(self):
+        hidden = self.entries / 'alternate.CONF'
+        hidden.touch()
+        self.assertFalse(recovery['can_keep'](self.original))
+        hidden.unlink()
+        self.inventory.append({'id': 'alternate.efi', 'type': 'type2'})
+        self.assertFalse(recovery['can_keep'](self.original))
+
+    def test_missing_inventory_blocks_keep(self):
+        self.command.side_effect = OSError()
+        self.assertFalse(recovery['can_keep'](self.original))
+
+    def test_drift_refuses_before_baseline_or_default_change(self):
+        self.add_entry(self.trial)
+        self.add_entry('lts.conf')
+        with self.assertRaises(ValueError):
+            recovery['finish']('keep', self.digest)
+        self.assertTrue(self.mark.exists())
+        self.assertTrue((self.entries / self.trial).exists())
+
+    def test_prior_receipt_can_always_return_after_a_trial(self):
+        self.add_entry(self.trial)
+        self.add_entry('lts.conf')
+        selected = {'id': self.original, 'isDefault': True}
+        for flag in ([], [False]):
+            with self.subTest(flag=flag), patch.dict(
+                    recovery['finish'].__globals__, selected=lambda: selected), \
+                    patch.object(Path, 'glob', return_value=iter(())), patch('os.sync'):
+                self.mark.write_text(json.dumps(self.record + flag))
+                (self.entries / self.trial).write_text(entry)
+                recovery['finish']('cancel', self.digest)
+                self.assertFalse(self.mark.exists())
+                self.assertFalse((self.entries / self.trial).exists())
+                self.assertTrue((self.entries / 'lts.conf').exists())
 
 
 if __name__ == '__main__':

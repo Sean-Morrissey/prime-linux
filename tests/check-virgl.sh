@@ -70,3 +70,39 @@ for flags in 1100 invalid; do
     test -z "$(bash "$work/display")"
     echo "PASS refuses ambiguous console features ($flags)"
 done
+
+# Keep password prompts usable on a 2D virtio console after suspend.
+sed -e "s|/sys/class/drm|$work/sys|g;s|/usr/lib/polkit-kde-authentication-agent-1|$work/kde|g;s/readlink -f/readlink/" \
+    layer/bin/prime-auth-agent > "$work/prime-auth-agent"
+cp layer/bin/prime-missing-packages "$work/"
+cat > "$work/systemctl" <<'SH'
+#!/bin/bash
+[[ $1 == --user && $2 == start ]] || exit 2
+echo "$3"
+if [[ $3 == plasma-polkit-agent.service && -e "$HOME/failed" ]]; then exit 1; fi
+SH
+printf '#!/bin/bash\nprintf "%%s\\n" "$@"\n' > "$work/pacman"
+touch "$work/kde"
+chmod +x "$work"/{prime-auth-agent,kde,systemctl,pacman}
+agent() { "$work/prime-auth-agent"; }
+needed() { bash "$work/prime-missing-packages" os/arch/packages.txt | grep -Fx polkit-kde-agent; }
+test "$(agent)" = hyprpolkitagent
+echo 'PASS unknown feature bits preserve the original agent'
+echo 1100 > "$work/sys/card1/device/virtio0/features"
+test "$(agent)" = hyprpolkitagent
+echo 'PASS accelerated-only guest keeps Hyprland agent'
+echo 0100 > "$work/sys/card1/device/virtio0/features"
+test "$(agent)" = plasma-polkit-agent.service
+test "$(needed)" = polkit-kde-agent
+echo 'PASS 2D guest requests and starts KDE agent'
+touch "$work/failed"
+test "$(agent)" = $'plasma-polkit-agent.service\nhyprpolkitagent'
+echo 'PASS service startup failure falls back to original agent'
+chmod -x "$work/kde"
+test "$(agent)" = hyprpolkitagent
+echo 'PASS missing agent preserves existing prompt provider'
+chmod +x "$work/kde"
+printf '#!/bin/sh\necho none\n' > "$work/systemd-detect-virt"
+test "$(agent)" = hyprpolkitagent
+test -z "$(needed || :)"
+echo 'PASS physical host keeps its password prompt and package list'

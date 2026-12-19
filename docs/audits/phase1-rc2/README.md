@@ -126,3 +126,5 @@ The December 16 desktop history reports a successful nightly run with snapshot 2
 - Verify an actual unattended package upgrade on the physical candidate, including the next boot. Exercise installation from stock media and finish the physical control audit. The screenshot sets cover 22 candidate images and five isolated control captures.
 - Keep changed-kernel snapshots such as 274 blocked until matching boot images can be recovered. Avoid permanent Keep on this dual-kernel desktop until the alternate LTS entry follows the kept root. Trial and return proved the original system comes back. The ProBook and disposable VMs separately demonstrated permanent rollback and forward package reapplication.
 - Investigate the earlier ProBook touchpad crash. Retain the accepted 2D guest path. A single accelerated adapter remains unverified after wake.
+
+[December 19 follow-up](../phase1-followup/README.md) covers the stock installation, signed rc.3 unattended VM run, touchpad diagnostics and unsigned recovery and authorization changes.

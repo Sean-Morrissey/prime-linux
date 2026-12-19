@@ -12,14 +12,26 @@ if ! command -v snapper >/dev/null; then
 fi
 SUDO=(sudo); [ -n "${PRIME_PANEL:-}" ] && { SUDO=(sudo -A); export PRIME_ASKPASS_REASON="Prime needs your password to read the saved states of the system."; }
 engine=/usr/local/lib/prime-linux/prime-system-update
+receipt=/var/lib/prime-linux/updates/recovery-trial
+can_keep() {
+    jq -e 'type == "array" and length == 5 and .[4] == true' "$receipt" >/dev/null 2>&1
+}
+trial_only() {
+    echo "@note This is a one-time trial. Prime can’t safely switch all startup options to this system."
+    echo "@note Save your work and restart to return. Then open Settings → Updates → Undo and choose Finish recovery."
+}
 action() {
     printf '@action %s\t%q %q %q\n' "$1" "$BIN/prime-snapshots" "$2" "${3:-}"
 }
 case "${1:-}" in
     --pending)
-        if [ "$(findmnt -no FSROOT -M /)" = "/$(jq -er '.[0]' /var/lib/prime-linux/updates/recovery-trial)" ]; then
-            echo "@note Check your files, network and display. Restart to go back, or keep this system to resume updates."
-            action "Keep this system" --keep
+        if [ "$(findmnt -no FSROOT -M /)" = "/$(jq -er '.[0]' "$receipt")" ]; then
+            if can_keep; then
+                echo "@note Check your files, network and display. Restart to go back, or keep this system to resume updates."
+                action "Keep this system" --keep
+            else
+                trial_only
+            fi
         elif compgen -G '/sys/firmware/efi/efivars/LoaderEntryOneShot-*' >/dev/null; then
             echo "@note Save your work and restart to try the saved system once."
         else
@@ -32,9 +44,10 @@ case "${1:-}" in
             --stage)
                 [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || exit 2
                 title="Try snapshot #$2 once"
-                reason="Restart when ready. Then open Updates → Undo to keep the restored system. Restart again to return."
-                done_text="Save your work and restart. In the restored system, open Settings → Updates → Undo to keep it." ;;
+                reason="Restart to try the saved system once. Restart again to return."
+                done_text="Save your work and restart. In the trial, open Settings → Updates → Undo to review your options." ;;
             --keep)
+                can_keep || { trial_only; exit 0; }
                 title="Keep this system"
                 reason="Use this system on future starts and resume automatic updates. Back up important files first."
                 done_text="This system is now the default. Your update schedule can run again." ;;

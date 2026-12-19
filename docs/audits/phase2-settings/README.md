@@ -10,6 +10,6 @@ The final runs passed 59 update and navigation checks, 36 Settings checks and 26
 
 Changed layer/bin/prime-system-settings and tests/check-update-ui.sh. The signed Phase 1 candidates contain no Phase 2 changes. No live installation was made.
 
-Control inventory: [controls-2026-12-18.md](controls-2026-12-18.md) (238 controls, gaps by category). Wi-Fi in Settings: [wifi-2026-12-18.md](wifi-2026-12-18.md). Next, cover the remaining page controls and verify actual actions and error paths, starting with network and Bluetooth pairing, sound tests and meters, display arrangement and timed revert, and notification schedules. The complete physical and clean-install button audit remains open.
+Control inventory: [controls-2026-12-18.md](controls-2026-12-18.md) (238 controls, gaps by category). Wi-Fi in Settings: [wifi-2026-12-18.md](wifi-2026-12-18.md). Bluetooth: [bluetooth-2026-12-18.md](bluetooth-2026-12-18.md). Deferred items: [BACKLOG.md](BACKLOG.md). Next, cover the remaining page controls and verify actual actions and error paths, starting with network and Bluetooth pairing, sound tests and meters, display arrangement and timed revert, and notification schedules. The complete physical and clean-install button audit remains open.
 
 Before continuing, read ~/.local/state/prime/phase1-overnight/result.json if it exists. STOP means the desktop reported a failed or broken automatic update. Pause Phase 2 and report it. No result means the observation remains pending and work can proceed.

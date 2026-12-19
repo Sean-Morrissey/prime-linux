@@ -74,3 +74,4 @@ phase2-gate	tests/check-wake.sh	33
 phase2-gate	tests/check-waybar-updates.sh	26
 phase2-gate	backends/arch/test-system-update.sh	256
 phase2-gate	tests/check-settings-wifi.sh	28
+phase2-gate	tests/check-settings-bluetooth.sh	22

@@ -20,7 +20,10 @@ argv = sys.argv[1:]
 with open(os.path.join(os.environ["HOME"], "nm-calls"), "a") as log:
     log.write(" ".join(argv) + "\n")
 def save():
-    json.dump(st, open(path, "w"))
+    tmp = f"{path}.{os.getpid()}"                  # replace in one step: the test may be reading it
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, path)
 def esc(v):
     return v.replace("\\", "\\\\").replace(":", "\\:")
 def conn(name=None, uid=None):
@@ -188,7 +191,12 @@ def reset(**kw):
                       {"ssid": "Example: Colon", "signal": 20, "psk": "colon-pass-1"}],
                  hidden=[{"ssid": "Example Hidden", "psk": HIDDEN_SECRET}])
     state.update(kw)
-    nm.write_text(json.dumps(state))
+    write(state)
+
+def write(state):
+    tmp = nm.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(nm)
 
 def nmstate():
     return json.loads(nm.read_text())
@@ -362,7 +370,7 @@ def audit(win):
     wait(lambda: not d.get_visible())
     assert nmstate()["active"] == "Example Home"
     passed("Cancel before joining closes and changes nothing")
-    s = nmstate(); s["slow"] = True; nm.write_text(json.dumps(s))
+    s = nmstate(); s["slow"] = True; write(s)
     button(row("Example Cafe"), "Join…").emit("clicked")
     wait(lambda: dialog() is not None)
     d = dialog(); f = d.prime_rows
@@ -384,7 +392,7 @@ def audit(win):
     wait(lambda: not d.get_visible(), 20)
     assert "Example Cafe" not in {c["name"] for c in nmstate()["conns"]}
     passed("closing the dialog mid-join cancels the same way")
-    s = nmstate(); s["slow"] = False; nm.write_text(json.dumps(s))
+    s = nmstate(); s["slow"] = False; write(s)
 
     # ── forget, with confirmation ────────────────────────────────────────
     show()
@@ -415,7 +423,7 @@ def audit(win):
     wait(lambda: nmstate()["active"] is None)
     until_refreshed(lambda: "Join it with" not in rows())
     passed("hotspot turns off")
-    s = nmstate(); s["conns"].append({"name": "Example VPN", "type": "vpn", "uuid": "u-vpn"}); nm.write_text(json.dumps(s))
+    s = nmstate(); s["conns"].append({"name": "Example VPN", "type": "vpn", "uuid": "u-vpn"}); write(s)
     show()
     row("Example VPN").set_active(True)
     wait(lambda: any(c.get("up") for c in nmstate()["conns"] if c["name"] == "Example VPN"))

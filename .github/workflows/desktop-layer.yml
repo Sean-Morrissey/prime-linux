@@ -102,6 +102,8 @@ jobs:
         run: bash tests/check-settings-app.sh
       - name: Settings Wi-Fi (scan, join, wrong password, hidden, cancel, forget, hotspot, VPN, no card)
         run: bash tests/check-settings-wifi.sh
+      - name: Settings Bluetooth (look, pair with code/PIN/passkey, refuse, timeout, cancel, forget, radio, no adapter)
+        run: bash tests/check-settings-bluetooth.sh
       - name: Welcome navigation
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py
       - name: Desktop text scaling

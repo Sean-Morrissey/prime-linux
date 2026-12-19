@@ -147,7 +147,7 @@
         },
         {
           "label": "󰂯  Bluetooth settings",
-          "cmd": "blueman-manager"
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-system-settings --page bluetooth"
         },
         {
           "label": "󰂲  Turn Bluetooth on or off",

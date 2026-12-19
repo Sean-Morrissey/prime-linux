@@ -852,7 +852,8 @@ ROW_TARGETS = {
                 "Join a hidden network": ("hidden network",), "Hotspot": (),
                 "Add a VPN from a file": ("openvpn", "wireguard"), "Private network (Tailscale)": ("tailscale",),
                 "Advanced network settings": ("proxy", "fixed address")},
-    "bluetooth": {"Bluetooth": ()},
+    "bluetooth": {"Bluetooth": (), "Look for devices": ("pair", "pair a device", "add a device", "scan for devices",
+                                                        "headphones", "speaker")},
     "notifications": {"Do not disturb": ("dnd",), "Open the notification centre": ("notification history",)},
     "power": {"Dim screen after": (), "Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
               "Turn off display after": (), "Keep awake": (), "Power mode": ()},
@@ -1131,6 +1132,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         def show(self, pid: str):
             title = next(t for p, t, *_ in PAGES if p == pid)
+            if pid != "bluetooth" and getattr(self, "bt", None) is not None:
+                self.bt.stop_discovery()            # looking for devices stops when you leave the page
             try:
                 page = BUILDERS[pid](self)
             except Exception as e:                     # noqa: BLE001 — one page never takes the window down
@@ -1857,62 +1860,498 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                  "Not installed yet — install Tailscale from App Store or Packs if you want direct access to your own devices.")
         return page
 
+    # ── Bluetooth: BlueZ over D-Bus, with Settings as the pairing agent ─────
+    BLUEZ = "org.bluez"
+    BT_AGENT_PATH = "/org/prime/settings/bluetooth_agent"
+    BT_AGENT_XML = """<node><interface name="org.bluez.Agent1">
+      <method name="Release"/>
+      <method name="RequestPinCode"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+      <method name="DisplayPinCode"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+      <method name="RequestPasskey"><arg type="o" direction="in"/><arg type="u" direction="out"/></method>
+      <method name="DisplayPasskey"><arg type="o" direction="in"/><arg type="u" direction="in"/><arg type="q" direction="in"/></method>
+      <method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+      <method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+      <method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+      <method name="Cancel"/>
+    </interface></node>"""
+    BT_KINDS = {"audio-headset": "Headset", "audio-headphones": "Headphones", "audio-card": "Speaker",
+                "input-mouse": "Mouse", "input-keyboard": "Keyboard", "input-tablet": "Drawing tablet",
+                "input-gaming": "Game controller", "phone": "Phone", "computer": "Computer",
+                "camera-video": "Camera", "printer": "Printer", "modem": "Modem"}
+    BT_WATCHED = {"Powered", "PowerState", "Discovering", "Paired", "Connected", "Name", "Alias", "Trusted"}
+
+    def bt_error(e) -> tuple:
+        """(kind, plain words) for a BlueZ failure."""
+        name = (Gio.DBusError.get_remote_error(e) or "") if isinstance(e, GLib.Error) else ""
+        if isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+            name = "org.bluez.Error.AuthenticationTimeout"
+        short = name.rsplit(".", 1)[-1]
+        return {
+            "AuthenticationCanceled": ("cancelled", "pairing was cancelled"),
+            "AuthenticationRejected": ("rejected", "it refused to pair"),
+            "AuthenticationFailed": ("failed", "pairing failed — the code may not have matched"),
+            "AuthenticationTimeout": ("timeout", "it didn't answer in time — is it in pairing mode and close by?"),
+            "ConnectionAttemptFailed": ("timeout", "couldn't reach it — is it switched on and close by?"),
+            "AlreadyExists": ("exists", "it's already paired"),
+            "InProgress": ("busy", "it's already pairing"),
+            "Blocked": ("blocked", "Bluetooth is switched off by a key or switch on the computer"),
+            "NotReady": ("notready", "Bluetooth is still starting — try again in a moment"),
+        }.get(short, ("failed", (e.message.split(":", 2)[-1].strip() if isinstance(e, GLib.Error) else str(e))[:120]
+                      or "it didn't work"))
+
+    class Bluetooth:
+        """One window's view of BlueZ: adapter, devices, discovery, and a pairing agent that
+        shows its questions in Settings. Everything shown is read back from BlueZ."""
+
+        def __init__(self, win):
+            self.win = win
+            kind = Gio.BusType.SESSION if os.environ.get("PRIME_BLUEZ_BUS") == "session" else Gio.BusType.SYSTEM
+            try:
+                self.bus = Gio.bus_get_sync(kind, None)
+            except GLib.Error:
+                self.bus = None
+            self.agent_reg = 0
+            self.pairing = None                     # {"path", "ui"} while Settings is pairing a device
+            self.stop_at = 0
+            self._queued = False
+            self.sub = self.bus.signal_subscribe(BLUEZ, None, None, None, None, Gio.DBusSignalFlags.NONE,
+                                                 self._signal) if self.bus else 0
+
+        # reading
+        def call(self, path, iface, method, args=None, reply=None, timeout=10000):
+            r = self.bus.call_sync(BLUEZ, path, iface, method, args, GLib.VariantType(reply) if reply else None,
+                                   Gio.DBusCallFlags.NONE, timeout, None)
+            return r.unpack() if r is not None else None
+
+        def state(self):
+            """None if the Bluetooth service isn't there; else adapter (or None) and devices."""
+            if self.bus is None:
+                return None
+            try:
+                (objs,) = self.call("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None,
+                                    "(a{oa{sa{sv}}})", timeout=4000)
+            except GLib.Error:
+                return None
+            adapter, devices = None, []
+            for path, ifaces in sorted(objs.items()):
+                if "org.bluez.Adapter1" in ifaces and adapter is None:
+                    a = ifaces["org.bluez.Adapter1"]
+                    adapter = {"path": path, "powered": bool(a.get("Powered")), "discovering": bool(a.get("Discovering")),
+                               "power_state": a.get("PowerState", "on" if a.get("Powered") else "off")}
+            for path, ifaces in objs.items():
+                d = ifaces.get("org.bluez.Device1")
+                if d is None or adapter is None or d.get("Adapter") != adapter["path"]:
+                    continue
+                name = d.get("Alias") or d.get("Name") or ""
+                if name.replace("-", ":").upper() == str(d.get("Address", "")).upper():
+                    name = ""                       # BlueZ uses the address when a device has no name
+                devices.append({"path": path, "name": name, "address": d.get("Address", ""),
+                                "paired": bool(d.get("Paired")), "connected": bool(d.get("Connected")),
+                                "trusted": bool(d.get("Trusted")), "kind": BT_KINDS.get(d.get("Icon", ""), ""),
+                                "rssi": d.get("RSSI")})
+            return {"adapter": adapter, "devices": devices}
+
+        def device(self, path):
+            s = self.state() or {"devices": []}
+            return next((d for d in s["devices"] if d["path"] == path), None)
+
+        # changes
+        def set_prop(self, path, iface, name, value):
+            self.call(path, "org.freedesktop.DBus.Properties", "Set", GLib.Variant("(ssv)", (iface, name, value)))
+
+        def set_powered(self, on):
+            st = self.state()
+            if not st or not st["adapter"]:
+                return False, "no Bluetooth adapter"
+            try:
+                self.set_prop(st["adapter"]["path"], "org.bluez.Adapter1", "Powered", GLib.Variant("b", on))
+            except GLib.Error as e:
+                return False, bt_error(e)[1]
+            for _ in range(30):                     # count it only once BlueZ says so
+                st = self.state()
+                if st and st["adapter"] and st["adapter"]["powered"] == on:
+                    return True, ""
+                time.sleep(.1)
+            return False, "it didn't take effect"
+
+        def discover(self, seconds=30):
+            st = self.state()
+            if not st or not st["adapter"]:
+                return False, "no Bluetooth adapter"
+            try:
+                if not st["adapter"]["discovering"]:
+                    self.call(st["adapter"]["path"], "org.bluez.Adapter1", "StartDiscovery")
+            except GLib.Error as e:
+                return False, bt_error(e)[1]
+            self.stop_at = time.monotonic() + seconds
+            GLib.timeout_add_seconds(seconds, self._discovery_timer)
+            return True, ""
+
+        def _discovery_timer(self):
+            if self.stop_at and time.monotonic() >= self.stop_at - .5:
+                self.stop_discovery()
+            return False
+
+        def stop_discovery(self):
+            self.stop_at = 0
+            st = self.state()
+            if st and st["adapter"] and st["adapter"]["discovering"]:
+                try:
+                    self.call(st["adapter"]["path"], "org.bluez.Adapter1", "StopDiscovery")
+                except GLib.Error:
+                    pass
+
+        def run_async(self, path, iface, method, done, timeout=60000):
+            def back(bus, res):
+                try:
+                    bus.call_finish(res)
+                    done(None)
+                except GLib.Error as e:
+                    done(e)
+            self.bus.call(BLUEZ, path, iface, method, None, None, Gio.DBusCallFlags.NONE, timeout, None, back)
+
+        def forget(self, path):
+            st = self.state()
+            try:
+                self.call(st["adapter"]["path"], "org.bluez.Adapter1", "RemoveDevice", GLib.Variant("(o)", (path,)))
+            except (GLib.Error, TypeError, KeyError) as e:
+                return False, bt_error(e)[1] if isinstance(e, GLib.Error) else "no Bluetooth adapter"
+            return (self.device(path) is None), ""
+
+        # pairing agent
+        def ensure_agent(self):
+            if self.agent_reg:
+                return True
+            node = Gio.DBusNodeInfo.new_for_xml(BT_AGENT_XML)
+            try:
+                self.agent_reg = self.bus.register_object(BT_AGENT_PATH, node.interfaces[0], self._agent, None, None)
+                self.call("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
+                          GLib.Variant("(os)", (BT_AGENT_PATH, "KeyboardDisplay")))
+            except GLib.Error:
+                if self.agent_reg:
+                    self.bus.unregister_object(self.agent_reg)
+                self.agent_reg = 0
+                return False
+            return True
+
+        def _agent(self, _conn, _sender, _path, _iface, method, params, inv):
+            args = params.unpack()
+            ui = self.pairing["ui"] if self.pairing else None
+            mine = ui is not None and args and args[0] == self.pairing["path"]
+            reject = lambda why="": inv.return_dbus_error("org.bluez.Error.Rejected", why or "Not now")
+            if method in ("Release", "Cancel"):
+                if ui is not None:
+                    ui.agent_cancelled()
+                inv.return_value(None)
+            elif not mine:
+                reject("Settings only answers for the device it is pairing")
+            elif method == "RequestConfirmation":
+                ui.confirm(args[1], lambda yes: inv.return_value(None) if yes else reject("The codes didn't match"))
+            elif method == "DisplayPasskey":
+                ui.show_code(f"{args[1]:06d}", typed=args[2])
+                inv.return_value(None)
+            elif method == "DisplayPinCode":
+                ui.show_code(args[1])
+                inv.return_value(None)
+            elif method == "RequestPinCode":
+                ui.ask_code(False, lambda v: inv.return_value(GLib.Variant("(s)", (v,))) if v is not None else reject())
+            elif method == "RequestPasskey":
+                ui.ask_code(True, lambda v: inv.return_value(GLib.Variant("(u)", (int(v),))) if v is not None else reject())
+            elif method in ("RequestAuthorization", "AuthorizeService"):
+                inv.return_value(None)              # the device Settings is pairing, at the person's request
+            else:
+                reject()
+
+        def pair(self, path, ui):
+            """Pair, trust and connect, reporting to ui.finished(result, words)."""
+            if not self.ensure_agent():
+                ui.finished("failed", "Settings couldn't answer Bluetooth's pairing questions")
+                return
+            self.stop_discovery()                   # discovery slows pairing down on many adapters
+            self.pairing = {"path": path, "ui": ui}
+
+            def paired(err):
+                if err is not None:
+                    kind, words = bt_error(err)
+                    if kind != "exists":
+                        self.pairing = None
+                        ui.finished(kind, words)
+                        return
+                try:
+                    self.set_prop(path, "org.bluez.Device1", "Trusted", GLib.Variant("b", True))
+                except GLib.Error:
+                    pass
+                ui.connecting()
+                self.run_async(path, "org.bluez.Device1", "Connect", connected, 30000)
+
+            def connected(err):
+                self.pairing = None
+                d = self.device(path) or {}
+                if not d.get("paired"):
+                    ui.finished("failed", "it didn't stay paired")
+                elif d.get("connected"):
+                    ui.finished("ok", "")
+                else:
+                    ui.finished("paired", bt_error(err)[1] if err is not None else "")
+            self.run_async(path, "org.bluez.Device1", "Pair", paired, 60000)
+
+        def cancel_pairing(self):
+            if self.pairing:
+                try:
+                    self.call(self.pairing["path"], "org.bluez.Device1", "CancelPairing")
+                except GLib.Error:
+                    pass
+
+        # live updates: rebuild the page when something a person would notice changes
+        def _signal(self, _c, _s, _p, iface, signal, params):
+            if signal == "PropertiesChanged":
+                changed = params.unpack()[1]
+                if not (BT_WATCHED & set(changed)):
+                    return
+            elif signal not in ("InterfacesAdded", "InterfacesRemoved"):
+                return
+            if not self._queued:
+                self._queued = True
+                GLib.timeout_add(400, self._refresh)
+
+        def _refresh(self):
+            self._queued = False
+            row = self.win.list.get_selected_row()
+            if row is not None and row.pid == "bluetooth" and not self.pairing:
+                self.win.show("bluetooth")
+            return False
+
+        def close(self):
+            self.stop_discovery()
+            if self.agent_reg:
+                try:
+                    self.call("/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent", GLib.Variant("(o)", (BT_AGENT_PATH,)))
+                except GLib.Error:
+                    pass
+                self.bus.unregister_object(self.agent_reg)
+                self.agent_reg = 0
+            if self.sub:
+                self.bus.signal_unsubscribe(self.sub)
+                self.sub = 0
+
+    def bt_session(win):
+        if getattr(win, "bt", None) is None:
+            win.bt = Bluetooth(win)
+            win.connect("close-request", lambda *_a: (win.bt.close(), False)[1])
+        return win.bt
+
+    def bt_pair_dialog(win, bt, dev):
+        """Pair inside Settings. The device's questions (does this code match, type this
+        code, enter the PIN) appear here; Cancel or Escape stops pairing at any point."""
+        name = dev["name"] or "this device"
+        d = Adw.Window(transient_for=win, modal=True, title=f"Pair with {name}")
+        d.set_default_size(460, -1)
+        d.prime_bt = True
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=16,
+                      margin_start=24, margin_end=24)
+        status = Gtk.Label(wrap=True, xalign=0)
+        code = Gtk.Label(visible=False, selectable=True)
+        code.add_css_class("title-1")
+        entry = Adw.EntryRow(title="Code", visible=False)
+        entry_box = Gtk.ListBox(visible=False, selection_mode=Gtk.SelectionMode.NONE)
+        entry_box.add_css_class("boxed-list")
+        entry_box.append(entry)
+        spinner = Gtk.Spinner(spinning=True)
+        cancel = Gtk.Button(label="Cancel")
+        no = Gtk.Button(label="It doesn't match", visible=False)
+        yes = Gtk.Button(label="It matches", visible=False)
+        yes.add_css_class("suggested-action")
+        send = Gtk.Button(label="Pair", visible=False)
+        send.add_css_class("suggested-action")
+        bar = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        for w in (spinner, cancel, no, yes, send):
+            bar.append(w)
+        for w in (status, code, entry_box, bar):
+            box.append(w)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.prime_rows = {"status": status, "code": code, "entry": entry, "cancel": cancel, "yes": yes, "no": no, "send": send}
+        state = {"reply": None, "over": False}
+
+        def say(text):
+            status.set_label(text)
+            status.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+        def answer(value):
+            reply, state["reply"] = state["reply"], None
+            for w in (yes, no, send, entry_box, code):
+                w.set_visible(False)
+            spinner.set_visible(True)
+            cancel.grab_focus()
+            if reply is not None:
+                reply(value)
+
+        class UI:
+            def confirm(self, passkey, reply):
+                state["reply"] = reply
+                spinner.set_visible(False)
+                say(f"Check that {name} shows this code, then choose whether it matches.")
+                code.set_label(f"{passkey:06d}")
+                for w in (code, yes, no):
+                    w.set_visible(True)
+                yes.grab_focus()
+
+            def show_code(self, text, typed=None):
+                say(f"Type this code on {name}, then press Enter on it.")
+                code.set_label(text)
+                code.set_visible(True)
+
+            def ask_code(self, numbers, reply):
+                state["reply"] = (lambda v: reply(v)) if not numbers else \
+                    (lambda v: reply(v if v is None or v.isdigit() else None))
+                spinner.set_visible(False)
+                say(f"Type the PIN for {name}. It's in its manual or on a sticker — often 0000 or 1234.")
+                entry.set_title("Passkey (numbers)" if numbers else "PIN")
+                entry.set_text("")
+                for w in (entry, entry_box, send):
+                    w.set_visible(True)
+                entry.grab_focus()
+
+            def agent_cancelled(self):
+                if state["reply"] is not None:
+                    state["reply"] = None
+                say(f"{name} stopped pairing.")
+
+            def connecting(self):
+                spinner.set_visible(True)
+                say(f"Paired. Connecting to {name}…")
+
+            def finished(self, result, words):
+                state["over"] = True
+                if result in ("ok", "paired"):
+                    d.destroy()
+                    win.toast(f"{name} is connected" if result == "ok" else
+                              f"Paired {name}" + (" — connect it from My devices when you want to use it" if words else ""))
+                elif result == "cancelled":
+                    d.destroy()
+                    win.toast(f"Didn't pair {name}")
+                else:
+                    spinner.set_visible(False)
+                    for w in (yes, no, send, entry_box, code):
+                        w.set_visible(False)
+                    say(f"Couldn't pair {name}: {words}.")
+                    cancel.set_label("Close")
+                    cancel.grab_focus()
+                row = win.list.get_selected_row()
+                if row is not None and row.pid == "bluetooth":
+                    win.show("bluetooth")
+
+        def stop(*_a):
+            if state["over"]:
+                d.destroy()
+                return
+            if state["reply"] is not None:
+                answer(None)                        # a question was open: say no to it
+            say("Stopping…")
+            cancel.set_sensitive(False)
+            bt.cancel_pairing()
+
+        def close_request(*_a):
+            if not state["over"]:
+                stop()
+                return True
+            return False
+
+        yes.connect("clicked", lambda *_a: answer(True))
+        no.connect("clicked", lambda *_a: answer(False))
+        send.connect("clicked", lambda *_a: answer(entry.get_text().strip() or None))
+        entry.connect("entry-activated", lambda *_a: answer(entry.get_text().strip() or None))
+        cancel.connect("clicked", stop)
+        d.connect("close-request", close_request)
+        esc = Gtk.ShortcutController()
+        esc.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("Escape"),
+                                          Gtk.CallbackAction.new(lambda *_a: (stop(), True)[1])))
+        d.add_controller(esc)
+        say(f"Pairing with {name}… Follow any steps shown on it.")
+        d.present()
+        cancel.grab_focus()
+        bt.pair(dev["path"], UI())
+        return d
+
     def p_bluetooth(win):
         page = Adw.PreferencesPage()
         g = group(page, "Bluetooth")
-        if has("bluetoothctl") and os.path.isdir("/sys/class/bluetooth") and os.listdir("/sys/class/bluetooth"):
-            on = "Powered: yes" in sh("bluetoothctl", "show")
-            switch(win, g, "Bluetooth", "Lets headphones, mice, speakers and phones connect", on,
-                   lambda v: done(ok("bluetoothctl", "power", "on" if v else "off"), f"Bluetooth is {'on' if v else 'off'}"))
-            paired_raw = sh("bluetoothctl", "devices", "Paired") or sh("bluetoothctl", "devices")
-            g2 = group(page, "Paired devices", "Connect, disconnect, or forget saved devices")
-            paired = []
-            for l in paired_raw.splitlines():
-                parts = l.split(" ", 2)
-                if len(parts) == 3 and parts[0] == "Device":
-                    paired.append((parts[1], parts[2]))
-            for mac, name in paired:
-                is_conn = "Connected: yes" in sh("bluetoothctl", "info", mac)
-                buttons_row(
-                    g2,
-                    name,
-                    "Connected" if is_conn else "Not connected",
-                    [
-                        ("Disconnect" if is_conn else "Connect",
-                         lambda mac=mac, name=name, is_conn=is_conn: background(
-                             win,
-                             lambda: act("bluetoothctl", "disconnect" if is_conn else "connect", mac, timeout=15),
-                             f"{'Disconnected' if is_conn else 'Connected'} {name}",
-                             f"Couldn't {'disconnect' if is_conn else 'connect'} {name}",
-                         ), "suggested" if not is_conn else ""),
-                        ("Forget",
-                         lambda mac=mac, name=name: background(
-                             win,
-                             lambda: act("bluetoothctl", "remove", mac, timeout=10),
-                             f"Forgot {name}",
-                             f"Couldn't forget {name}",
-                         ), ""),
-                    ],
-                    "bluetooth-symbolic",
-                )
-            if not paired:
-                info(g2, "No paired devices yet", "Put headphones or a speaker in pairing mode, then scan below")
-            g3 = group(page, "Pair and connect")
-            buttons_row(
-                g3,
-                "Scan for nearby devices",
-                "Looks for devices in pairing mode for 10 seconds",
-                [("Scan", lambda: background(
-                    win,
-                    lambda: act("bluetoothctl", "--timeout", "10", "scan", "on", timeout=15),
-                    "Scan finished",
-                    "Bluetooth scan didn't finish",
-                ), "")],
-            )
-            opener(g3, "Connect a device", "Your paired devices, one click to connect", ["prime-bluetooth"], "Connect")
-            opener(g3, "Pair a new device", "Put the device in pairing mode first", ["blueman-manager"], "Pair")
-        else:
-            missing(g, "Bluetooth")
+        bt = bt_session(win)
+        st = bt.state()
+        if st is None:
+            buttons_row(g, "Bluetooth", "The Bluetooth service isn't running, so nothing can connect",
+                        [("Turn on…", lambda: launch(os.path.join(BIN, "prime-fix"), "bluetooth"), "suggested")],
+                        "bluetooth-disabled-symbolic")
+            return page
+        ad = st["adapter"]
+        if ad is None:
+            info(g, "Bluetooth", "This computer has no Bluetooth. A small USB Bluetooth adapter adds it.",
+                 "bluetooth-disabled-symbolic")
+            return page
+        if ad["power_state"] == "off-blocked":
+            info(g, "Bluetooth", "Switched off by a key or switch on the computer (often the aeroplane key). "
+                 "Press it, then come back here.", "bluetooth-disabled-symbolic")
+            return page
+
+        def power(v):
+            background(win, lambda: bt.set_powered(v), f"Bluetooth is {'on' if v else 'off'}",
+                       f"Couldn't turn Bluetooth {'on' if v else 'off'}")
+            return True, ""
+        switch(win, g, "Bluetooth", "Lets headphones, mice, speakers and phones connect" if ad["powered"] else "Off",
+               ad["powered"], power)
+        paired = sorted((x for x in st["devices"] if x["paired"]), key=lambda x: (not x["connected"], x["name"].casefold()))
+        g2 = group(page, "My devices", "Devices this computer has paired with")
+        for dev in paired:
+            nm_ = dev["name"] or dev["address"]
+
+            def toggle(dev=dev, nm_=nm_):
+                want = not dev["connected"]
+                win.toast(f"{'Connecting to' if want else 'Disconnecting'} {nm_}…")
+
+                def done_(err):
+                    now = (bt.device(dev["path"]) or {}).get("connected")
+                    if err is None and now == want:
+                        win.toast(f"{nm_} is {'connected' if want else 'disconnected'}")
+                    else:
+                        win.toast(f"Couldn't {'connect' if want else 'disconnect'} {nm_}"
+                                  + (f": {bt_error(err)[1]}" if err is not None else ""))
+                    win.refresh()
+                bt.run_async(dev["path"], "org.bluez.Device1", "Connect" if want else "Disconnect", done_, 30000)
+
+            def forget_(dev=dev, nm_=nm_):
+                confirm(win, f"Forget {nm_}?", "It won't connect by itself any more. To use it again, pair it again.",
+                        "Forget", lambda: background(win, lambda: bt.forget(dev["path"]),
+                                                     f"Forgot {nm_}", f"Couldn't forget {nm_}"))
+            sub = " · ".join(([dev["kind"]] if dev["kind"] else []) + ["Connected" if dev["connected"] else "Not connected"])
+            r = buttons_row(g2, nm_, sub,
+                            ([("Disconnect" if dev["connected"] else "Connect", toggle,
+                               "" if dev["connected"] else "suggested")] if ad["powered"] else []) +
+                            [("Forget…", forget_, "destructive")], "bluetooth-symbolic")
+            r.prime_device = dev["path"]
+        if not paired:
+            info(g2, "No devices yet", "Turn Bluetooth on, put the device in pairing mode, then look for it below")
+        if not ad["powered"]:
+            info(group(page, "Nearby devices"), "Look for devices", "Turn Bluetooth on to find devices nearby")
+            return page
+        g3 = group(page, "Nearby devices", "Put the device in pairing mode first (often by holding its power or Bluetooth button)")
+        near = sorted((x for x in st["devices"] if not x["paired"] and x["name"]),
+                      key=lambda x: (-(x["rssi"] if isinstance(x["rssi"], int) else -999), x["name"].casefold()))
+        looking = ad["discovering"]
+        buttons_row(g3, "Look for devices",
+                    ("Looking… " if looking else "") + (f"{len(near)} found" if near else "nothing found yet" if looking else
+                                                        "Finds devices in pairing mode for 30 seconds"),
+                    [("Stop", lambda: (bt.stop_discovery(), win.refresh()), "")] if looking else
+                    [("Look", lambda: (lambda r: win.toast("Looking for devices…") if r[0] else
+                                       win.toast(f"Couldn't look for devices: {r[1]}"))(bt.discover()), "suggested")])
+        for dev in near:
+            sub = " · ".join(([dev["kind"]] if dev["kind"] else []) +
+                             ([("strong signal" if dev["rssi"] > -60 else "good signal" if dev["rssi"] > -75 else "weak signal")]
+                              if isinstance(dev["rssi"], int) else []))
+            r = buttons_row(g3, dev["name"], sub[:1].upper() + sub[1:] if sub else "Ready to pair",
+                            [("Pair…", lambda dev=dev: bt_pair_dialog(win, bt, dev), "")], "bluetooth-symbolic")
+            r.prime_device = dev["path"]
         return page
 
     def p_sound(win):

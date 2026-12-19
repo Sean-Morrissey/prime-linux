@@ -120,6 +120,8 @@ jobs:
         run: bash tests/check-settings-datetime.sh
       - name: Lock screen clock follows 24-hour time (real hyprlock in headless sway; skips without hyprlock)
         run: bash tests/check-lock-clock.sh
+      - name: Settings Language & Region (language and formats per person, adding a language, sign-in result)
+        run: bash tests/check-settings-region.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

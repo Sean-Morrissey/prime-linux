@@ -17,6 +17,7 @@
 #
 # What it installs:
 #   /usr/local/lib/prime-linux/prime-system-update       the updater (and prime-security)
+#   /usr/local/lib/prime-linux/prime-locale-gen          adds a language (Settings, through pkexec)
 #   /etc/systemd/system/prime-system-update.{service,timer}
 #   /etc/prime/updates.conf                              settings (kept if it exists)
 #   /etc/pacman.d/hooks/zz-prime-desktop-backup.hook     + /usr/share/libalpm/scripts/prime-desktop-backup-all
@@ -45,6 +46,7 @@ FILES=(
   "system/updates/prime-system-update|$LIB/prime-system-update|755"
   "system/updates/prime-aur-query|$LIB/prime-aur-query|755"
   "system/updates/prime-recovery|$LIB/prime-recovery|755"
+  "system/locale/prime-locale-gen|$LIB/prime-locale-gen|755"
   "system/security/prime-security-retry.service|/etc/systemd/system/prime-security-retry.service|644"
   "bin/prime-security|$LIB/prime-security|755"
   "bin/prime-file-history|$LIB/prime-file-history|755"

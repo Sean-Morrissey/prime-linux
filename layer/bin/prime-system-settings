@@ -229,6 +229,123 @@ def login_item_set(path: str, on: bool):
     write_atomic(path, t + ("\n" if on else "\nHidden=true\n"))
 
 
+# ── language and formats ─────────────────────────────────────────────────────
+# Per person, in ~/.config/locale.conf: the login profile (/etc/profile.d/locale.sh,
+# sourced by greetd and sddm alike) reads it at sign-in and uwsm hands it to the
+# whole session. A person's file replaces /etc/locale.conf entirely, so it always
+# names LANG. Making a language that isn't installed yet available needs root:
+# prime-locale-gen, through pkexec.
+FORMAT_KEYS = ("LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_MEASUREMENT", "LC_PAPER")
+I18N = os.environ.get("PRIME_I18N_DIR", "/usr/share/i18n")
+SYSTEM_LOCALE_CONF = os.environ.get("PRIME_SYSTEM_LOCALE_CONF", "/etc/locale.conf")
+LOCALE_GEN = os.environ.get("PRIME_LOCALE_GEN", "/usr/local/lib/prime-linux/prime-locale-gen")
+
+
+def user_locale_file() -> str:
+    return os.path.join(config_home(), "locale.conf")
+
+
+def read_locale_conf(path: str) -> dict:
+    out = {}
+    for line in read(path).splitlines():
+        k, sep, v = line.strip().partition("=")
+        if sep and k.isupper() and (k == "LANG" or k.startswith("LC_")):
+            out[k] = v.strip().strip('"').strip("'")
+    return out
+
+
+def effective_locale() -> dict:
+    """What the next sign-in uses: the person's own file, else the computer's."""
+    mine = read_locale_conf(user_locale_file())
+    return mine if mine.get("LANG") else read_locale_conf(SYSTEM_LOCALE_CONF)
+
+
+def system_language() -> str:
+    return read_locale_conf(SYSTEM_LOCALE_CONF).get("LANG", "") or "C.UTF-8"
+
+
+def write_locale_conf(lang: str, formats: str = ""):
+    """LANG, plus the format categories when they differ. Other lines are kept."""
+    keep = [line for line in read(user_locale_file()).splitlines()
+            if line.strip() and line.partition("=")[0].strip() not in ("LANG",) + FORMAT_KEYS]
+    lines = keep + [f"LANG={lang}"] + ([f"{k}={formats}" for k in FORMAT_KEYS] if formats and formats != lang else [])
+    write_atomic(user_locale_file(), "\n".join(lines) + "\n")
+
+
+def clear_locale_conf():
+    """Back to the computer's language: drop what Settings wrote, keep anything else."""
+    path = user_locale_file()
+    keep = [line for line in read(path).splitlines()
+            if line.strip() and line.partition("=")[0].strip() not in ("LANG",) + FORMAT_KEYS]
+    if keep:     # the file replaces /etc/locale.conf, so without LANG there would be no language at all
+        write_atomic(path, "\n".join(keep + [f"LANG={system_language()}"]) + "\n")
+    elif os.path.exists(path):
+        os.unlink(path)
+
+
+def supported_locales() -> list:
+    """Every UTF-8 locale glibc can make, e.g. "de_DE.UTF-8"."""
+    out = []
+    for line in read(os.path.join(I18N, "SUPPORTED")).splitlines():
+        name, _, charset = line.partition(" ")
+        if charset.strip() == "UTF-8":          # de_DE.UTF-8, and UTF-8-only ones like hi_IN
+            out.append(name)
+    return out
+
+
+def installed_locales() -> set:
+    """The UTF-8 locales ready to use now, spelled as in SUPPORTED."""
+    try:
+        listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        listed = []
+    # glibc lists them as de_DE.utf8, ca_ES.utf8@valencia, or hi_IN as written
+    return {n.replace(".utf8", ".UTF-8") for n in listed} - {"C", "POSIX"}
+
+
+_locale_names: dict = {}
+
+
+def locale_name(loc: str) -> str:
+    """ "German (Germany)" for de_DE.UTF-8, from glibc's own description of it."""
+    if loc in _locale_names:
+        return _locale_names[loc]
+    if loc in ("C.UTF-8", "C", "POSIX"):
+        return "Plain English (no country)"
+    base = loc.split(".", 1)[0] + ("@" + loc.split("@", 1)[1] if "@" in loc else "")
+    lang = terr = ""
+    inside = False
+    for line in read(os.path.join(I18N, "locales", base)).splitlines():
+        s = line.strip()
+        if s == "LC_IDENTIFICATION":
+            inside = True
+        elif s == "END LC_IDENTIFICATION":
+            break
+        elif inside and s.startswith(("language ", "language\t")):
+            lang = s.split(None, 1)[1].strip('"')
+        elif inside and s.startswith(("territory ", "territory\t")):
+            terr = s.split(None, 1)[1].strip('"')
+    name = f"{lang} ({terr})" if lang and terr else lang or loc
+    if "@" in loc:
+        name += f" — {loc.split('@', 1)[1].capitalize()}"
+    _locale_names[loc] = name
+    return name
+
+
+def format_example(loc: str) -> str:
+    """Today's date, a number and the currency the way this locale writes them."""
+    env = dict(os.environ, LC_ALL=loc)
+    try:
+        day = subprocess.run(["date", "+%A, %x"], env=env, capture_output=True, text=True, timeout=5).stdout.strip()
+        num = subprocess.run(["printf", "%'.2f", "1234567.89"], env=env, capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+        cur = subprocess.run(["locale", "currency_symbol"], env=env, capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return " · ".join(x for x in (day, num, cur) if x)
+
+
 def account_blockers(u, people, signed_in, me):
     """Why a person can't be demoted or removed: (demote, remove), None when allowed."""
     admins = [p for p in people if p["admin"] and not p["locked"]]
@@ -1134,6 +1251,11 @@ ROW_TARGETS = {
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
     "security": {"Firewall": (), "Get a file back": ("file history",)},
+    "region": {"Language": ("language", "change language", "locale", "translate", "german", "spanish", "french",
+                            "system language", "display language"),
+               "Formats": ("date format", "number format", "currency", "money format", "measurement", "metric",
+                           "imperial", "units", "paper size", "first day of week", "decimal"),
+               "Keyboard layouts": ("keyboard language", "keyboard layout", "type in another language")},
     "datetime": {"Time zone": ("timezone", "change time zone", "zone", "city"),
                  "Set the time automatically": ("ntp", "internet time", "automatic time", "sync clock"),
                  "Date and time": ("set the time", "set the date", "change the time", "manual time", "wrong time"),
@@ -4369,7 +4491,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             if z == current:
                 r.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
             r.zone = z
-            r.words = f"{z} {zone_city(z)} {country} {utc_offset(t)}".replace("_", " ").casefold()
+            r.words = f"{z} {z.replace('_', ' ')} {zone_city(z)} {country} {utc_offset(t)}".casefold()
             r.connect("activated", lambda _r, z=z: (d.close(), on_pick(z)))
             lb.append(r)
 
@@ -4594,14 +4716,147 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                ["prime-timetable"], "Open")
         return page
 
+    def locale_picker(win, title, current, on_pick, same_as=None):
+        """Choose a language or region by name or code. Installed ones first; the
+        rest say they need an administrator's password to add."""
+        d = Adw.Window(transient_for=win, modal=True, title=title)
+        d.set_default_size(460, 600)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        entry = Gtk.SearchEntry(placeholder_text="Find a language or country", margin_start=12, margin_end=12, margin_top=6)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START)
+        lb.add_css_class("boxed-list")
+        ready = installed_locales()
+        choices = [(same_as, "Same as language", locale_name(same_as))] if same_as else []
+        choices += sorted(((loc, locale_name(loc), "") for loc in supported_locales()),
+                          key=lambda c: (c[0] not in ready, c[1].casefold()))
+        for loc, name, note in choices:
+            code = loc.replace(".UTF-8", "")
+            sub = note or (f"{code} · Ready" if loc in ready else f"{code} · Adding it asks for a password")
+            r = Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=GLib.markup_escape_text(sub), activatable=True)
+            if loc == current and (note or not same_as or loc != same_as):
+                r.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
+            r.locale, r.same = loc, bool(note)
+            r.words = f"{name} {loc} {loc.replace('_', ' ')} {note}".casefold()
+            r.connect("activated", lambda _r, loc=loc, same=bool(note): (d.close(), on_pick(loc, same)))
+            lb.append(r)
+        lb.set_filter_func(lambda row: all(w in row.words for w in entry.get_text().casefold().split()))
+        entry.connect("search-changed", lambda *_: lb.invalidate_filter())
+        sc = Gtk.ScrolledWindow(vexpand=True, child=Adw.Clamp(child=lb, margin_top=12, margin_bottom=12,
+                                                              margin_start=12, margin_end=12))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(entry)
+        box.append(sc)
+        tv.set_content(box)
+        d.set_content(tv)
+        d.search, d.list = entry, lb
+        d.present()
+        entry.grab_focus()
+        return d
+
+    def add_locale(win, loc, then):
+        """Make a language available: prime-locale-gen through pkexec, so polkit asks
+        for an administrator's password. Runs off the main thread; then(ok) after."""
+        if not os.access(LOCALE_GEN, os.X_OK):
+            win.toast("Adding languages needs the latest Prime system update — install it, then try again")
+            then(False)
+            return
+        win.toast(f"Adding {locale_name(loc)}… this can take a minute")
+
+        def work():
+            try:
+                rc = _run(["pkexec", LOCALE_GEN, "add", loc], 900)[0]
+            except (OSError, subprocess.TimeoutExpired):
+                rc = -1
+            GLib.idle_add(finish, rc)
+
+        def finish(rc):
+            ok_ = rc == 0 and loc in installed_locales()
+            if not ok_:
+                win.toast({126: "Nothing changed — the password prompt was closed",
+                           127: "Nothing changed — an administrator's password is needed to add a language"}
+                          .get(rc, f"Couldn't add {locale_name(loc)} — nothing changed"))
+            then(ok_)
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
     def p_region(win):
         page = Adw.PreferencesPage()
-        g = group(page, "Language & region")
-        loc = dict(l.split("=", 1) for l in sh("localectl", "status").replace(": ", "=").splitlines() if "=" in l)
-        lang = os.environ.get("LANG", "") or loc.get("System Locale", "").replace("LANG=", "")
-        info(g, "Language and formats", lang or "—", "preferences-desktop-locale-symbolic")
-        info(g, "Keyboard layouts", sh("prime-keyboard", "current") or "—")
-        opener(g, "Keyboard layouts", "", ["prime-keyboard"], "Change")
+        now = effective_locale()
+        lang = now.get("LANG") or system_language()
+        fmt = now.get("LC_TIME") or lang
+        mine = bool(read_locale_conf(user_locale_file()).get("LANG"))
+        ready = installed_locales()
+        g = group(page, "Language & region", "Yours alone — other people on this computer keep theirs")
+
+        def change(r, label, cb):
+            b = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+            b.update_property([Gtk.AccessibleProperty.LABEL], [f"Change {label}"])
+            b.connect("clicked", lambda *_: cb())
+            r.add_suffix(b)
+            g.add(r)
+            return r
+
+        def saved(what):
+            try:
+                what()
+            except OSError:
+                win.toast("Couldn't save that — nothing changed")
+                return False
+            GLib.idle_add(lambda: bool(win.show("region")) and False)
+            return True
+
+        def use(loc, then):
+            """Run then() once loc is installed — adding it first if needed."""
+            if loc in ready:
+                then()
+            else:
+                add_locale(win, loc, lambda ok_: ok_ and then())
+
+        def pick_language(loc, _same):
+            if loc == lang:
+                return
+            use(loc, lambda: saved(lambda: write_locale_conf(loc, "" if fmt == lang else fmt)) and
+                win.toast(f"{locale_name(loc)} from your next sign-in"))
+
+        def pick_formats(loc, same):
+            target = lang if same else loc
+            if target == fmt:
+                return
+            use(target, lambda: saved(lambda: write_locale_conf(lang, target)) and
+                win.toast("New formats from your next sign-in"))
+
+        change(Adw.ActionRow(title="Language", subtitle=GLib.markup_escape_text(locale_name(lang))), "language",
+               lambda: locale_picker(win, "Language", lang, pick_language))
+        change(Adw.ActionRow(title="Formats", subtitle=GLib.markup_escape_text(
+            "Same as language" if fmt == lang else locale_name(fmt))), "formats",
+               lambda: locale_picker(win, "Formats", fmt, pick_formats, same_as=lang))
+        example = format_example(fmt) if fmt in ready else ""
+        if example:
+            info(g, "Dates, numbers and money", example)
+        session = os.environ.get("LANG", "")
+        if session and (lang != session or fmt != (os.environ.get("LC_TIME") or session)):
+            r = Adw.ActionRow(title="Sign out to finish",
+                              subtitle="Apps open now keep the old language until you sign back in")
+            r.add_prefix(Gtk.Image.new_from_icon_name("system-log-out-symbolic"))
+            b = Gtk.Button(label="Sign out…", valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda *_: confirm(win, "Sign out now?", "Save your work first — open apps will close.",
+                                                    "Sign out", lambda: launch("prime-hypr", "dispatch", "exit")))
+            r.add_suffix(b)
+            g.add(r)
+        if mine and lang != system_language():
+            buttons_row(g, "Use this computer's language", locale_name(system_language()),
+                        [("Use", lambda: saved(clear_locale_conf) and
+                          win.toast("The computer's language from your next sign-in"), "")])
+
+        g2 = group(page, "Keyboard")
+        r = Adw.ActionRow(title="Keyboard layouts",
+                          subtitle=GLib.markup_escape_text(sh("prime-keyboard", "current").replace(",", ", ") or "us"))
+        b = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+        b.update_property([Gtk.AccessibleProperty.LABEL], ["Change keyboard layouts"])
+        b.connect("clicked", lambda *_: win.show("keyboard"))
+        r.add_suffix(b)
+        g2.add(r)
         return page
 
     ACCOUNTS = "org.freedesktop.Accounts"

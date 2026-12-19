@@ -26,6 +26,8 @@ sunset/location scheduling.
 | D11 | Uninstalling apps | Not on the Apps page; it belongs to the app-store sweep | One place to install and remove |
 | D12 | The lock screen's clock | Follows **24-hour time** like the bar. 12-hour shows **1:23**, no leading zero or AM/PM, like a Mac lock screen (it used to be 24-hour while the bar was 12-hour) | One clock style everywhere; the big lock clock reads cleaner without AM/PM |
 | D13 | Setting the time zone by location | Not offered; the zone is picked by city or country | Needs location, deferred like D3 |
+| D15 | Whose language | **Per person**, in `~/.config/locale.conf`, read at sign-in; the computer's own language (`/etc/locale.conf`, the login screen) is left alone | Mac's language is per user; no password needed for languages already installed |
+| D16 | A language that isn't installed | Offered in the same list, marked "Adding it asks for a password"; a root helper (`prime-locale-gen`, installed by the system installer) enables it in `/etc/locale.gen` and runs `locale-gen` | One list, no terminal; until the next Prime system update installs the helper, Settings says so |
 | D14 | Date & Time reset | No reset button on the page — its only Prime setting is the 24-hour switch, which is its own undo. "Reset everything" and `reset_settings datetime` still cover it | No button that does what one switch does |
 
 ## Clean-up
@@ -102,3 +104,7 @@ The existing paired device stays untouched throughout.
 ### G. Date & Time on the real desktop (2 min) — `--page datetime`
 - [ ] **24-hour time** on: the top bar's clock changes within a second or two. Lock the screen (Super+L): the big clock is 24-hour too. Switch it back off.
 - [ ] The time zone row names your city, and the clock at the top of the page matches the bar.
+
+### H. A second language on the real desktop (optional, 5 min) — `--page region`
+- [ ] Only after the Prime system update that installs `prime-locale-gen`. Formats › British English: it asks your password once, then says "New formats from your next sign-in".
+- [ ] Sign out and in: dates in Files read day/month (19/12/2026). Then Formats › Same as language, and sign out and in again.

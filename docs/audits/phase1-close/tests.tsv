@@ -83,3 +83,4 @@ phase2-gate	tests/check-settings-accounts.sh	28
 phase2-gate	tests/check-settings-apps.sh	23
 phase2-gate	tests/check-settings-datetime.sh	36
 phase2-gate	tests/check-lock-clock.sh	4
+phase2-gate	tests/check-settings-region.sh	21

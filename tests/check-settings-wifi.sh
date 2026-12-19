@@ -51,6 +51,9 @@ def activate(c, password):
     st["active"] = c["name"]; save()
     print(f"Device '{dev}' successfully activated with '{c['uuid']}'.")
 def read_password():
+    if "passwd-file" in args:                       # 802-11-wireless-security.psk:<password> on stdin
+        line = sys.stdin.readline().rstrip("\n")
+        return line.split(":", 1)[1] if ":" in line else ""
     if not ask:
         return None
     sys.stdout.write("Password: "); sys.stdout.flush()
@@ -89,6 +92,20 @@ elif args[:3] == ["device", "wifi", "connect"]:
     if c not in st["conns"]:
         st["conns"].append(c); save()
     activate(c, pw)
+elif args[:2] == ["connection", "add"]:
+    kv = dict(zip(args[2::2], args[3::2]))
+    st["conns"].append({"name": kv["con-name"], "ssid": kv["ssid"], "uuid": str(uuid.uuid4()),
+                        "hidden": kv.get("802-11-wireless.hidden") == "yes", "autoconnect": kv.get("connection.autoconnect")})
+    save()
+elif args[:3] == ["connection", "modify", "id"]:
+    c = conn(args[3])
+    if c is None:
+        sys.exit(10)
+    c["autoconnect"] = args[5]; save()
+elif args[:2] == ["device", "monitor"]:
+    time.sleep(600)                                 # Settings stops it when the join is over
+elif args[:3] == ["device", "wifi", "rescan"]:
+    pass
 elif args[:3] == ["connection", "up", "id"]:
     c = conn(args[3])
     if c is None:
@@ -330,7 +347,9 @@ def audit(win):
     f["join"].emit("clicked")
     wait(lambda: not d.get_visible())
     calls = (home / "nm-calls").read_text()
-    assert nmstate()["active"] == "Example Hidden" and "connect Example Hidden hidden yes" in calls
+    hidden = next(c for c in nmstate()["conns"] if c["name"] == "Example Hidden")
+    assert nmstate()["active"] == "Example Hidden" and hidden["hidden"] and hidden["autoconnect"] == "yes"
+    assert calls.count("connection up id Example Nowhere") == 2   # a hidden name gets one more try before "can't find"
     passed("hidden network joins with its exact name")
 
     # ── cancelling ───────────────────────────────────────────────────────

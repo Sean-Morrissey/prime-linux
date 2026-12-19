@@ -1,0 +1,15 @@
+# Phase 2 · Settings navigation
+
+19 December 2026 UTC · Development branch settings/phase-2
+
+**Started.** The existing app now puts Home above five [sidebar groups](grouped.png). Typing a recognized setting and pressing Enter, or selecting its page in the filtered list, opens the page, [highlights the matching row](schedule.png) and moves keyboard focus there. A button stays unpressed until the user activates it. Clearing the query clears the highlight.
+
+There are 26 pages including Home. The first index includes 53 named rows on 15 pages. Queries for unavailable controls show a message. Each registered title and alias was checked against the page index. The virtual display test verified focus on fifteen actual row targets including switches, selection menus, sliders and action buttons. The screenshots use fixture data. Live network names and account names stay out of the search index.
+
+The final runs passed 59 update and navigation checks, 36 Settings checks and 262 syntax checks. The initial navigation build also passed 15 foundation UI, 18 menu and 40 static checks plus the Spotlight provider script. DRI3 warnings came from the virtual display.
+
+Changed layer/bin/prime-system-settings and tests/check-update-ui.sh. The signed Phase 1 candidates contain no Phase 2 changes. No live installation was made.
+
+Next, cover the remaining page controls and verify actual actions and error paths, starting with network and Bluetooth pairing, sound tests and meters, display arrangement and timed revert, and notification schedules. The complete physical and clean-install button audit remains open.
+
+Before continuing, read ~/.local/state/prime/phase1-overnight/result.json if it exists. STOP means the desktop reported a failed or broken automatic update. Pause Phase 2 and report it. No result means the observation remains pending and work can proceed.

@@ -19,6 +19,7 @@ error.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -618,6 +619,67 @@ PAGES = [
     ("about", "About & Help", "help-about-symbolic", "about version computer specs help support repair health check report restore reset all defaults"),
 ]
 
+SIDEBAR_GROUPS = (
+    ("", ("home",)),
+    ("Connections", ("network", "bluetooth", "printers")),
+    ("Devices", ("sound", "display", "mouse", "keyboard", "camera", "power")),
+    ("Personalization", ("appearance", "dock", "notifications", "accessibility")),
+    ("Apps and accounts", ("apps", "accounts", "assistant", "gaming")),
+    ("System", ("updates", "security", "storage", "datetime", "region", "processor", "graphics", "about")),
+)
+
+# Only route to control titles. Never index live device, network or user data.
+ROW_TARGETS = {
+    "updates": {
+        "Install updates": ("update policy", "automatic updates"),
+        "Update window starts": ("update schedule", "start time"),
+        "Update window ends": ("end time",),
+        "Pause automatic updates for 7 days": ("pause updates", "resume updates"),
+        "Undo the last update": ("rollback", "recovery", "restore"),
+        "System snapshots": ("snapshots",),
+        "What's waiting": ("pending updates", "community apps", "aur"),
+        "Update everything": ("update now",),
+    },
+    "display": {"Night light": ("night shift",), "Night light warmth": ("temperature",),
+                "Brightness": (), "After a screenshot": ()},
+    "accessibility": {"Reduce motion": ("reduced motion",), "Screen reader": ("orca",),
+                      "High contrast": (), "Pointer size": ("cursor size",), "Text size": ()},
+    "sound": {"Volume": ("output volume",), "Mute": (), "Microphone level": ("input volume",),
+              "Microphone off": ("mute microphone",), "Play sound through": ("output device",)},
+    "network": {"Wi-Fi": ("wifi",), "Choose a network": ("join wifi",), "Hotspot": ()},
+    "bluetooth": {"Bluetooth": ()},
+    "notifications": {"Do not disturb": ("dnd",), "Open the notification centre": ("notification history",)},
+    "power": {"Dim screen after": (), "Lock screen after": ("lock delay",), "Sleep after": ("sleep timer",),
+              "Turn off display after": (), "Keep awake": (), "Power mode": ()},
+    "keyboard": {"Repeat delay": (), "Repeat speed": (), "Every keyboard shortcut": ("shortcuts",)},
+    "mouse": {"Pointer speed": ("mouse speed",), "Tap to click": (), "Natural scrolling": ()},
+    "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
+    "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
+    "security": {"Firewall": (), "Get a file back": ("file history",)},
+    "datetime": {"Change time zone": ("timezone",), "Set the time automatically": ("ntp",)},
+    "apps": {"Change the default apps": ("default apps",), "App Store": ()},
+}
+
+
+def search_text(text):
+    text = html.unescape(text).casefold().replace("wi-fi", "wifi").replace("wi‑fi", "wifi")
+    return " ".join(re.findall(r"[\w]+", text))
+
+
+def row_target(pid, query):
+    if not query:
+        return None
+    candidates = []
+    for title, aliases in ROW_TARGETS.get(pid, {}).items():
+        for phrase in (title, *aliases):
+            words = search_text(phrase)
+            if query == words:
+                return title
+            if len(query) >= 3 and words.startswith(query):
+                candidates.append(title)
+    return candidates[0] if len(set(candidates)) == 1 else None
+
+
 # Deep setting index: exact setting phrases boost page ranking in Search
 DEEP_SETTINGS = [
     ("display", "night light warmth temperature"),
@@ -645,6 +707,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     CSS = """
     .settings-sidebar row { padding: 2px 0; }
+    .settings-group-title { margin: 12px 10px 4px; font-weight: bold; }
+    .settings-search-target { outline: 2px solid @accent_color; outline-offset: -3px; }
     .appearance-preview { border-radius: 14px; background: #101218; }
     .settings-home-card {
         padding: 16px;
@@ -706,13 +770,17 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.list.add_css_class("settings-sidebar")
             self.list.update_property([Gtk.AccessibleProperty.LABEL], ["Settings sections"])
             self.rows = {}
-            self.page_order = {pid: index for index, (pid, *_) in enumerate(PAGES)}
+            self.sections = {pid: name for name, ids in SIDEBAR_GROUPS for pid in ids}
+            self.page_order = {pid: index for index, pid in enumerate(self.sections)}
+            self.search_target = None
             for pid, title, icon, words in PAGES:
                 row = Gtk.ListBoxRow()
                 deep = " ".join(kw for dp, kw in DEEP_SETTINGS if dp == pid)
                 row.pid, row.title = pid, title.casefold()
                 row.words = f"{title} {words}".casefold()
-                row.deep_words = f"{title} {words} {deep}".casefold()
+                targets = " ".join(phrase for label, aliases in ROW_TARGETS.get(pid, {}).items()
+                                   for phrase in (label, *aliases))
+                row.deep_words = search_text(f"{title} {words} {deep} {targets}")
                 h = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=6)
                 h.append(Gtk.Image.new_from_icon_name(icon))
                 h.append(Gtk.Label(label=title, xalign=0))
@@ -725,6 +793,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.list.set_placeholder(empty)
             self.list.set_filter_func(self.matches)
             self.list.set_sort_func(self.compare_rows)
+            self.list.set_header_func(self.section_header)
 
             self.list.connect("row-activated", lambda _l, r: self.show(r.pid))
             sc = Gtk.ScrolledWindow(vexpand=True)
@@ -754,6 +823,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     and page.get_sensitive() and page.update_state != update_state()):
                 self.show("updates")
 
+        def section_header(self, row, previous):
+            section = self.sections.get(row.pid, "")
+            if self.search_terms() or not section or (previous and self.sections.get(previous.pid) == section):
+                row.set_header(None)
+                return
+            title = Gtk.Label(label=section, xalign=0)
+            title.add_css_class("settings-group-title")
+            title.add_css_class("caption")
+            row.set_header(title)
+
         # Sidebar search
         def focus_search(self, *_args):
             if self.split.get_collapsed():
@@ -762,14 +841,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             return True
 
         def search_terms(self):
-            query = self.search.get_text().casefold().replace("wi-fi", "wifi")
-            return re.findall(r"[\w]+", query)
+            return search_text(self.search.get_text()).split()
 
         def matches(self, row) -> bool:
             return all(term in row.deep_words for term in self.search_terms())
 
         def search_rank(self, row, terms):
             query = " ".join(terms)
+            if row_target(row.pid, query):
+                return (-1, row.title)
             if query == row.title:
                 return (0, row.title)
             if query in row.title:
@@ -786,8 +866,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             return (a > b) - (a < b)
 
         def update_search(self, *_args):
+            if self.search_target is not None:
+                query = " ".join(self.search_terms())
+                if query != self.target_query:
+                    self.search_target.remove_css_class("settings-search-target")
+                    self.search_target = None
             self.list.invalidate_filter()
             self.list.invalidate_sort()
+            self.list.invalidate_headers()
 
         def open_first_match(self, *_args):
             terms = self.search_terms()
@@ -799,6 +885,44 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         def toast(self, text: str):
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
+
+        def focus_target(self, page, pid):
+            self.search_target = None
+            self.target_query = " ".join(self.search_terms())
+            requested = row_target(pid, self.target_query)
+            if not requested:
+                return
+
+            def find(widget):
+                if isinstance(widget, Adw.ActionRow) and search_text(widget.get_title()) == search_text(requested):
+                    return widget
+                child = widget.get_first_child()
+                while child:
+                    match = find(child)
+                    if match is not None:
+                        return match
+                    child = child.get_next_sibling()
+                return None
+
+            row = find(page)
+            if row is None:
+                self.toast("This setting is unavailable right now.")
+                return
+            self.search_target = row
+            row.add_css_class("settings-search-target")
+
+            def focus(*_args):
+                if self.search_target == row and self.content_view.get_content() == page:
+                    # Focusing lets GTK scroll the row into view. Never activate a switch or button.
+                    target = row.get_activatable_widget() or row
+                    if not target.grab_focus():
+                        row.child_focus(Gtk.DirectionType.TAB_FORWARD)
+                return False
+
+            if row.get_mapped():
+                GLib.idle_add(focus)
+            else:
+                row.connect("map", lambda *_: GLib.idle_add(focus))
 
         def show(self, pid: str):
             title = next(t for p, t, *_ in PAGES if p == pid)
@@ -819,6 +943,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.content_view.set_content(page)
             self.list.select_row(self.rows[pid])
             self.split.set_show_content(True)
+            self.focus_target(page, pid)
 
         def refresh(self):
             row = self.list.get_selected_row()

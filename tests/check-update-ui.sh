@@ -128,8 +128,62 @@ def audit(win):
         win.search.emit("activate")
         assert win.content.get_title() == "Updates", query
         passed("search opens Updates for " + query)
+    assert set(win.sections) == set(win.rows)
+    assert sum(len(ids) for _,ids in settings["SIDEBAR_GROUPS"]) == len(win.rows)
+    passed("each Settings page belongs to one sidebar group")
+    for pid, targets in settings["ROW_TARGETS"].items():
+        for title, aliases in targets.items():
+            for phrase in (title, *aliases):
+                q = settings["search_text"](phrase)
+                assert settings["row_target"](pid, q) == title
+                assert all(term in win.rows[pid].deep_words for term in q.split()), phrase
+    passed("every indexed title and alias resolves in its page")
+    for query, title in (("rollback", "Undo the last update"), ("AUR", "What's waiting"),
+                         ("resume updates", "Pause automatic updates for 7 days"),
+                         ("update window ends", "Update window ends"), ("system snapshots", "System snapshots")):
+        win.search.set_text(query)
+        win.search.emit("activate")
+        row = rows()[title]
+        assert win.search_target == row and row.has_css_class("settings-search-target"), query
+        wait(lambda: win.get_focus() and (win.get_focus() == row or win.get_focus().is_ancestor(row)))
+        assert not (state / "PAUSED").exists()
+        passed("search focuses without activating " + title)
     capture(win, "schedule")
     win.search.set_text("")
+    win.update_search()
+    assert win.search_target is None and not row.has_css_class("settings-search-target")
+    passed("clearing the query removes the old row highlight")
+    win.show("updates")
+    assert win.search_target is None
+    assert sum(r.get_header() is not None for r in win.rows.values()) == 5
+    capture(win, "grouped")
+    passed("clearing search restores five headings and normal page navigation")
+    for query, pid, title in (
+        ("night shift", "display", "Night light"),
+        ("dnd", "notifications", "Do not disturb"),
+        ("mute microphone", "sound", "Microphone off"),
+        ("reduced motion", "accessibility", "Reduce motion"),
+        ("cursor size", "accessibility", "Pointer size"),
+        ("repeat delay", "keyboard", "Repeat delay"),
+        ("sleep timer", "power", "Sleep after"),
+        ("mouse speed", "mouse", "Pointer speed"),
+        ("blur", "appearance", "Frosted blur"),
+        ("default apps", "apps", "Change the default apps"),
+    ):
+        win.search.set_text(query)
+        win.update_search()
+        if query == "mouse speed":
+            win.list.emit("row-activated", win.rows[pid])
+        else:
+            win.search.emit("activate")
+        assert win.list.get_selected_row().pid == pid, query
+        row = rows()[title]
+        assert win.search_target == row, query
+        wait(lambda: win.get_focus() and (win.get_focus() == row or win.get_focus().is_ancestor(row)))
+        passed("exact control on " + pid + " for " + query)
+    win.search.set_text("")
+    win.update_search()
+    win.show("updates")
     for i, policy in ((1, "ask"), (2, "security"), (3, "off"), (0, "automatic")):
         change("Install updates", i)
         assert subprocess.check_output(["prime-update-policy", "get"], text=True).strip() == policy

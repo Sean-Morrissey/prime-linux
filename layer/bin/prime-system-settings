@@ -412,6 +412,8 @@ def enabled_addons() -> set:
 
 
 def gb(n_bytes: float) -> str:
+    if n_bytes < 1e9:            # a small drive reads "25 MB", not "0.0 GB"
+        return f"{n_bytes / 1e6:.0f} MB"
     return f"{n_bytes / 1e9:.0f} GB" if n_bytes >= 10e9 else f"{n_bytes / 1e9:.1f} GB"
 
 
@@ -472,6 +474,50 @@ def disks() -> list:
             continue
         seen.add(key)
         out.append((label, st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize))
+    return out
+
+
+def volumes() -> list:
+    """[(name, total, free)] for every disk a person would recognise: this computer,
+    the home folder's disk if it's another one, and each mounted drive. One row per
+    device — btrfs subvolumes (/, /home, /var/log…) are the same disk."""
+    try:
+        r = subprocess.run(["findmnt", "-J", "-b", "-o", "TARGET,SOURCE,FSTYPE,LABEL"],
+                           capture_output=True, text=True, timeout=5)
+        flat, todo = [], json.loads(r.stdout).get("filesystems", [])
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        todo, flat = [], []
+    while todo:
+        fs = todo.pop(0)
+        flat.append(fs)
+        todo[:0] = fs.get("children", [])
+    user = os.environ.get("USER") or os.path.basename(HOME)
+    where = os.environ.get("PRIME_BACKUP_MEDIA", f"/run/media/{user}:/media/{user}:/media:/mnt")
+    media = tuple(m.rstrip("/") + "/" for m in where.split(":") if m)
+    out, seen = [], set()
+
+    def add(name, path, dev):
+        if dev in seen:
+            return
+        try:
+            st = os.statvfs(path)
+        except OSError:
+            return
+        if st.f_blocks:
+            seen.add(dev)
+            out.append((name, st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize))
+    by_target = {fs.get("target"): fs for fs in flat}
+    def dev(fs):        # the device, so btrfs subvolumes count once; a tmpfs has none, so its mount point
+        src = (fs or {}).get("source", "")
+        return src.split("[", 1)[0] if src.startswith("/dev/") else (fs or {}).get("target", "")
+    home_fs = max((t for t in by_target if t and (HOME + "/").startswith(t.rstrip("/") + "/")), key=len, default="/")
+    add("This computer", "/", dev(by_target.get("/")) or "/")
+    add("Your files", HOME, dev(by_target.get(home_fs)) or HOME)
+    for fs in flat:
+        t = fs.get("target") or ""
+        if t.startswith(media) and (fs.get("source", "").startswith("/dev/") or os.environ.get("PRIME_BACKUP_MEDIA")):
+            name = fs.get("label") or os.path.basename(t)
+            add(name.capitalize() if name.islower() else name, t, dev(fs))
     return out
 
 
@@ -1172,7 +1218,8 @@ PAGES = [
     ("keyboard", "Keyboard", "input-keyboard-symbolic", "layout language repeat shortcuts keys typing add shortcut remove shortcut"),
     ("processor", "Processor", "cpu-symbolic", "cpu cores speed temperature usage activity performance"),
     ("graphics", "Graphics", "video-display-symbolic", "gpu graphics card driver nvidia amd intel vram"),
-    ("storage", "Storage", "drive-harddisk-symbolic", "disk space free full trash file history snapshots cleanup"),
+    ("storage", "Storage & Backup", "drive-harddisk-symbolic",
+     "disk space free full trash file history snapshots cleanup backup back up time machine restore usb drive"),
     ("gaming", "Gaming", "input-gaming-symbolic", "steam games performance fps overlay mangohud gamemode proton"),
     ("assistant", "AI Assistant", "user-available-symbolic", "ai ask prime model chat assistant permissions autonomy test connection"),
     ("apps", "Apps", "view-app-grid-symbolic", "default browser file manager text editor terminal startup autostart packs add-ons app store"),
@@ -1251,6 +1298,11 @@ ROW_TARGETS = {
     "appearance": {"Frosted blur": ("blur",), "Corner rounding": (), "Animations": (), "Window layout": ()},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
     "security": {"Firewall": (), "Get a file back": ("file history",)},
+    "storage": {"Back up now": ("backup", "back up", "time machine", "backup now"),
+                "Backup drive": ("backup drive", "backup disk", "external drive", "usb backup"),
+                "Open a backup": ("restore", "restore from backup", "get a file back from backup"),
+                "Trash": ("empty trash", "free space", "disk full"),
+                "Get a file back": ("file history", "deleted file", "undo delete", "old version")},
     "region": {"Language": ("language", "change language", "locale", "translate", "german", "spanish", "french",
                             "system language", "display language"),
                "Formats": ("date format", "number format", "currency", "money format", "measurement", "metric",
@@ -3856,10 +3908,84 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             info(g2, "NVIDIA", "Prime set the NVIDIA options the desktop needs when it was installed")
         return page
 
+    def backup_tool(*args, timeout=30):
+        """prime-backup's JSON answer, or None if it isn't there or didn't answer."""
+        try:
+            return json.loads(sh(os.path.join(BIN, "prime-backup"), *args, timeout=timeout) or "null")
+        except ValueError:
+            return None
+
+    def when_text(ts) -> str:
+        if not ts:
+            return "Never"
+        t = datetime.fromtimestamp(ts)
+        today = datetime.now().date()
+        day = ("Today" if t.date() == today else "Yesterday" if (today - t.date()).days == 1
+               else t.strftime("%A") if (today - t.date()).days < 7 else t.strftime("%B ") + str(t.day))
+        return f"{day} at {time_text(t)}"
+
+    def drive_picker(win, on_done):
+        d = Adw.Window(transient_for=win, modal=True, title="Back up to")
+        d.set_default_size(440, 420)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        pg = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(description="Your home folder is copied to the drive every hour while it's plugged in. "
+                                             "Each backup is an ordinary folder you can open in Files.")
+        pg.add(g)
+        found = backup_tool("drives") or []
+        if not found:
+            g.add(Adw.ActionRow(title="No drive plugged in",
+                                subtitle="Plug in a USB drive or disk — it appears here"))
+        for dr in found:
+            kind = "keeps past versions" if dr["versions"] else "keeps one copy (formatted for Windows and Mac)"
+            sub = (f"{gb(dr['free'])} free · {kind}" if dr["writable"]
+                   else "Can't be written to — it may be locked or read-only")
+            r = Adw.ActionRow(title=GLib.markup_escape_text(dr["label"]), subtitle=GLib.markup_escape_text(sub),
+                              activatable=dr["writable"], sensitive=dr["writable"])
+            r.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
+            if dr["chosen"]:
+                r.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
+            r.drive = dr
+
+            def pick(_r, dr=dr):
+                res = backup_tool("choose", dr["path"]) or {}
+                win.toast(res.get("message") or "Couldn't use that drive")
+                d.close()
+                on_done()
+            r.connect("activated", pick)
+            g.add(r)
+        tv.set_content(pg)
+        d.set_content(tv)
+        d.group = g
+        d.present()
+        return d
+
+    def backup_picker(win, items):
+        d = Adw.Window(transient_for=win, modal=True, title="Open a backup")
+        d.set_default_size(420, 480)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        pg = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(description="It opens in Files as it was then. Copy what you need back to your folders.")
+        pg.add(g)
+        for it in items:
+            r = Adw.ActionRow(title=GLib.markup_escape_text(when_text(it["time"]) if it["name"] != "Latest"
+                                                            else "The latest copy"), activatable=True)
+            r.add_prefix(Gtk.Image.new_from_icon_name("folder-symbolic"))
+            r.backup = it
+            r.connect("activated", lambda _r, p=it["path"]: (launch("gio", "open", p), d.close()))
+            g.add(r)
+        tv.set_content(pg)
+        d.set_content(tv)
+        d.group = g
+        d.present()
+        return d
+
     def p_storage(win):
         page = Adw.PreferencesPage()
         g = group(page, "Disks")
-        for label, total, free in disks():
+        for label, total, free in volumes():
             usage_bar(g, label, total - free, total)
         g2 = group(page, "Make room")
         trash = os.path.join(HOME, ".local/share/Trash/files")
@@ -3875,10 +4001,124 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         r.add_suffix(b)
         g2.add(r)
         opener(g2, "Open the file manager", "See what's in your folders", ["xdg-open", HOME])
-        g3 = group(page, "File History")
+
+        # ── backups to a drive ──
+        gb_ = group(page, "Back up to a drive", "A copy of your files on another disk — what saves them if this one fails")
+        st = backup_tool("status") or {}
+        drive = Adw.ActionRow(title="Backup drive")
+        drive.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
+        pick = Gtk.Button(label="Choose…" if not st.get("chosen") else "Change…", valign=Gtk.Align.CENTER)
+        pick.update_property([Gtk.AccessibleProperty.LABEL], ["Choose the backup drive"])
+        pick.connect("clicked", lambda *_: drive_picker(win, lambda: win.show("storage")))
+        drive.add_suffix(pick)
+        gb_.add(drive)
+        now_row = Adw.ActionRow(title="Back up now")
+        go = Gtk.Button(label="Back up now", valign=Gtk.Align.CENTER)
+        go.add_css_class("suggested-action")
+        stop = Gtk.Button(label="Stop", valign=Gtk.Align.CENTER)
+        bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=False)
+        bar.set_size_request(160, -1)
+        for w in (bar, stop, go):
+            now_row.add_suffix(w)
+        gb_.add(now_row)
+        auto = None
+        if st.get("chosen"):
+            auto = switch(win, gb_, "Back up automatically", "Every hour while the drive is plugged in",
+                          st.get("auto", True), lambda on: (bool(backup_tool("set-auto", "on" if on else "off")),
+                                                            "Backs up every hour" if on else "Automatic backups off"))
+        restore = Adw.ActionRow(title="Open a backup", subtitle="Get back a file as it was in an earlier backup")
+        open_b = Gtk.Button(label="Open…", valign=Gtk.Align.CENTER)
+        restore.add_suffix(open_b)
+        gb_.add(restore)
+        seen = {"running": None}
+
+        def fill(s):
+            chosen, connected, running = s.get("chosen"), s.get("connected"), s.get("running")
+            if not chosen:
+                drive.set_subtitle("Not chosen yet")
+            elif connected:
+                kind = "" if s.get("versions", True) else " · keeps one copy"
+                drive.set_subtitle(GLib.markup_escape_text(f"{s.get('label')} · {gb(s.get('free', 0))} free{kind}"))
+            else:
+                drive.set_subtitle(GLib.markup_escape_text(f"{s.get('label')} isn't plugged in"))
+            last = when_text(s.get("last"))
+            res, msg = s.get("result", ""), s.get("message", "")
+            if running:
+                now_row.set_subtitle(f"Backing up… {s.get('percent', 0)}% — you can keep working")
+                bar.set_fraction(min(1, s.get("percent", 0) / 100))
+            else:
+                note = {"cancelled": "the next one was stopped", "unplugged": "the drive was unplugged mid-backup",
+                        "full": "the drive is full"}.get(res, msg if res in ("failed", "offline") else "")
+                now_row.set_subtitle(GLib.markup_escape_text(f"Last backup: {last}" + (f" · {note}" if note else "")))
+            bar.set_visible(bool(running))
+            stop.set_visible(bool(running))
+            go.set_visible(not running)
+            go.set_sensitive(bool(chosen and connected))
+            open_b.set_sensitive(bool(connected and s.get("count")) and not running)
+            restore.set_subtitle("Get back a file as it was in an earlier backup" if s.get("count") else
+                                 "No backups on the drive yet" if connected else
+                                 "Plug in the backup drive to see its backups" if chosen else "No backups yet")
+            if seen["running"] and not running:            # just finished: say how it went
+                win.toast({"ok": "Backed up"}.get(res, msg or "The backup didn't finish"))
+            seen["running"] = running
+
+        def poll():
+            if now_row.get_root() is None:
+                return False
+            s = backup_tool("status") or {}
+            since = seen.get("since", 0)
+            if since and not s.get("running") and s.get("finished", 0) < since:
+                if time.time() - since < 15:            # not started yet: keep waiting for it
+                    return True
+                s = dict(s, result="failed", message="The backup didn't start")
+            seen["since"] = 0
+            fill(s)
+            return seen["running"] is True
+
+        def start(*_a):
+            try:
+                subprocess.Popen([os.path.join(BIN, "prime-backup"), "now"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                win.toast("Couldn't start the backup")
+                return
+            # shown as running straight away; the polls say how it really stands
+            seen["since"] = time.time() - 1
+            fill(dict(backup_tool("status") or {}, running=True, percent=0))
+            GLib.timeout_add(700, poll)
+
+        def stop_now(*_a):
+            res = backup_tool("stop", timeout=20) or {}
+            fill(backup_tool("status") or {})
+            if not res.get("ok"):
+                win.toast(res.get("message") or "Couldn't stop it")
+
+        go.connect("clicked", start)
+        stop.connect("clicked", stop_now)
+        open_b.connect("clicked", lambda *_: backup_picker(win, backup_tool("list") or []))
+        fill(st)
+        if st.get("running"):
+            GLib.timeout_add(700, poll)
+        if st.get("chosen"):
+            buttons_row(gb_, "Stop using this drive", "The backups already on it stay there",
+                        [("Stop using", lambda: confirm(win, "Stop backing up to this drive?",
+                                                        "The backups already on it stay there.", "Stop using",
+                                                        lambda: (backup_tool("forget"), win.show("storage"))), "")])
+
+        # ── snapshots on this disk ──
+        g3 = group(page, "File History",
+                   "Snapshots on this same disk — a quick undo for a deleted or changed file, but not a backup: "
+                   "if the disk fails they go with it")
         fh = sh("prime-file-history", "status", "--tsv").split("\t")
         info(g3, "Snapshots of your files", fh[1] if len(fh) > 1 else "—")
         opener(g3, "Get a file back", "Your files as they were an hour, a day or a week ago", ["prime-file-history"], "Open")
+        r = Adw.ActionRow(title="System snapshots", subtitle="Undo an update to the system — not your files. "
+                                                             "They're on the Updates page")
+        b = Gtk.Button(label="Show", valign=Gtk.Align.CENTER)
+        b.update_property([Gtk.AccessibleProperty.LABEL], ["Show system snapshots on the Updates page"])
+        b.connect("clicked", lambda *_: win.show("updates"))
+        r.add_suffix(b)
+        g3.add(r)
         return page
 
     def p_gaming(win):
@@ -5341,7 +5581,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             )),
             ("Keep it running", (
                 ("updates", "Update schedule, what’s waiting and recovery"),
-                ("storage", "Free space and file history"),
+                ("storage", "Free space, backups and file history"),
                 ("security", "Firewall, remote access and privacy"),
                 ("about", "Check the desktop and restore settings"),
             )),

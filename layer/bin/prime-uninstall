@@ -53,9 +53,9 @@ fi
 # ── the desktop session's pieces ─────────────────────────────────────────────
 run systemctl --user stop prime-session.target 'prime-bar@top' 'prime-bar@side' prime-dock prime-cliphist-text \
     prime-cliphist-image prime-clip-persist prime-osd prime-battery-alert \
-    prime-studio-catalog.service prime-checkup.service prime-timetable.service prime-night-light.service prime-quiet-hours.service 2>/dev/null
+    prime-studio-catalog.service prime-checkup.service prime-timetable.service prime-night-light.service prime-quiet-hours.service prime-backup.service 2>/dev/null
 run systemctl --user disable --now prime-text-sync.path prime-hyprpm-watch.timer \
-    prime-studio-catalog.timer prime-checkup.timer prime-timetable.timer prime-night-light.timer prime-quiet-hours.timer 2>/dev/null
+    prime-studio-catalog.timer prime-checkup.timer prime-timetable.timer prime-night-light.timer prime-quiet-hours.timer prime-backup.timer 2>/dev/null
 f="$HOME/.config/environment.d/60-prime-path.conf"
 [ -f "$f" ] && grep -q 'Prime Linux' "$f" && run rm -f "$f"
 for u in "$HOME"/.config/systemd/user/prime-* "$HOME"/.config/systemd/user/swaync.service.d; do

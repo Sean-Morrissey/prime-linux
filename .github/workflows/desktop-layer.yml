@@ -30,7 +30,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q shellcheck jq lua5.4 xvfb fd-find python3-gi python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
             gir1.2-gtk-4.0 gir1.2-adw-1 \
-            papirus-icon-theme
+            papirus-icon-theme rsync
+          # the backup suites mount small tmpfs "drives" in an unprivileged user namespace
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p "$HOME/.local/bin" && ln -sf "$(command -v fdfind)" "$HOME/.local/bin/fd"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           # the GUI self-tests want a handful of installed apps to list
@@ -122,6 +124,10 @@ jobs:
         run: bash tests/check-lock-clock.sh
       - name: Settings Language & Region (language and formats per person, adding a language, sign-in result)
         run: bash tests/check-settings-region.sh
+      - name: Backups (prime-backup on real small filesystems — versions, hard links, stop, unplug, full drive, exFAT)
+        run: bash tests/check-backup.sh
+      - name: Settings Storage & Backup (disks, choosing a drive, back up, stop, unplugged, open a backup, file history)
+        run: bash tests/check-settings-storage.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

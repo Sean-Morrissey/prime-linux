@@ -69,6 +69,7 @@ papirus-icon-theme
 # --- snapshots, rollback, boot menu --------------------------------------------------
 btrfs-progs
 snapper
+rsync
 snap-pac
 cachyos-snapper-support
 efibootmgr

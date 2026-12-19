@@ -124,6 +124,7 @@ pkgconf
 ufw
 arch-audit
 snapper
+rsync
 snap-pac
 grub-btrfs
 btrfs-assistant

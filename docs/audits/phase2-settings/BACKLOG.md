@@ -29,6 +29,11 @@ sunset/location scheduling.
 | D15 | Whose language | **Per person**, in `~/.config/locale.conf`, read at sign-in; the computer's own language (`/etc/locale.conf`, the login screen) is left alone | Mac's language is per user; no password needed for languages already installed |
 | D16 | A language that isn't installed | Offered in the same list, marked "Adding it asks for a password"; a root helper (`prime-locale-gen`, installed by the system installer) enables it in `/etc/locale.gen` and runs `locale-gen` | One list, no terminal; until the next Prime system update installs the helper, Settings says so |
 | D14 | Date & Time reset | No reset button on the page — its only Prime setting is the 24-hour switch, which is its own undo. "Reset everything" and `reset_settings datetime` still cover it | No button that does what one switch does |
+| D17 | How backups are made | **rsync snapshots with hard links**, by `prime-backup` (no password, no new daemon): each backup is an ordinary dated folder under `Prime Backups/` on the drive, written into `.in-progress` and renamed only when complete | Time Machine model: open it in Files to get a file back; a stopped, unplugged or full backup never harms the earlier ones |
+| D18 | FAT/exFAT drives | Accepted, but they keep **one copy** ("Latest"), brought up to date each time, and the drive list says so ("keeps one copy") | Those formats can't hold hard links; refusing most store-bought sticks would be worse |
+| D19 | When backups run | **Every hour while the drive is plugged in, on by default** once a drive is chosen (timer checks every 15 min, idle I/O priority). Keeps every backup from the last day, one a day for a month, one a week after; the oldest go when the drive is full | Mac defaults |
+| D20 | Page name | "Storage" becomes **Storage & Backup**. File History (snapshots on the same disk) stays on the page, worded as "not a backup"; system snapshots link to Updates | One place for "where is my stuff safe" |
+| D21 | Encrypted backups, network drives | Not offered | Scope cut (first-10-users) |
 
 ## Clean-up
 
@@ -108,3 +113,8 @@ The existing paired device stays untouched throughout.
 ### H. A second language on the real desktop (optional, 5 min) — `--page region`
 - [ ] Only after the Prime system update that installs `prime-locale-gen`. Formats › British English: it asks your password once, then says "New formats from your next sign-in".
 - [ ] Sign out and in: dates in Files read day/month (19/12/2026). Then Formats › Same as language, and sign out and in again.
+
+### I. A real USB stick (optional, 5 min) — `--page storage`
+- [ ] Plug in any USB stick. Backup drive › Choose…: it is listed with its free space (exFAT/FAT ones say "keeps one copy"). Pick it.
+- [ ] Back up now: the bar fills, you can keep working. When it is done, Open a backup › the newest one opens in Files.
+- [ ] Pull the stick out mid-backup once: the page says it isn't plugged in, and nothing breaks. Plug it back in, Back up now finishes. Then Stop using this drive (the backups stay on the stick).

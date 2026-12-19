@@ -131,6 +131,18 @@ generate() {
     if [[ "$cursor" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
       gsettings set org.gnome.desktop.interface cursor-theme "$cursor" 2>/dev/null || true
     fi
+    # the pointer size (Settings › Accessibility): GTK apps read it here, Hyprland from setcursor
+    local csize
+    csize="$(sed -n 's/^\$prime_cursor_size = //p' "$OUT/hyprland.conf")"
+    if [[ "$csize" =~ ^[0-9]{2}$ ]]; then
+      gsettings set org.gnome.desktop.interface cursor-size "$csize" 2>/dev/null || true
+      if live && [[ "$cursor" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+        hyprctl setcursor "$cursor" "$csize" >/dev/null 2>&1 || true
+        # apps opened from now on draw their own pointer at this size too
+        "$BIN/prime-hypr" keyword env "XCURSOR_SIZE,$csize" >/dev/null 2>&1 || true
+        "$BIN/prime-hypr" keyword env "HYPRCURSOR_SIZE,$csize" >/dev/null 2>&1 || true
+      fi
+    fi
     gsettings set org.gnome.desktop.interface gtk-theme "$gtk_th" 2>/dev/null || true
     gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:' 2>/dev/null || true
   }
@@ -154,7 +166,8 @@ PY
 # ── push the new look into the running session ───────────────────────────────
 reload_live() {
   live || return 0
-  "$BIN/prime-hypr" keyword general:col.active_border "rgba(${ACCENT}66)" >/dev/null 2>&1
+  local alpha=66; [ "$MODE" = high-contrast ] && alpha=ff     # as prime_tokens writes it
+  "$BIN/prime-hypr" keyword general:col.active_border "rgba(${ACCENT}${alpha})" >/dev/null 2>&1
   swaync-client -rs >/dev/null 2>&1
   pkill -USR1 -x kitty 2>/dev/null
   if ! "$BIN/prime-bar" reload >/dev/null 2>&1; then

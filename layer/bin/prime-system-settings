@@ -1389,7 +1389,9 @@ ROW_TARGETS = {
                 "Rotation": ("rotate", "rotate screen", "portrait", "turn the screen"),
                 "Position": ("arrange screens", "arrangement", "move screen", "second screen")},
     "accessibility": {"Reduce motion": ("reduced motion",), "Screen reader": ("orca",),
-                      "High contrast": (), "Pointer size": ("cursor size",), "Text size": ()},
+                      "High contrast": (), "Pointer size": ("cursor size", "bigger mouse pointer"),
+                      "Text size": ("bigger text", "font size", "larger text"),
+                      "Zoom": ("magnifier", "zoom in", "magnify", "screen zoom")},
     "sound": {"Volume": ("output volume",), "Mute": (), "Microphone level": ("input volume",),
               "Microphone off": ("mute microphone",), "Play sound through": ("output device",),
               "Test output": ("test sound", "test speaker", "play test")},
@@ -1587,6 +1589,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.list.set_header_func(self.section_header)
 
             self.list.connect("row-activated", lambda _l, r: self.show(r.pid))
+            # Tab leaves the list for the page (arrows move within it), so the page is one
+            # key away rather than one per section
+            tabkeys = Gtk.EventControllerKey()
+            tabkeys.connect("key-pressed", self.sidebar_tab)
+            self.list.add_controller(tabkeys)
             sc = Gtk.ScrolledWindow(vexpand=True)
             sc.set_child(self.list)
             box.append(sc)
@@ -1737,6 +1744,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.list.select_row(self.rows[pid])
             self.split.set_show_content(True)
             self.focus_target(page, pid)
+
+        def sidebar_tab(self, _ctl, keyval, _code, state):
+            if keyval not in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_KP_Tab):
+                return False
+            if state & Gdk.ModifierType.SHIFT_MASK or keyval == Gdk.KEY_ISO_Left_Tab:
+                return self.search.grab_focus()
+            page = self.content_view.get_content()
+            return bool(page and page.child_focus(Gtk.DirectionType.TAB_FORWARD))
 
         def refresh(self):
             row = self.list.get_selected_row()
@@ -6137,14 +6152,53 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         d.present()
         return d
 
+    def zoom_factor():
+        try:
+            return max(1.0, float(json.loads(sh("hyprctl", "-j", "getoption", "cursor:zoom_factor") or "{}")
+                                  .get("float", 1)))
+        except (ValueError, AttributeError):
+            return 1.0
+
+    def zoom_row(win, g):
+        """The screen magnifier: − / + here, or Super+Alt+= / - anywhere."""
+        r = Adw.ActionRow(title="Zoom", subtitle="Anywhere: Super+Alt+= and Super+Alt+-, Super+Alt+0 to undo")
+        box = Gtk.Box(valign=Gtk.Align.CENTER)
+        box.add_css_class("linked")
+        out_ = Gtk.Button(icon_name="zoom-out-symbolic", tooltip_text="Zoom out")
+        level = Gtk.Label(width_chars=5)
+        in_ = Gtk.Button(icon_name="zoom-in-symbolic", tooltip_text="Zoom in")
+        out_.update_property([Gtk.AccessibleProperty.LABEL], ["Zoom out"])
+        in_.update_property([Gtk.AccessibleProperty.LABEL], ["Zoom in"])
+        for w in (out_, level, in_):
+            box.append(w)
+        r.add_suffix(box)
+
+        def show_level():
+            z = zoom_factor()
+            level.set_label(f"{z * 100:.0f}%")
+            level.update_property([Gtk.AccessibleProperty.LABEL], [f"Zoom {z * 100:.0f} percent"])
+            out_.set_sensitive(z > 1.0)
+            in_.set_sensitive(z < 5.0)
+
+        def zoom(way):
+            _run([os.path.join(BIN, "prime-window"), "zoom", way], 5)
+            show_level()
+        out_.connect("clicked", lambda *_: zoom("out"))
+        in_.connect("clicked", lambda *_: zoom("in"))
+        show_level()
+        g.add(r)
+        r.level, r.zoom_in, r.zoom_out = level, in_, out_
+        return r
+
     def p_accessibility(win):
         page = Adw.PreferencesPage()
         tok = prime_tokens.load_tokens()
         th, st = theme_conf(), managed()
         g = group(page, "Seeing")
-        sr_on = sh("prime-screen-reader", "--status") == "on"
-        switch(win, g, "Screen reader", "Reads windows, buttons, and menus aloud (Super+Alt+Escape)", sr_on,
-               lambda on: tb("screen_reader", "on" if on else "off"))
+        sr = sh("prime-screen-reader", "--status")
+        switch(win, g, "Screen reader", "Reads windows, buttons, and menus aloud (Super+Alt+Escape)" if sr != "missing"
+               else "Reads windows, buttons, and menus aloud — turning it on installs it first (asks for your password)",
+               sr == "on", lambda on: tb("screen_reader", "on" if on else "off"))
         switch(win, g, "High contrast", "Stronger borders and maximum legibility across the desktop",
                tok["mode"] == "high-contrast",
                lambda on: tb("appearance_mode", "high-contrast" if on else "dark"))
@@ -6154,11 +6208,12 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                str(st.get("cursor_size", tok["cursor_size"])), lambda v: tb("cursor_size", v))
         switch(win, g, "Reduce motion", "Turns off window animations and background blur",
                tok["reduce_motion"], lambda on: tb("reduce_motion", "on" if on else "off"))
-        info(g, "Screen magnifier", "Hold Super and press = to zoom in, or - to zoom out", "zoom-in-symbolic")
+        zoom_row(win, g)
         g2 = group(page, "Keyboard")
         opener(g2, "Use the bar from the keyboard", "Every bar item and its menu (Super+Alt+B)", ["prime-bar", "--keys"])
-        opener(g2, "Every keyboard shortcut", "(Super+/)", ["prime-keys"], "Show")
-        reset_section_group(win, page, "accessibility")
+        opener(g2, "Every keyboard shortcut", "Searchable, over any app (Super+/)", ["prime-keys"], "Show")
+        reset_section_group(win, page, "accessibility",
+                            subtitle="Text, pointer, contrast, motion and zoom — not the screen reader")
         return page
 
     def p_home(win):

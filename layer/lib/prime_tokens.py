@@ -544,7 +544,7 @@ def _render_hyprland_conf(t: dict[str, Any]) -> str:
     lines = [
         f"# written by prime_tokens.py ({t['mode']} · {t['density']})",
         f"$accent = rgb({a})",
-        f"$accent_border = rgba({a}66)",
+        f"$accent_border = rgba({a}{'ff' if t['mode'] == 'high-contrast' else '66'})",   # high contrast: solid
         f"$inactive_border = {hex_to_hypr_rgba('#ffffff' if t['mode'] != 'light' else '#191e22', 0.28 if t['mode'] == 'high-contrast' else 0.10)}",
         f"$bar_bg = {hex_to_hypr_rgba(p['surface_0'], 0.95)}",
         f"$bar_fg = rgb({p['ink_1'].lstrip('#')})",

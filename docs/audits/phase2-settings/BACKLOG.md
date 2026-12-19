@@ -45,6 +45,10 @@ sunset/location scheduling.
 | D30 | What can't be re-keyed | Volume/brightness/media keys, mouse bindings and the lock screen's own keys | Hardware keys mean one thing; scope cut |
 | D31 | Keyboard layouts | Up to **four** (XKB's limit), the first is the default ("Make default" moves one up). Variants (Dvorak, Colemak…) aren't offered in the page; hand-written `kb_variant` lines in keyboard.conf are kept | Scope cut (first-10-users); four is the hard limit anyway |
 | D32 | Dialogs under Hyprland | hyprbars draws its title bar **on top of a dialog's own header** too, so every Prime dialog shows its title twice (seen in the Keyboard VM frame; same for every app's dialogs). Recommended: no hyprbars on modal dialogs — a window rule, proven in the VM — in the visual premium pass | Cross-app; one rule fixes all of them |
+| D33 | Reset on Accessibility | Puts text size, pointer, contrast, motion and zoom back — **never the screen reader** | Whoever relies on it would be left without a way to turn it back on |
+| D34 | Pointer size and high contrast | Your own pointer size wins; high contrast only raises the default (24 → 32) when you never chose one. High contrast also makes the focused window's border solid and 2 px | A choice made on purpose isn't overridden by another switch |
+| D35 | Zoom | − / + on the page (100–500 %, steps of 50) besides Super+Alt+= / - / 0; not kept across sign-in | Hyprland's own magnifier; a persistent zoom level is Phase 8 |
+| D36 | Keyboard in Settings | Tab leaves the sidebar for the page (arrows move within the sidebar; Shift+Tab goes back to Find a setting) | One key to the controls instead of one per section |
 
 ## Clean-up
 
@@ -55,9 +59,9 @@ sunset/location scheduling.
   `swaync-client -D` unbounded; with no notification daemon on the bus it waits forever (found in
   task 6, where test runs left 30 such processes behind). Settings and `prime-toggle` are fixed;
   these two addons want the same `timeout 3`.
-- **`tests/check-lock-clock.sh` flaked** 2 runs in 7 at the task 13 gate ("the theme file's clock
-  format didn't win": two pictures that should match didn't). It compares screenshots of hyprlock,
-  which fades in; the test's own lock config now turns animations off (4 of 4 runs passed since). Watch it.
+- **`tests/check-lock-clock.sh` failed at gates.** The cause found in task 14: from 10:00 to 12:59
+  the 24- and 12-hour clocks print the same digits. It now runs its lock screens in a time zone
+  where it is 3 pm, with animations off. Watch it.
 - **The Windows · macOS · Prime parity table** on the Keyboard page lists Prime's usual keys, not
   ones you changed. Fine for a "what's the default" table; revisit if people rely on it.
 - **"Reset to defaults" button repeats its row title** on every page (shared helper). The button
@@ -144,3 +148,8 @@ The existing paired device stays untouched throughout.
 - [ ] Keyboard shortcuts › Change… › Files: press Super+Y, Set. Press Super+Y — Files opens; Super+E does nothing.
 - [ ] Open Files again in the list and press Super+L: it is recorded (and refused) — the screen does not lock. Esc. Now Super+L locks; unlock.
 - [ ] Reset all: Super+E opens Files again. Add a layout (any), Super+Ctrl+Space switches (the bar shows it), then Remove it.
+
+### L. Accessibility on the real desktop (5 min) — `--page accessibility`
+- [ ] Pointer size › Extra large: the pointer grows at once, over the desktop and in apps opened afterwards. Back to Normal.
+- [ ] Turn on the screen reader: Orca speaks. Press Tab through the page — it reads each control once, in order. Super+Alt+Escape turns it off.
+- [ ] Text size › Larger, then High contrast: readable and nothing clipped on the bar, a menu and Settings. Back to Default and off.

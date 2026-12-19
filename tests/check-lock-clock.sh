@@ -65,8 +65,12 @@ cp theme-on.conf home/.config/prime/theme/hyprlock.conf;  shoot real-on  "$2/lay
 cp theme-off.conf home/.config/prime/theme/hyprlock.conf; shoot real-off "$2/layer/default/hypr/hyprlock.conf" "$1/home"
 date +%H%M > minute-b
 EOF
+# 24- and 12-hour clocks print the same digits from 10:00 to 12:59 ("10:35"), so the lock
+# screens run in a time zone where it is 3 pm now (POSIX TZ signs are inverted)
+off=$(( (15 - 10#$(date -u +%H) + 24) % 24 ))
+if [ "$off" -le 12 ]; then zone="UTC-$off"; else zone="UTC+$((24 - off))"; fi
 for _ in 1 2; do
-    env -i PATH=/usr/bin:/bin HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" WLR_BACKENDS=headless WLR_RENDERER=pixman \
+    env -i PATH=/usr/bin:/bin HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" WLR_BACKENDS=headless WLR_RENDERER=pixman TZ="$zone" \
         WLR_LIBINPUT_NO_DEVICES=1 LANG=C.UTF-8 WAYLAND_DISPLAY=wayland-1 timeout 90 \
         bash -c 'sway -c "$1/sway.conf" >"$1/sway.log" 2>&1 & s=$!; bash "$1/drive.sh" "$1" "$2"; kill $s' _ "$tmp" "$repo"
     # the pictures are compared, so they must all show the same minute

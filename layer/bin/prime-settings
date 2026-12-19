@@ -1929,26 +1929,37 @@ def t_reset_settings(a):
                      "notifications or datetime")
 
     def do():
+        theme = os.path.join(BIN, "prime-theme")
         with settings_lock():
             st = load_state()
             before = json.loads(json.dumps(st))
+            looks = []           # the theme is rebuilt from settings.json, so these run after it's saved
             if sec == "all":
                 st["settings"] = {}
                 st["shortcuts"] = []
                 st["shortcut_changes"] = []
                 st["window_rules"] = []
-                run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
-                run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
-                run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+                looks = [["--set-mode", "dark"], ["--set-density", "standard"], ["--set-motion", "off"]]
             else:
                 for k in _SECTION_KEYS[sec]:
                     st["settings"].pop(k, None)
                 if sec in ("appearance", "accessibility"):
-                    run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
-                    run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+                    looks = [["--set-mode", "dark"], ["--set-motion", "off"]]
                 if sec == "appearance":
-                    run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
+                    looks.append(["--set-density", "standard"])
+                if sec == "accessibility":
+                    # text size and zoom too; the screen reader stays as it is — whoever
+                    # relies on it would lose the way to turn it back on
+                    looks.append(["--set-text", "default"])
             warning = apply_state(st)
+            for args in looks:
+                run([theme] + args)
+            if looks:
+                run([theme, "--apply"])          # also when the mode was already dark: pointer size, blur
+                if live():
+                    run(["hyprctl", "reload"])
+            if sec == "accessibility" and live():
+                run([os.path.join(BIN, "prime-window"), "zoom", "reset"])
             return f"Reset {sec} settings to Prime defaults.{warning}", {"op": "state", "value": before}
     return Plan(f"reset {sec} settings to defaults", do)
 

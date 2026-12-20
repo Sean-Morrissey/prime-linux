@@ -293,6 +293,12 @@ def audit(win):
     assert "None installed" in html.unescape(row.get_subtitle())
     find = next(w for w in walk(row) if isinstance(w, Gtk.Button))
     assert find.get_label() == "Find an email app", find.get_label()
+    G = settings["gui"].__globals__
+    real_launch, store = G["launch"], []
+    G["launch"] = lambda *a: store.append(list(a))
+    find.emit("clicked")
+    G["launch"] = real_launch
+    assert store == [["gnome-software", "--mode=overview"]], store
     passed("with no mail app left, the row says so, offers no dead menu, and Find an email app opens the App Store")
 
     for query, title in (("default browser", "Web browser"), ("startup apps", "Add an app"),

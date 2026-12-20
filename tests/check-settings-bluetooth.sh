@@ -205,9 +205,16 @@ def audit(win):
         assert any(isinstance(w, Gtk.Button) and w.get_label() == "Try again" for w in walk(d)), name
         if name == "Example Phone":
             capture(d, "bluetooth-refused")
+            again = next(w for w in walk(d) if isinstance(w, Gtk.Button) and w.get_label() == "Try again")
+            again.emit("clicked")                      # a second attempt, in a fresh dialog
+            wait(lambda: dialog() is not None and dialog() is not d)
+            d = dialog(); f = d.prime_rows
+            wait(lambda: words in f["status"].get_label())
+            assert not dev(name)["Paired"]
         f["cancel"].emit("clicked")
         wait(lambda: not d.get_visible())
-        passed(f"{name.split()[1].lower()}: explained, with Try again, not paired, Close dismisses")
+        passed(f"{name.split()[1].lower()}: explained, with Try again (which really pairs again), not paired, "
+               "Close dismisses")
     look()
     d = pair("Example Mismatch"); f = d.prime_rows
     wait(lambda: f["no"].get_visible())

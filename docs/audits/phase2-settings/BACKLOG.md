@@ -205,8 +205,11 @@ Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.
 
 - [x] Sean's desktop: signed upgrade to rc.6 (03:18 UTC, 57 updates, snapshot 283).
 - [x] Codex: independent final audit (gate open: 12 findings, all fixed; see above).
+- [x] Codex re-audit of the fixes (gate open: 7 partial, 2 open, 14 new). All addressed except #12, #13 and the N9 ordering note — see [reaudit-fixes](reaudit-fixes-2026-12-20.md).
 - [x] Astra: overall visual and UI audit (6/10; MUST items fixed; see above). Re-run both audits on rc.7.
 - [ ] Sean signs rc.7; ProBook and desktop upgrade rc.6 → rc.7; VM: rc.5 → rc.7 upgrade and a clean rc.7 install.
+
+The re-audit ([report](audit-code-reaudit-2026-12-20.md), [what was done](reaudit-fixes-2026-12-20.md)) found the first fixes partial in 7 places and 14 new problems, mostly failure windows: backups interrupted while saving, an unanswered systemd, a firewall rule wider than port 22, an old privileged helper after a partial update, and the new login screen's keyboard and multi-account gaps. Each fix has a test that fails on the code before it.
 
 Both audits ran on 2026-12-20 as Codex (gpt-6.3-astra), read-only, because Fable was refused by the AWS account. Reports: [code](audit-code-2026-12-20.md), [visual](audit-visual-2026-12-20.md). All 12 code findings and the 8 MUST visual items are fixed with tests, except #12 (evidence: done with rc.7) and #13 (the HANDOFF hardware line, Sean's own document; not blocking). Visual SHOULD/NICE fixed: #9, #10, #11, #14, #15, #17, #18, #19, #21, #22, #23. Deferred to D52–D55: #16, #20, and the Welcome title-bar timing.
 

@@ -1268,10 +1268,11 @@ class AudioMeter:
             pass
 
 
-def _play_test_sound(on_fail=None) -> bool:
+def _play_test_sound(on_start=None, on_fail=None) -> bool:
     """Play through the default sink to let the user confirm the right device is active.
-    False when there is no sound to play; on_fail(why) runs (in the GTK thread) if
-    paplay can't start or ends in an error."""
+    False when there is no sound to play. on_start() runs (in the GTK thread) once paplay
+    is really playing — still going after a moment, or done without an error — and
+    on_fail(why) instead when it can't start or ends in an error: never both."""
     path = next((p for p in ("/usr/share/sounds/freedesktop/stereo/audio-channel-front-left.oga",
                              "/usr/share/sounds/freedesktop/stereo/bell.oga",
                              "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga") if os.path.exists(p)), "")
@@ -1280,17 +1281,32 @@ def _play_test_sound(on_fail=None) -> bool:
     if os.environ.get("PRIME_SETTINGS_DRY"):
         print(f"ACT paplay {path}", flush=True)
         return True
+    from gi.repository import GLib as _GLib
+
+    def tell(fn, *a):
+        if fn:
+            _GLib.idle_add(lambda: fn(*a) and False)
 
     def play():
         try:
-            rc = subprocess.run(["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=20).returncode
-            why = "the sound system didn't play it" if rc else ""
-        except (OSError, subprocess.TimeoutExpired):
-            why = "the sound player isn't working"
-        if why and on_fail:
-            from gi.repository import GLib as _GLib
-            _GLib.idle_add(lambda: on_fail(why) and False)
+            proc = subprocess.Popen(["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return tell(on_fail, "the sound player isn't working")
+        started = False
+        try:
+            rc = proc.wait(timeout=.4)             # ended at once: an error, or a very short sound
+        except subprocess.TimeoutExpired:
+            started = True
+            tell(on_start)
+            try:
+                rc = proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                return tell(on_fail, "the sound player stopped answering")
+        if rc:
+            tell(on_fail, "the sound system didn't play it")
+        elif not started:
+            tell(on_start)
     threading.Thread(target=play, daemon=True).start()
     return True
 
@@ -3254,9 +3270,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                lambda on: done(ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if on else "0"),
                                "Muted" if on else "Sound is on"))
         def test_sound():
-            if _play_test_sound(lambda why: win.toast(f"Couldn't play the test sound: {why}")):
-                win.toast("Playing a test sound…")
-            else:
+            if not _play_test_sound(lambda: win.toast("Playing a test sound…"),
+                                    lambda why: win.toast(f"Couldn't play the test sound: {why}")):
                 win.toast("There's no test sound on this computer")
             return True
         outs and buttons_row(g, "Test output", "Play a sound to check it comes from the right place",

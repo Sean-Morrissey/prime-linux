@@ -130,7 +130,7 @@ PR
 chmod +x "$tmp/bin/parec"
 
 # ── fake paplay ──────────────────────────────────────────────────────────────
-printf '#!/bin/sh\necho "paplay $*" >> "$HOME/paplay-calls"\n[ -e "$HOME/paplay-fails" ] && exit 1\nexit 0\n' > "$tmp/bin/paplay"; chmod +x "$tmp/bin/paplay"
+printf '#!/bin/sh\necho "paplay $*" >> "$HOME/paplay-calls"\n[ -e "$HOME/paplay-fails" ] && exit 1\n[ -e "$HOME/paplay-dies" ] && { sleep 1; exit 1; }\nsleep 1\nexit 0\n' > "$tmp/bin/paplay"; chmod +x "$tmp/bin/paplay"
 printf '#!/bin/sh\necho "pavucontrol $*" >> "$HOME/launched"\n' > "$tmp/bin/pavucontrol"; chmod +x "$tmp/bin/pavucontrol"
 
 # ── initial state ─────────────────────────────────────────────────────────────
@@ -284,11 +284,22 @@ def audit(win):
     wait(lambda: (home / "paplay-calls").exists())
     assert "paplay" in (home / "paplay-calls").read_text()
     wait(lambda: any("Playing a test sound" in t for t in toasts))
+    settle(1.5)
+    assert not any("Couldn't play" in t for t in toasts), toasts
+    toasts.clear()
     (home / "paplay-fails").touch()
     test_btn.emit("clicked")
     wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
+    settle(.8)
+    assert not any("Playing a test sound" in t for t in toasts), toasts
     (home / "paplay-fails").unlink()
-    passed("Test output plays through paplay, and says so when playback fails")
+    toasts.clear()
+    (home / "paplay-dies").touch()
+    test_btn.emit("clicked")
+    wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
+    (home / "paplay-dies").unlink()
+    passed("Test output: 'Playing a test sound…' only once paplay is really playing; when it can't play, "
+           "only 'Couldn't play', never both")
 
     # ── level bars present and showing zero (fake parec emits silence) ───
     level_bars = [w for w in walk(page()) if isinstance(w, Gtk.LevelBar)]

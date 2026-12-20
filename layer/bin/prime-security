@@ -466,9 +466,10 @@ fix_permissions() {
 
 disk_status() {
   if lsblk -sno TYPE "$(findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//')" 2>/dev/null | grep -qx crypt; then
-    row ok "The disk is encrypted — a lost or stolen computer doesn't give away your files"
+    row ok "The disk is encrypted — it stays scrambled until your password is typed at start-up"
   else
-    row info "The disk is not encrypted. Fine for a desktop at home; for a laptop, encryption can only be chosen when installing"
+    row info "The disk is not encrypted. Without it, anyone who takes the disk out can read your files" \
+      "Encryption is chosen when installing, so turning it on means installing again. Back up your files first."
   fi
 }
 

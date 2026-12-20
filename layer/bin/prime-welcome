@@ -37,6 +37,8 @@ LAYER = os.path.realpath(os.path.join(BIN, ".."))
 CFG = os.path.join(HOME, ".config/prime")
 IDENTITY = os.path.join(CFG, "identity.yaml")
 MARKER = os.path.join(CFG, "welcome-done")
+INSTALLS = os.path.join(CFG, "welcome-installs")   # "ok <pack>" / "fail <pack>" lines from the install window
+PANEL = []                                         # that window, while it's open
 SETTINGS = os.path.join(BIN, "prime-settings")
 WALLDIRS = [os.path.join(LAYER, "wallpapers"), os.path.join(HOME, "Pictures/Wallpapers")]
 
@@ -47,15 +49,15 @@ USES = [  # id, pack, title, what it brings, icon
     ("coding", "coding", "Coding", "A code editor, git and tools for programming", "utilities-terminal-symbolic"),
     ("creating", "creator", "Creating — video, 3D and art", "Video editing, 3D, drawing and screen recording apps", "applications-graphics-symbolic"),
     ("studying", "student", "Studying", "Notes, PDFs, citations and Prime Tutor, who teaches step by step", "accessories-dictionary-symbolic"),
-    ("everyday", "", "Everyday use", "Web, email, photos and music. Anything missing is one click away in the App Store", "user-home-symbolic"),
+    ("everyday", "", "Everyday use", "Saves your preference — Settings › Apps can add a browser and email app", "user-home-symbolic"),
 ]
 UPDATES = [("automatic", "Automatic (recommended)",
             "Prime checks nightly and takes a safety snapshot before installing system updates. You choose when to restart."),
            ("ask", "Ask me first", "Prime tells you when updates are ready; you choose when."),
            ("off", "Off", "Nothing happens unless you start it (Settings → Updates). Not recommended.")]
-AUTONOMY = [("suggest", "Always ask", "Prime shows you what it would change and waits for your yes. Every time."),
-            ("auto-user", "Everyday changes", "Prime changes looks and settings by itself and tells you. Installs and updates still ask."),
-            ("auto-all", "Everything I ask", "Prime does what you ask without checking first, and tells you after.")]
+AUTONOMY = [("suggest", "Always ask", "Shows what it would change and waits for your yes, every time"),
+            ("auto-user", "Everyday changes", "Changes looks and settings, then tells you; installs and updates still ask"),
+            ("auto-all", "Everything I ask", "Does what you ask without checking first, then tells you")]
 ALWAYS_ASK = "Restoring old settings and anything with passwords always ask. Prime can never give itself more permission — only you can, here."
 
 
@@ -101,13 +103,10 @@ def encryption_advice() -> list:
     if disk_encrypted():
         return []
     rows = [("What encryption does",
-             "Everything on the disk is scrambled until you type your password when the computer starts. "
-             "A lost or stolen " + ("laptop" if is_laptop() else "computer") + " then gives nobody your files.")]
+             "Everything on the disk stays scrambled until your password is typed when the computer starts. "
+             "Without it, anyone who takes the disk out can read your files.")]
     if is_laptop():
-        rows.append(("Why it matters on a laptop", "Laptops travel to lessons, buses and libraries — and get left behind. "
-                     "Without encryption, anyone who takes the disk out can read it."))
-    else:
-        rows.append(("On a desktop at home", "It matters less, so it's fine to keep it as it is."))
+        rows.append(("Why it matters on a laptop", "Laptops travel to lessons, buses and libraries — and get left behind."))
     rows += [("Turning it on later", "Encryption is chosen when the system is installed, so it means installing "
               "again with \u201cEncrypt system\u201d ticked. Back up your files first. Settings → Privacy & Security "
               "explains it whenever you're ready.")]
@@ -232,10 +231,20 @@ def pack_needs_password(pack):
 
 
 def current_autonomy():
-    """How much Prime may do on its own right now (prime-settings autonomy: "auto-user: …")."""
+    """How much Prime may do on its own right now (prime-settings autonomy: "auto-user: …"),
+    or None when it can't be read — never a guess."""
     ok, out = settings("autonomy", json_out=False)
     level = out.split(":")[0].strip() if ok else ""
-    return level if level in [k for k, _t, _d in AUTONOMY] else "suggest"
+    return level if level in [k for k, _t, _d in AUTONOMY] else None
+
+
+def kept_autonomy_row(level):
+    """The summary line for a permission step that was skipped: what is in force, read just now."""
+    title = dict((k, t) for k, t, _ in AUTONOMY).get(level or "")
+    if title:
+        return ("Assistant permissions", f"{title} (as before)", True, "")
+    return ("Assistant permissions", "Couldn't check it", "unknown",
+            "It stays as it was. See Settings › AI Assistant")
 
 
 def apply_answers(a, log=print, interactive=True):
@@ -258,9 +267,8 @@ def apply_answers(a, log=print, interactive=True):
         title = dict((k, t) for k, t, _ in AUTONOMY)[a["autonomy"]]
         rows.append(("Assistant permissions", title if ok else
                      f"Couldn't change it — it's as it was. Choose “{title}” in Settings › AI Assistant", ok))
-    elif a.get("autonomy_kept"):                  # the step was skipped: say what stays in force
-        rows.append(("Assistant permissions", dict((k, t) for k, t, _ in AUTONOMY).get(a["autonomy_kept"], "")
-                     + " (as before)", True))
+    elif "autonomy_kept" in a:                    # the step was skipped: say what stays in force
+        rows.append(kept_autonomy_row(a["autonomy_kept"]))
     if a.get("updates"):
         ok, msg = settings("run", "set_update_policy", json.dumps({"policy": a["updates"]}))
         title = dict((k, t) for k, t, _ in UPDATES)[a["updates"]]
@@ -277,22 +285,32 @@ def apply_answers(a, log=print, interactive=True):
     for p in quiet:
         r = subprocess.run([os.path.join(BIN, "prime-addon"), "enable", p], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True)
-        rows.append((f"{p.title()} pack", "on" if r.returncode == 0 else
+        rows.append((f"{p.title()} pack", "On" if r.returncode == 0 else
                      "Couldn't switch it on. Try again in Settings › Apps", r.returncode == 0))
     if loud and interactive:
-        # one Prime window installs them in turn; the password is asked in a Prime box
-        script = "; ".join(f"{shlex.quote(os.path.join(BIN, 'prime-addon'))} enable {shlex.quote(p)}" for p in loud)
-        subprocess.Popen([os.path.join(BIN, "prime-panel"), "--title", "Installing your apps",
-                          "--subtitle", "Prime is installing what you picked. It asks for your password once.",
-                          "--", "bash", "-c", script],
-                         start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # one Prime window installs them in turn; the password is asked in a Prime box.
+        # Each says how it went in INSTALLS, so the summary only calls it done once it is.
+        os.makedirs(CFG, exist_ok=True)
+        try:
+            os.unlink(INSTALLS)
+        except OSError:
+            pass
+        res = shlex.quote(INSTALLS)
+        script = "; ".join(f"if {shlex.quote(os.path.join(BIN, 'prime-addon'))} enable {shlex.quote(p)}; "
+                           f"then echo {shlex.quote('ok ' + p)} >> {res}; else echo {shlex.quote('fail ' + p)} >> {res}; fi"
+                           for p in loud)
+        PANEL[:] = [subprocess.Popen([os.path.join(BIN, "prime-panel"), "--title", "Installing your apps",
+                                      "--subtitle", "Prime is installing what you picked. It asks for your password once.",
+                                      "--", "bash", "-c", script],
+                                     start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
         for p in loud:
-            rows.append((f"{p.title()} pack", "installing in its own window — it asks for your password", None))
+            rows.append((f"{p.title()} pack", "Installing…", "installing",
+                         "In its own window — it asks for your password once"))
     elif loud:
         for p in loud:
             rows.append((f"{p.title()} pack", f"run: prime-addon enable {p}", False))
     for p in later:
-        rows.append((f"{p.title()} pack", "coming soon — Prime remembers you picked it", None))
+        rows.append((f"{p.title()} pack", "Coming soon", "later", "Prime remembers you picked it"))
     os.makedirs(CFG, exist_ok=True)
     with open(MARKER, "w") as f:
         f.write(_dt.datetime.now().isoformat(timespec="seconds") + "\n")
@@ -586,8 +604,8 @@ def gui(screenshots=None):
 
         # ── 3 uses
         def p_uses(self):
-            grp = Adw.PreferencesGroup(description="Pick as many as you like. Prime adds the right apps and shortcuts — "
-                                                   "you can change this later in the Settings → Apps → Packs and add-ons.")
+            grp = Adw.PreferencesGroup(description="Pick as many as you like. Each pack adds its apps and shortcuts — "
+                                                   "you can change this later in Settings → Apps → Packs and add-ons.")
             self.use_checks = {}
             for uid, pack, title, sub, icon in USES:
                 if pack and not pack_available(pack):
@@ -635,77 +653,126 @@ def gui(screenshots=None):
                                         grp, icon="security-high-symbolic")
 
         def p_autonomy(self):
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-            self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 2, 1)
-            self.scale.set_draw_value(False)
-            self.scale.set_margin_start(36)
-            self.scale.set_margin_end(36)
-            self.scale.set_round_digits(0)
-            for i, (_, title, _) in enumerate(AUTONOMY):
-                self.scale.add_mark(i, Gtk.PositionType.BOTTOM, title)
-            levels = [k for k, _t, _d in AUTONOMY]          # starts where it is now, not at the lowest
-            self.scale.set_value(levels.index(self.autonomy_now) if self.autonomy_now in levels else 0)
-            self.labelled(self.scale, "How much Prime may do on its own")
-            self.auto_desc = Gtk.Label(xalign=0, wrap=True, css_classes=["title-4"])
-            self.scale.connect("value-changed", self.on_scale)
-            body.append(self.scale)
-            body.append(self.auto_desc)
-            body.append(Gtk.Label(label=ALWAYS_ASK, xalign=0, wrap=True, css_classes=["dim-label"]))
-            self.auto_note = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
-            body.append(self.auto_note)
-            self.on_scale(self.scale)
+            grp = Adw.PreferencesGroup(description="Applies once an assistant is set up. " + ALWAYS_ASK)
+            self.auto_rows = {}
+            first = None
+            for key, title, scope in AUTONOMY:
+                row = Adw.ActionRow(title=title, subtitle=scope)
+                rb = Gtk.CheckButton(valign=Gtk.Align.CENTER, group=first)
+                self.labelled(rb, title)
+                first = first or rb
+                rb.set_active(key == self.autonomy_now)      # starts where it is now; nothing if that's unknown
+                rb.connect("toggled", lambda b, k=key: b.get_active() and self.a.__setitem__("autonomy", k))
+                row.add_prefix(rb)
+                row.set_activatable_widget(rb)
+                grp.add(row)
+                self.auto_rows[key] = rb
+            if self.autonomy_now is None:
+                grp.set_description("Applies once an assistant is set up. Prime couldn't read what's set now, "
+                                    "so it stays as it is unless you pick one. " + ALWAYS_ASK)
             return "autonomy", self.page("When you ask Prime to change something",
                                          "How much may it do without checking with you? Every change can be undone, "
-                                         "and Prime keeps a list of everything it did.", body)
-
-        def on_scale(self, scale):
-            i = int(round(scale.get_value()))
-            if scale.get_value() != i:
-                scale.set_value(i)
-                return
-            self.a["autonomy"] = AUTONOMY[i][0]
-            self.auto_desc.set_text(AUTONOMY[i][2])
+                                         "and Prime keeps a list of everything it did.", grp)
 
         # ── 7 done
         def p_done(self):
             self.done_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             self.spinner = Adw.Spinner() if hasattr(Adw, "Spinner") else Gtk.Spinner(spinning=True)
             self.done_box.append(self.spinner)
-            self.done_sub = Gtk.Label(label="Setting things up…", xalign=0, wrap=True, css_classes=["step-sub"])
+            self.done_sub = Gtk.Label(label="Putting your choices in place.", xalign=0, wrap=True,
+                                      css_classes=["step-sub"])
             self.done_box.append(self.done_sub)
-            return "done", self.page("You're all set", None, self.done_box, icon="prime-linux")
+            self.done_rows = []
+            self.done_grp = None
+            self.done_tips = None
+            return "done", self.page("Setting things up…", None, self.done_box, icon="prime-linux")
 
         def fill_done(self, rows):
+            """The results are in (some packs may still be installing in their own window)."""
+            self.done_rows = [tuple(r) + ("",) * (4 - len(r)) for r in rows]
             self.spinner.set_visible(False)
-            self.done_sub.set_text("Here's what Prime set up. You can change any of it later — or just ask Prime.")
-            grp = Adw.PreferencesGroup()
-            for title, value, ok in rows:
-                r = Adw.ActionRow(title=title)
-                if ok is False:                   # what to do, in full, under the line — never cut off
-                    r.set_subtitle(GLib.markup_escape_text(value))
-                    r.set_subtitle_lines(0)
-                else:
-                    r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END,
-                                           max_width_chars=34, xalign=1))
-                icon = {True: "object-select-symbolic", None: "emblem-synchronizing-symbolic"}.get(ok, "dialog-warning-symbolic")
-                r.add_prefix(Gtk.Image(icon_name=icon, css_classes=["done-row-icon"] if ok else []))
-                grp.add(r)
-            self.done_box.append(grp)
-            if any(t == "Setup stopped partway" for t, *_r in rows):
-                self.stack.get_child_by_name("done").prime_title.set_text("Setup didn't finish")
-                self.done_sub.set_text("Something went wrong part of the way through. You can run it again any time.")
-            elif any(ok is False for *_r, ok in rows):
-                self.stack.get_child_by_name("done").prime_title.set_text("A few things need a look")
-                self.done_sub.set_text("Everything else is set up. Each line with a warning says what to do — "
-                                       "or ask Prime.")
-            tips = Adw.PreferencesGroup()
-            r = Adw.ActionRow(title="Every shortcut", subtitle="Start menu: Super+X, or click the P at the top left")
-            r.add_suffix(self.keycaps("Super", "/"))
-            tips.add(r)
-            self.done_box.append(tips)
+            self.render_done()
+            if self.done_tips is None:
+                self.done_tips = Adw.PreferencesGroup()
+                r = Adw.ActionRow(title="Every shortcut", subtitle="Start menu: Super+X, or click the P at the top left")
+                r.add_suffix(self.keycaps("Super", "/"))
+                self.done_tips.add(r)
+                self.done_box.append(self.done_tips)
             self.finished = True
             self.update_nav()
             self.next.grab_focus()
+            if any(st == "installing" for _t, _v, st, _d in self.done_rows):
+                GLib.timeout_add_seconds(2, self.poll_installs)
+
+        def render_done(self):
+            icons = {True: "object-select-symbolic", False: "dialog-warning-symbolic",
+                     "installing": "emblem-synchronizing-symbolic", "later": "document-open-recent-symbolic",
+                     "unknown": "dialog-question-symbolic"}
+            grp = Adw.PreferencesGroup()
+            for title, value, st, detail in self.done_rows:
+                r = Adw.ActionRow(title=GLib.markup_escape_text(title))
+                if st is False or len(value) > 24:   # what to do, in full, under the line — never cut off
+                    r.set_subtitle(GLib.markup_escape_text(" ".join(x for x in (value, detail) if x)))
+                else:                                 # a short value beside it, any detail under it
+                    r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], xalign=1))
+                    if detail:
+                        r.set_subtitle(GLib.markup_escape_text(detail))
+                r.set_subtitle_lines(0)
+                r.add_prefix(Gtk.Image(icon_name=icons.get(st, "dialog-warning-symbolic"),
+                                       css_classes=["done-row-icon"] if st is True else []))
+                grp.add(r)
+            if self.done_grp is not None:
+                self.done_box.remove(self.done_grp)
+            if self.done_tips is not None:
+                self.done_box.insert_child_after(grp, self.done_sub)
+            else:
+                self.done_box.append(grp)
+            self.done_grp = grp
+            states = [st for _t, _v, st, _d in self.done_rows]
+            heading = self.stack.get_child_by_name("done").prime_title
+            if any(t == "Setup stopped partway" for t, *_r in self.done_rows):
+                heading.set_text("Setup didn't finish")
+                self.done_sub.set_text("Something went wrong part of the way through. You can run it again any time.")
+            elif "installing" in states:
+                heading.set_text("Setting things up…")
+                self.done_sub.set_text("Prime is still installing what you picked, in its own window. "
+                                       "You can start using your computer meanwhile.")
+            elif False in states:
+                heading.set_text("A few things need a look")
+                self.done_sub.set_text("Everything else is set up. Each line with a warning says what to do — "
+                                       "or ask Prime.")
+            else:
+                heading.set_text("You're all set")
+                self.done_sub.set_text("Here's what Prime set up. You can change any of it later — or just ask Prime.")
+
+        def land_installs(self, results, window_closed=False):
+            """results: {pack: True/False} from the install window. Rows still installing when its
+            window has closed didn't get installed."""
+            out = []
+            for title, value, st, detail in self.done_rows:
+                pack = title[:-5].lower() if title.endswith(" pack") else ""
+                if st == "installing" and pack in results:
+                    st, value, detail = (True, "On", "") if results[pack] else \
+                        (False, "Couldn't install it. Try again in Settings › Apps", "")
+                elif st == "installing" and window_closed:
+                    st, value, detail = False, "Not installed — its window closed first. Add it in Settings › Apps", ""
+                out.append((title, value, st, detail))
+            self.done_rows = out
+            self.render_done()
+
+        def poll_installs(self):
+            results = {}
+            try:
+                with open(INSTALLS, encoding="utf-8") as f:
+                    for line in f:
+                        word, _, pack = line.strip().partition(" ")
+                        if word in ("ok", "fail") and pack:
+                            results[pack] = word == "ok"
+            except OSError:
+                pass
+            closed = bool(PANEL) and PANEL[0].poll() is not None
+            self.land_installs(results, window_closed=closed)
+            return any(st == "installing" for _t, _v, st, _d in self.done_rows)
 
         # ── navigation
         def go(self, step, skip=False):
@@ -742,11 +809,13 @@ def gui(screenshots=None):
                     a.pop(key, None)
             if not self.apply_updates:
                 a.pop("updates", None)
-            if not getattr(self, "apply_autonomy", True):
+            keep = not getattr(self, "apply_autonomy", True) or not a.get("autonomy")
+            if keep:                                     # skipped, or nothing picked: it stays as it is
                 a.pop("autonomy", None)
-                a["autonomy_kept"] = self.autonomy_now
 
             def work():
+                if keep:                                 # read now, not when Welcome opened
+                    a["autonomy_kept"] = current_autonomy()
                 try:
                     rows = apply_answers(a)
                 except Exception:
@@ -760,7 +829,7 @@ def gui(screenshots=None):
             i = self.pages.index(cur)
             last = cur == "done"
             self.back.set_visible(0 < i and not last)
-            self.skip.set_visible(cur not in ("welcome", "done"))
+            self.skip.set_visible(cur not in ("welcome", "done", "privacy"))   # privacy only informs: Continue
             self.next.set_label("_Get started" if last else ("_Finish" if cur == "autonomy" else "_Continue"))
             self.next.set_sensitive(not last or self.finished)
             self.progress.set_label("" if last else f"Step {i + 1} of {len(self.pages) - 1}")
@@ -792,7 +861,7 @@ def gui(screenshots=None):
             win.stack.set_visible_child_name(names[idx])
             if names[idx] == "done" and not win.finished:
                 win.fill_done([("Accent colour", "Sapphire", True), ("Updates", "Automatic (recommended)", True),
-                               ("Gaming pack", "installing in a window (asks for your password)", True)])
+                               ("Gaming pack", "On", True)])
             win.update_nav()
 
             tries = [0]
@@ -849,8 +918,8 @@ def main(argv):
         except (FileNotFoundError, json.JSONDecodeError) as e:
             print(f"Error: could not read {argv[1]}: {e}", file=sys.stderr)
             return 1
-        for title, value, ok in apply_answers(a, interactive=False):
-            print(f"{'✓' if ok else '!'} {title}: {value}")
+        for title, value, ok, *detail in apply_answers(a, interactive=False):
+            print(f"{'✓' if ok is True else '!'} {title}: {' '.join(x for x in [value, *detail] if x)}")
         return 0
     if argv and argv[0] == "--first-run" and os.path.exists(MARKER):
         return 0

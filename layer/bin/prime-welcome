@@ -47,15 +47,15 @@ USES = [  # id, pack, title, what it brings, icon
     ("coding", "coding", "Coding", "A code editor, git and tools for programming", "utilities-terminal-symbolic"),
     ("creating", "creator", "Creating — video, 3D and art", "Video editing, 3D, drawing and screen recording apps", "applications-graphics-symbolic"),
     ("studying", "student", "Studying", "Notes, PDFs, citations and Prime Tutor, who teaches step by step", "accessories-dictionary-symbolic"),
-    ("everyday", "", "Just everyday stuff", "Web, email, photos, music — that's all ready already", "user-home-symbolic"),
+    ("everyday", "", "Everyday use", "Web, email, photos and music. Anything missing is one click away in the App Store", "user-home-symbolic"),
 ]
 UPDATES = [("automatic", "Automatic (recommended)",
             "Prime checks nightly and takes a safety snapshot before installing system updates. You choose when to restart."),
            ("ask", "Ask me first", "Prime tells you when updates are ready; you choose when."),
            ("off", "Off", "Nothing happens unless you start it (Settings → Updates). Not recommended.")]
-AUTONOMY = [("suggest", "Ask me first", "Prime tells you what it would change and waits for your yes. Every time."),
-            ("auto-user", "Handle the small stuff", "Prime changes looks and settings by itself and tells you. Installs and updates still ask."),
-            ("auto-all", "Just do it", "Prime does what you ask without checking first and tells you after.")]
+AUTONOMY = [("suggest", "Always ask", "Prime shows you what it would change and waits for your yes. Every time."),
+            ("auto-user", "Everyday changes", "Prime changes looks and settings by itself and tells you. Installs and updates still ask."),
+            ("auto-all", "Everything I ask", "Prime does what you ask without checking first, and tells you after.")]
 ALWAYS_ASK = "Restoring old settings and anything with passwords always ask. Prime can never give itself more permission — only you can, here."
 
 
@@ -108,11 +108,9 @@ def encryption_advice() -> list:
                      "Without encryption, anyone who takes the disk out can read it."))
     else:
         rows.append(("On a desktop at home", "It matters less, so it's fine to keep it as it is."))
-    rows += [("Now is the cheapest time", "Encryption can only be chosen when installing. Right after setup there's "
-              "nothing to lose; later you'd copy your files somewhere first."),
-             ("How", "Start the computer from the install USB again. In the installer's disk step, tick "
-              "\u201cEncrypt system\u201d and choose a password you won't forget — without it nobody, not even you, "
-              "can read the files. Then add Prime again the same way.")]
+    rows += [("Turning it on later", "Encryption is chosen when the system is installed, so it means installing "
+              "again with \u201cEncrypt system\u201d ticked. Back up your files first. Settings → Privacy & Security "
+              "explains it whenever you're ready.")]
     return rows
 
 
@@ -240,15 +238,16 @@ def apply_answers(a, log=print, interactive=True):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if a.get("accent"):
         ok, msg = settings("run", "set_accent", json.dumps({"color": a["accent"]}))
-        rows.append(("Accent colour", a.get("accent_name") or "#" + a["accent"], ok))
+        name = a.get("accent_name") or dict((h, n) for n, h in ACCENTS).get(a["accent"].lower(), "Custom colour")
+        rows.append(("Accent colour", name, ok))
     if a.get("wallpaper"):
         ok, msg = settings("run", "set_wallpaper", json.dumps({"name": os.path.basename(a["wallpaper"])}))
         rows.append(("Wallpaper", os.path.splitext(os.path.basename(a["wallpaper"]))[0].replace("prime-", "").title(), ok))
     write_identity(a)
-    rows.append(("About you", f"saved for {(a.get('name') or default_name() or 'you')}", True))
+    rows.append(("Name", (a.get("name") or default_name() or "you"), True))
     if a.get("autonomy"):
         ok, _ = settings("autonomy", a["autonomy"], json_out=False)
-        rows.append(("Prime may", dict((k, t) for k, t, _ in AUTONOMY)[a["autonomy"]], ok))
+        rows.append(("Assistant permissions", dict((k, t) for k, t, _ in AUTONOMY)[a["autonomy"]], ok))
     if a.get("updates"):
         ok, msg = settings("run", "set_update_policy", json.dumps({"policy": a["updates"]}))
         title = dict((k, t) for k, t, _ in UPDATES)[a["updates"]]
@@ -274,12 +273,12 @@ def apply_answers(a, log=print, interactive=True):
                           "--", "bash", "-c", script],
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for p in loud:
-            rows.append((f"{p.title()} pack", "installing in a window (asks for your password)", True))
+            rows.append((f"{p.title()} pack", "installing in its own window — it asks for your password", None))
     elif loud:
         for p in loud:
             rows.append((f"{p.title()} pack", f"run: prime-addon enable {p}", False))
     for p in later:
-        rows.append((f"{p.title()} pack", "coming soon — Prime remembers you picked it", True))
+        rows.append((f"{p.title()} pack", "coming soon — Prime remembers you picked it", None))
     os.makedirs(CFG, exist_ok=True)
     with open(MARKER, "w") as f:
         f.write(_dt.datetime.now().isoformat(timespec="seconds") + "\n")
@@ -320,7 +319,7 @@ def gui(screenshots=None):
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk
+    from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
     CSS = """
     window.prime-welcome { font-size: 1.1rem; }
@@ -425,6 +424,7 @@ def gui(screenshots=None):
             box.append(body)
             clamp = Adw.Clamp(maximum_size=720, child=box)
             sc = Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+            sc.prime_title = t
             return sc
 
         def keycaps(self, *keys):
@@ -448,11 +448,9 @@ def gui(screenshots=None):
                                           activates_default=True)
             grp.add(self.name_row)
             body.append(grp)
-            keys = Adw.PreferencesGroup(title="Three keys are all you need",
+            keys = Adw.PreferencesGroup(title="One shortcut to remember",
                                         description="Super is the key with the Windows logo on it.")
-            for caps, title, sub in [(("Super", "X"), "Start menu", "or click the P at the top left — your apps, files, settings, power"),
-                                     (("Super", "Space"), "Find anything", "apps, files, maths, the web — just type"),
-                                     (("Super", "/"), "Every shortcut", "a searchable list of all the keys")]:
+            for caps, title, sub in [(("Super", "Space"), "Find anything", "Apps, files, settings and answers — just type")]:
                 row = Adw.ActionRow(title=title, subtitle=sub)
                 row.add_suffix(self.keycaps(*caps))
                 keys.add(row)
@@ -463,7 +461,7 @@ def gui(screenshots=None):
             acc.add(self.large)
             body.append(acc)
             return "welcome", self.page("Welcome to Prime Linux",
-                                        "Hi — I'm Prime. Let's make this computer yours. It takes about two minutes, "
+                                        "Let's make this computer yours. It takes about two minutes, "
                                         "and you can skip anything.", body, icon="prime-linux")
 
         def on_large(self, row, *_):
@@ -479,7 +477,7 @@ def gui(screenshots=None):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
             # live preview: the wallpaper with a mock bar and window in the accent
             self.prev_pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
-            self.prev_pic.set_size_request(-1, 220)
+            self.prev_pic.set_size_request(-1, 170)
             ov = Gtk.Overlay(child=self.prev_pic, css_classes=["preview"], overflow=Gtk.Overflow.HIDDEN)
             mock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             mb = Gtk.Box(spacing=8, css_classes=["mock-bar"], valign=Gtk.Align.START)
@@ -489,7 +487,7 @@ def gui(screenshots=None):
             mb.append(Gtk.Label(label="12:00", css_classes=["caption"]))
             mock.append(mb)
             win = Gtk.Box(css_classes=["mock-window"], vexpand=True)
-            win.append(Gtk.Label(label="Your windows get this colour", hexpand=True, css_classes=["caption"]))
+            win.append(Gtk.Box(hexpand=True))
             mock.append(win)
             ov.add_overlay(mock)
             body.append(ov)
@@ -515,7 +513,8 @@ def gui(screenshots=None):
             wf = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, min_children_per_line=4,
                              column_spacing=10, row_spacing=10, homogeneous=True)
             group = None
-            for path in wallpapers():
+            cur = os.path.realpath(self.a["wallpaper"])
+            for path in sorted(wallpapers(), key=lambda p: os.path.realpath(p) != cur):   # the one in use first
                 pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
                 pic.set_size_request(150, 90)
                 try:
@@ -601,14 +600,14 @@ def gui(screenshots=None):
         def p_privacy(self):
             grp = Adw.PreferencesGroup()
             for title, words in self.advice:
-                r = Adw.ActionRow(title=title, subtitle=words)
+                r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(words))
                 r.set_subtitle_lines(0)
                 grp.add(r)
             laptop = is_laptop()
             return "privacy", self.page("Keep your files safe if this laptop is lost" if laptop
                                         else "Your disk isn't encrypted",
-                                        "Nothing to do now if you'd rather not — Continue keeps things as they are. "
-                                        "Settings → Privacy & Security says this again any time.",
+                                        "Someone with this computer in their hands could read your files. "
+                                        "Nothing changes now — Continue keeps things as they are.",
                                         grp, icon="security-high-symbolic")
 
         def p_autonomy(self):
@@ -630,9 +629,9 @@ def gui(screenshots=None):
             self.auto_note = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
             body.append(self.auto_note)
             self.on_scale(self.scale)
-            return "autonomy", self.page("How much may Prime do on its own?",
-                                         "When you ask Prime to change something. Every change can be undone, and "
-                                         "Prime keeps a list of everything it did.", body)
+            return "autonomy", self.page("When you ask Prime to change something",
+                                         "How much may it do without checking with you? Every change can be undone, "
+                                         "and Prime keeps a list of everything it did.", body)
 
         def on_scale(self, scale):
             i = int(round(scale.get_value()))
@@ -656,21 +655,21 @@ def gui(screenshots=None):
             self.done_sub.set_text("Here's what Prime set up. You can change any of it later — or just ask Prime.")
             grp = Adw.PreferencesGroup()
             for title, value, ok in rows:
-                r = Adw.ActionRow(title=title, subtitle=value)
-                r.add_prefix(Gtk.Image(icon_name="object-select-symbolic" if ok else "dialog-warning-symbolic",
-                                       css_classes=["done-row-icon"] if ok else []))
+                r = Adw.ActionRow(title=title)
+                r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END,
+                                       max_width_chars=34, xalign=1))
+                icon = {True: "object-select-symbolic", None: "emblem-synchronizing-symbolic"}.get(ok, "dialog-warning-symbolic")
+                r.add_prefix(Gtk.Image(icon_name=icon, css_classes=["done-row-icon"] if ok else []))
                 grp.add(r)
             self.done_box.append(grp)
-            tips = Adw.PreferencesGroup(title="Good to know")
-            tip_rows = [(("Super", "X"), "Start menu — or click the P at the top left"),
-                        (("Super", "Space"), "Find anything"),
-                        (("Super", "Alt", "Space"), "Settings, style, updates — and \"Set up my computer again\""),
-                        (("Super", "/"), "Every shortcut"),
-                        (("Right-click",), "Anything on the bar for its options")]
-            for caps, text in tip_rows:
-                r = Adw.ActionRow(title=text)
-                r.add_suffix(self.keycaps(*caps))
-                tips.add(r)
+            if any(ok is False for *_r, ok in rows):
+                self.stack.get_child_by_name("done").prime_title.set_text("A few things need a look")
+                self.done_sub.set_text("Everything else is set up. Each line with a warning says what to do — "
+                                       "or ask Prime.")
+            tips = Adw.PreferencesGroup()
+            r = Adw.ActionRow(title="Every shortcut", subtitle="Start menu: Super+X, or click the P at the top left")
+            r.add_suffix(self.keycaps("Super", "/"))
+            tips.add(r)
             self.done_box.append(tips)
             self.finished = True
             self.update_nav()
@@ -692,8 +691,8 @@ def gui(screenshots=None):
                 self.apply_updates = not skip
             if step > 0 and skip and cur == "uses":
                 self.a["uses"] = []
-            if step > 0 and skip and cur == "autonomy":
-                self.a["autonomy"] = "suggest"
+            if step > 0 and cur == "autonomy":
+                self.apply_autonomy = not skip              # skipped: whatever was chosen before stays
             if cur == "done" and step > 0:
                 return self.close()
             j = max(0, min(len(self.pages) - 1, i + step))
@@ -711,6 +710,8 @@ def gui(screenshots=None):
                     a.pop(key, None)
             if not self.apply_updates:
                 a.pop("updates", None)
+            if not getattr(self, "apply_autonomy", True):
+                a.pop("autonomy", None)
 
             def work():
                 try:
@@ -726,7 +727,7 @@ def gui(screenshots=None):
             last = cur == "done"
             self.back.set_visible(0 < i and not last)
             self.skip.set_visible(cur not in ("welcome", "done"))
-            self.next.set_label("_Start using my computer" if last else ("_Finish" if cur == "autonomy" else "_Continue"))
+            self.next.set_label("_Get started" if last else ("_Finish" if cur == "autonomy" else "_Continue"))
             self.next.set_sensitive(not last or self.finished)
             self.progress.set_label("" if last else f"Step {i + 1} of {len(self.pages) - 1}")
             self.set_default_widget(self.next)

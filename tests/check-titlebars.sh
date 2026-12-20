@@ -6,7 +6,7 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"; fail=0
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
-export XDG_RUNTIME_DIR="$T/run" XDG_STATE_HOME="$T/state"
+export XDG_RUNTIME_DIR="$T/run" XDG_STATE_HOME="$T/state" XDG_CONFIG_HOME="$T/home/.config"
 mkdir -p "$XDG_RUNTIME_DIR"
 F="$T/bin"; mkdir -p "$F" "$T/home"
 cat > "$F/hyprpm" <<EOF
@@ -28,11 +28,14 @@ tb() { rm -f "$T/calls" "$T/notes" "$T/loaded"; HOME="$T/home" HYPRLAND_INSTANCE
 
 touch "$T/enabled"; tb
 ck "built and loading: login just loads them (nothing rebuilt)" "! grep -q '^update' '$T/calls' && [ -e '$T/loaded' ] && [ ! -s '$T/notes' ]"
+mkdir -p "$T/home/.config/prime"; touch "$T/home/.config/prime/welcome-done"
 touch "$T/stale"; tb
 ck "after a Hyprland update the old build doesn't load: rebuilt at login" "grep -q '^update' '$T/calls' && [ -e '$T/loaded' ]"
-ck "… and it says why, in words"                                  "grep -q 'Hyprland was updated' '$T/notes' && grep -q 'Window title bars are ready' '$T/notes'"
-rm -f "$T/enabled" "$T/added" "$T/stale"; tb
+ck "… and it says why, in words, once; success is silent"         "grep -q 'Hyprland was updated' '$T/notes' && [ \"\$(wc -l < '$T/notes')\" = 1 ]"
+ck "hyprpm is never asked to post its own notices"                "! grep -q 'reload -n' '$T/calls'"
+rm -f "$T/home/.config/prime/welcome-done" "$T/enabled" "$T/added" "$T/stale"; tb
 ck "first login: added, enabled, loaded"                          "grep -q '^add' '$T/calls' && grep -q '^enable hyprbars' '$T/calls' && [ -e '$T/loaded' ]"
+ck "… with Welcome still open: no notices about it at all"        "[ ! -s '$T/notes' ]"
 missing_manager() (
     command() { if [ "$*" = "-v hyprpm" ]; then return 1; fi; builtin command "$@"; }
     export -f command

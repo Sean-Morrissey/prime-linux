@@ -15,6 +15,13 @@ from gi.repository import Adw, Gtk, GLib
 repo, out, phase = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 out.mkdir(parents=True, exist_ok=True)
 results = []
+typed = set()   # every test password typed; never printed or saved
+
+
+def redact(text):
+    for p in typed:
+        text = text.replace(p, "•••")
+    return text
 
 
 def sh(*a):
@@ -35,6 +42,7 @@ def polkit(mode):
 
 def signs_in(name, password):
     """Sign in through PAM with su, typing the password into a terminal like a person."""
+    typed.add(password)
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp("su", ["su", "-", name, "-c", "echo SIGNED-IN-OK"])
@@ -85,12 +93,12 @@ def item(name):
         t = time.monotonic()
         try:
             detail = fn() or ""
-            results.append({"item": name, "result": "PASS", "detail": detail, "seconds": round(time.monotonic() - t, 1)})
+            results.append({"item": name, "result": "PASS", "detail": redact(detail), "seconds": round(time.monotonic() - t, 1)})
         except Exception as e:
             traceback.print_exc()
-            results.append({"item": name, "result": "FAIL", "detail": f"{type(e).__name__}: {e}"[:300],
+            results.append({"item": name, "result": "FAIL", "detail": redact(f"{type(e).__name__}: {e}")[:300],
                             "seconds": round(time.monotonic() - t, 1)})
-        print(results[-1], flush=True)
+        print(f"{results[-1]['result']}  {name}", flush=True)
         polkit("yes")
         for w in Gtk.Window.list_toplevels():
             if w.get_visible() and w.get_title() not in ("", None, "Settings") and w.get_transient_for() is not None:
@@ -152,6 +160,7 @@ def audit(win):
         d = form("Add someone")
         d.rows["real"].set_text(real)
         d.rows["name"].set_text(name)
+        typed.add(password)
         d.rows["password"].set_text(password)
         d.rows["again"].set_text(password)
         d.admin.set_active(as_admin)

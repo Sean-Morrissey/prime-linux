@@ -514,12 +514,83 @@ def cpu_info() -> dict:
             if t.isdigit():
                 temp = f"{int(t) // 1000} °C"
                 break
-    return {"model": model or "unknown", "cores": cores, "busy": busy,
+    return {"model": cpu_name(model) if model else "unknown", "cores": cores, "busy": busy,
             "speed": f"{int(freq) / 1e6:.1f} GHz" if freq.isdigit() else "", "temp": temp}
 
 
+def cpu_name(raw: str) -> str:
+    """The processor as it's sold: 'AMD Ryzen 5 7500X3D 6-Core Processor' → 'AMD Ryzen 5 7500X3D',
+    'Intel(R) Core(TM) i7-1165G7 @ 2.80GHz' → 'Intel Core i7-1165G7'."""
+    n = re.sub(r"\((R|TM|tm|r)\)", "", raw or "")
+    n = re.sub(r"\s+@\s*[\d.]+\s*[GM]Hz", "", n)
+    n = re.sub(r"\s+(\d+|Dual|Quad|Six|Eight|Twelve|Sixteen)-Core( Processor)?", "", n, flags=re.I)
+    if re.search(r"qemu|virtual", n, re.I):
+        return "Virtual processor"
+    n = re.sub(r"\s+(with|w/) Radeon.*$", "", n)
+    n = re.sub(r"\s+(CPU|Processor)\b", "", n)
+    n = re.sub(r"^\s*\d+(th|st|nd|rd) Gen\s+", "", n)
+    return re.sub(r"\s+", " ", n).strip() or (raw or "").strip()
+
+
+def gpu_name(raw: str) -> str:
+    """The card as it's sold, not as lspci spells it:
+    'Advanced Micro Devices, Inc. [AMD/ATI] Navi 44 [Radeon RX 9050 / 9060 XT]' → 'AMD Radeon RX 9050 / 9060 XT'."""
+    t = (raw or "").strip()
+    if re.search(r"virtio|vmware|qxl|bochs|cirrus|qemu|red hat|virtualbox|hyper-v", t, re.I):
+        return "Virtual graphics"
+    vendor = ("AMD" if re.search(r"Advanced Micro Devices|\bAMD\b|\bATI\b", t)
+              else "NVIDIA" if re.search(r"nvidia", t, re.I)
+              else "Intel" if re.search(r"\bIntel\b", t) else "")
+    brackets = [b for b in re.findall(r"\[([^\]]+)\]", t) if b not in ("AMD/ATI", "AMD", "ATI")]
+    if brackets:
+        name = brackets[-1].strip()
+    elif vendor in ("NVIDIA", "Intel"):
+        name = re.sub(r"^(NVIDIA Corporation|Intel Corporation)\s*", "", t)
+        name = re.sub(r"^Device [0-9a-f]{4}$", "graphics", name)
+    else:
+        name = "graphics" if vendor else t
+    if vendor and not name.lower().startswith(vendor.lower()):
+        name = f"{vendor} {name}"
+    return name
+
+
+VENDORS = (("Micro-Star", "MSI"), ("ASUSTeK", "ASUS"), ("Gigabyte", "Gigabyte"), ("ASRock", "ASRock"),
+           ("Dell", "Dell"), ("LENOVO", "Lenovo"), ("Hewlett", "HP"), ("HP", "HP"), ("Framework", "Framework"),
+           ("Acer", "Acer"), ("Samsung", "Samsung"), ("Microsoft", "Microsoft"), ("Apple", "Apple"),
+           ("System76", "System76"), ("TUXEDO", "TUXEDO"), ("Valve", "Valve"), ("Razer", "Razer"))
+NOT_A_NAME = re.compile(r"^(System Product Name|To Be Filled.*|Default string|O\.E\.M\..*|Not Applicable|"
+                        r"None|Type1ProductConfigId|MS-[0-9A-Z]{4}|\d+(\.\d+)*|)$", re.I)
+
+
+def computer_name(dmi="/sys/devices/virtual/dmi/id") -> str:
+    """What the computer is called on its box: 'Lenovo ThinkPad T14 Gen 3', 'MSI PRO B850M-VC WIFI6E'."""
+    f = lambda n: read(os.path.join(dmi, n)).strip()
+    vendor, product, version, board = f("sys_vendor"), f("product_name"), f("product_version"), f("board_name")
+    if re.search(r"qemu|kvm|vmware|virtualbox|bochs|innotek|standard pc", f"{vendor} {product}", re.I):
+        return "Virtual machine"
+    short = next((nice for key, nice in VENDORS if key.lower() in vendor.lower()), vendor.split(",")[0].strip())
+    if short == "Lenovo" and version and not NOT_A_NAME.match(version):
+        product = version                       # Lenovo puts "ThinkPad T14 Gen 3" here, a part number in the name
+    if NOT_A_NAME.match(product):
+        product = re.sub(r"\s*\([^)]*\)\s*$", "", board)
+        board_vendor = f("board_vendor")
+        short = next((nice for key, nice in VENDORS if key.lower() in board_vendor.lower()), short)
+    if NOT_A_NAME.match(product):
+        return short or "This computer"
+    return product if not short or product.lower().startswith(short.lower()) else f"{short} {product}"
+
+
+def memory_size(kib: int) -> str:
+    """Memory as it's sold: the kernel's 30.5 GiB is a "32 GB" computer."""
+    gib = kib / 1048576
+    for size in (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024):
+        if gib <= size:
+            return f"{size} GB"
+    return f"{round(gib)} GB"
+
+
 def gpus() -> list:
-    """[(name, driver)] for each graphics card."""
+    """[(name, driver)] for each graphics card, named the way it's sold."""
     out = []
     text = sh("lspci", "-k") if has("lspci") else ""
     blocks = re.split(r"\n(?=\S)", text)
@@ -529,7 +600,7 @@ def gpus() -> list:
             name = re.sub(r"^\S+\s+[^:]+:\s*", "", first)
             name = re.sub(r"\s*\(rev [0-9a-f]+\)$", "", name)
             m = re.search(r"Kernel driver in use:\s*(\S+)", b)
-            out.append((name, m.group(1) if m else ""))
+            out.append((gpu_name(name), m.group(1) if m else ""))
     return out
 
 
@@ -1450,7 +1521,8 @@ ROW_TARGETS = {
             "Workspaces": ("desktops", "workspace dots"), "Now playing": ("media controls", "music controls"),
             "Processor, memory and graphics use": ("cpu", "memory", "ram", "gpu", "system monitor", "stats"),
             "Restart the bar": ("bar missing", "bar gone", "bar froze", "reload bar")},
-    "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
+    "dock": {"Hide the dock until you need it": ("taskbar", "autohide", "show the dock"), "Position on screen": ("dock position",),
+             "Size": ("dock size", "icon size")},
     "security": {"Firewall": (), "Remote sign-in": ("ssh", "remote login", "remote access"), "Recommended protection": ("protection", "apply"),
                  "Safety check": ("permissions", "encryption", "updates", "aur"), "Get a file back": ("file history",)},
     "storage": {"Back up now": ("backup", "back up", "time machine", "backup now"),
@@ -1562,17 +1634,17 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         background: linear-gradient(135deg, alpha(@accent_bg_color, 0.24), alpha(@accent_bg_color, 0.06));
         box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.18);
     }
-    .settings-hero.ok { background: linear-gradient(135deg, alpha(@success_color, 0.22), alpha(@success_color, 0.05));
+    .settings-hero.tone-ok { background: linear-gradient(135deg, alpha(@success_color, 0.22), alpha(@success_color, 0.05));
                         box-shadow: inset 0 0 0 1px alpha(@success_color, 0.2); }
-    .settings-hero.warn { background: linear-gradient(135deg, alpha(@warning_color, 0.22), alpha(@warning_color, 0.05));
+    .settings-hero.tone-warn { background: linear-gradient(135deg, alpha(@warning_color, 0.22), alpha(@warning_color, 0.05));
                           box-shadow: inset 0 0 0 1px alpha(@warning_color, 0.2); }
-    .settings-hero.bad { background: linear-gradient(135deg, alpha(@error_color, 0.22), alpha(@error_color, 0.05));
+    .settings-hero.tone-bad { background: linear-gradient(135deg, alpha(@error_color, 0.22), alpha(@error_color, 0.05));
                          box-shadow: inset 0 0 0 1px alpha(@error_color, 0.2); }
     .settings-hero-title { font-size: 1.45em; font-weight: 700; }
     .settings-hero-icon { padding: 12px; border-radius: 16px; color: @accent_color; background: alpha(@accent_bg_color, 0.2); }
-    .settings-hero.ok .settings-hero-icon { color: @success_color; background: alpha(@success_color, 0.18); }
-    .settings-hero.warn .settings-hero-icon { color: @warning_color; background: alpha(@warning_color, 0.18); }
-    .settings-hero.bad .settings-hero-icon { color: @error_color; background: alpha(@error_color, 0.18); }
+    .settings-hero.tone-ok .settings-hero-icon { color: @success_color; background: alpha(@success_color, 0.18); }
+    .settings-hero.tone-warn .settings-hero-icon { color: @warning_color; background: alpha(@warning_color, 0.18); }
+    .settings-hero.tone-bad .settings-hero-icon { color: @error_color; background: alpha(@error_color, 0.18); }
     .settings-status-ok { color: @success_color; }
     .settings-status-warn { color: @warning_color; }
     .settings-status-bad { color: @error_color; }
@@ -1842,7 +1914,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g = Adw.PreferencesGroup()
         box = Gtk.Box(spacing=16)
         box.add_css_class("settings-hero")
-        box.add_css_class(tone)
+        box.add_css_class(f"tone-{tone}")
         if image is not None:
             pic = image
         else:
@@ -3482,12 +3554,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             frame.add_css_class("settings-tile-visual")
             frame.set_size_request(width, height)
             if callable(visual):
-                da = Gtk.DrawingArea(content_width=width, content_height=height, hexpand=True, vexpand=True)
+                # no expand flags: they travel up to the page, which then stretches the tiles to fill a short page
+                da = Gtk.DrawingArea(content_width=width, content_height=height)
                 da.set_draw_func(lambda _a, cr, w, h, f=visual: f(cr, w, h))
                 frame.append(da)
             else:
-                frame.append(Gtk.Picture(paintable=visual, content_fit=Gtk.ContentFit.COVER, can_shrink=True,
-                                         hexpand=True, vexpand=True))
+                pic = Gtk.Picture(paintable=visual, content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+                pic.set_size_request(width, height)
+                frame.append(pic)
             box.append(frame)
             if label:
                 lab = Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
@@ -4050,20 +4124,67 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         d.present()
         return d
 
+    DOCK_DOTS = ((.36, .62, .98), (.98, .55, .32), (.36, .80, .55), (.85, .42, .82), (.98, .80, .30))
+
+    def draw_dock(edge, icon, accent_hex):
+        """A desktop with the dock on one edge; icon is the app-icon size in the picture."""
+        acc = rgb(accent_hex)
+
+        def draw(cr, w, h):
+            import cairo
+            grad = cairo.LinearGradient(0, 0, w * .4, h)
+            grad.add_color_stop_rgb(0, .20, .30, .50); grad.add_color_stop_rgb(1, .07, .10, .19)
+            cr.rectangle(0, 0, w, h); cr.set_source(grad); cr.fill()
+            cr.rectangle(0, 0, w, 6); cr.set_source_rgba(.04, .05, .08, .7); cr.fill()
+            # a window, kept clear of the dock
+            wx, wy, ww, wh = w * .22, h * .2, w * .56, h * .5
+            if edge == "left":
+                wx += w * .06
+            elif edge == "right":
+                wx -= w * .06
+            rounded(cr, wx, wy, ww, wh, 5); cr.set_source_rgba(.9, .92, .95, .9); cr.fill()
+            rounded(cr, wx, wy, ww, 7, 5); cr.set_source_rgb(*acc); cr.fill()
+            n, pad, gap = 4, icon * .45, icon * .45
+            long = n * icon + (n - 1) * gap + 2 * pad
+            short = icon + 2 * pad
+            if edge == "bottom":
+                x, y, dw, dh = (w - long) / 2, h - short - 5, long, short
+            else:
+                x, y, dw, dh = (5 if edge == "left" else w - short - 5), (h - long) / 2 + 3, short, long
+            rounded(cr, x, y, dw, dh, min(dw, dh) * .32); cr.set_source_rgba(1, 1, 1, .22); cr.fill_preserve()
+            cr.set_source_rgba(1, 1, 1, .28); cr.set_line_width(1); cr.stroke()
+            for i in range(n):
+                ix = x + pad + (i * (icon + gap) if edge == "bottom" else 0)
+                iy = y + pad + (0 if edge == "bottom" else i * (icon + gap))
+                rounded(cr, ix, iy, icon, icon, icon * .28); cr.set_source_rgb(*DOCK_DOTS[i]); cr.fill()
+        return draw
+
     def p_dock(win):
         page = Adw.PreferencesPage()
         st = managed()
         normal = has("nwg-dock-hyprland")
-        g = group(page, "Dock", "Right-click an app to pin or unpin it." if normal else
+        accent_hex = (studio_state().get("accent") or "60a5fa") if normal else "60a5fa"
+        g = group(page, "Dock", "Your pinned and open apps. Right-click an app in the dock to pin or unpin it." if normal else
                   "The compact sidebar is active. It shows open apps on the left.")
-        choice(win, g, "Show the dock", "Move the pointer to the screen edge to reveal a hidden dock.",
-               [("Hide until needed", "autohide"), ("Always show", "always")],
-               st.get("dock_mode", "autohide"), lambda v: tb("dock_mode", v))
+        switch(win, g, "Hide the dock until you need it", "Move the pointer to the edge of the screen to bring it back",
+               st.get("dock_mode", "autohide") == "autohide",
+               lambda on: toolbox_undoable(win, "Dock hides until needed" if on else "Dock always showing",
+                                           tb("dock_mode", "autohide" if on else "always")))
         if normal:
-            choice(win, g, "Position", "Which edge of the screen", [("Bottom", "bottom"), ("Left", "left"), ("Right", "right")],
-                   st.get("dock_position", "bottom"), lambda v: tb("dock_position", v))
-            choice(win, g, "Size", "How big the app icons are", [("Small", "small"), ("Medium", "medium"), ("Large", "large")],
-                   st.get("dock_size", "medium"), lambda v: tb("dock_size", v))
+            pos_now, size_now = st.get("dock_position", "bottom"), st.get("dock_size", "medium")
+            sizes = {"small": 7, "medium": 9, "large": 12}
+            pos = tile_picker([(v, name, draw_dock(v, sizes.get(size_now, 9), accent_hex))
+                               for name, v in (("Bottom", "bottom"), ("Left", "left"), ("Right", "right"))], pos_now,
+                              lambda v: toolbox_undoable(win, f"Dock on the {v}", tb("dock_position", v))[0]
+                              and (win.refresh() or True), 150, 94)
+            gp = tile_group(page, "Position on screen", "", pos)
+            gp.prime_tiles = pos
+            size = tile_picker([(v, name, draw_dock(pos_now, sizes[v], accent_hex))
+                                for name, v in (("Small", "small"), ("Medium", "medium"), ("Large", "large"))], size_now,
+                               lambda v: toolbox_undoable(win, f"Dock icons: {v}", tb("dock_size", v))[0]
+                               and (win.refresh() or True), 150, 94)
+            gz = tile_group(page, "Size", "How big the app icons are", size)
+            gz.prime_tiles = size
         reset_section_group(win, page, "dock")
         return page
 
@@ -5054,8 +5175,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         page = Adw.PreferencesPage()
         g = group(page, "Graphics cards")
         cards = gpus()
-        for name, drv in cards or [("Graphics", "")]:
-            info(g, name, f"driver: {drv}" if drv else "driver: not reported", "video-display-symbolic")
+        for name, drv in cards:
+            info(g, name, f"Driver: {drv}" if drv else "Driver: not reported", "video-display-symbolic")
+        if not cards:
+            info(g, "Couldn't list the graphics cards", "The pciutils package shows them — Prime installs it"
+                 if not has("lspci") else "None were reported", "dialog-information-symbolic")
         load = sh("prime-gpu-monitor")
         if load:
             try:
@@ -5303,9 +5427,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         for sec in registry():
             if sec.get("id") == "gaming":
                 pack_group(page, sec, "Games and tools", skip=("game.perf", "game.hud", "game.tips"))
-        g3 = group(page, "Graphics")
-        for name, drv in gpus()[:2]:
-            info(g3, name, f"driver: {drv}" if drv else "")
+        g3 = group(page, "This computer")
+        goto(win, g3, "Graphics", " · ".join(n for n, _ in gpus()[:2]) or "Graphics cards and drivers", "graphics", "Details")
         return page
 
     def p_assistant(win):
@@ -5324,7 +5447,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         ])
 
         g2 = group(page, "What Prime may do on its own")
-        cur = sh("prime-settings", "autonomy").split(" ")[0] if has("prime-settings") else ""
+        # nothing written yet means Prime's default, "Ask me first"; a slow answer must not show "Choose…"
+        cur = (sh("prime-settings", "autonomy", timeout=15).split(":")[0].split(" ")[0] if has("prime-settings") else "") or "suggest"
         choice(win, g2, "Permission", "Destructive changes and passwords always ask, whatever this says",
                AUTONOMY, cur, lambda lv: done(ok("prime-settings", "autonomy", lv), "Saved"))
         opener(g2, "What Prime changed", "Every change, in plain words, and how to undo it",
@@ -6852,19 +6976,34 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     def p_about(win):
         page = Adw.PreferencesPage()
+        os_name = re.search(r'^NAME="?([^"\n]*)', read("/etc/os-release"), re.M)
+        ver = sh("git", "-C", os.path.dirname(LAYER), "describe", "--tags", "--always")
+        m = re.fullmatch(r"v?(.+?)(?:-\d+-g([0-9a-f]+))?", ver or "")
+        if m:           # "v2026.12.1-53-ge96d65d" reads "2026.12.1 (e96d65d)", like any other system's version
+            ver = m.group(1) + (f" ({m.group(2)})" if m.group(2) else "")
+        mark = next((m for m in (os.path.join(CFG, "theme/mark.svg"), os.path.join(LAYER, "branding/mark.svg"))
+                     if os.path.exists(m)), "")
+        pic = None
+        if mark:
+            pic = Gtk.Image.new_from_file(mark)
+            pic.set_pixel_size(76)
+            pic.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
+        hero(page, "computer-symbolic", "Prime",
+             " · ".join(x for x in (f"Version {ver}" if ver else "", os_name.group(1) if os_name else "") if x),
+             "accent", image=pic)
+
         g = group(page, "This computer")
         c = cpu_info()
-        model = " ".join(x for x in (read("/sys/devices/virtual/dmi/id/sys_vendor"),
-                                     read("/sys/devices/virtual/dmi/id/product_name")) if x)
-        info(g, "Computer", model or "—", "computer-symbolic")
-        info(g, "Processor", f"{c['model']} · {c['cores']} cores")
-        info(g, "Graphics", " · ".join(n for n, _ in gpus()) or "—")
+        info(g, "Computer", computer_name(), "computer-symbolic")
+        info(g, "Processor", f"{c['model']} · {c['cores']} threads" if c["cores"] else c["model"], "cpu-symbolic")
+        info(g, "Graphics", " · ".join(n for n, _ in gpus()) or "—", "video-display-symbolic")
         mem = re.search(r"MemTotal:\s*(\d+)", read("/proc/meminfo"))
-        info(g, "Memory", gb(int(mem.group(1)) * 1024) if mem else "—")
-        os_name = re.search(r'^PRETTY_NAME="?([^"\n]*)', read("/etc/os-release"), re.M)
-        info(g, "System", f"Prime on {os_name.group(1) if os_name else 'Linux'}")
-        ver = sh("git", "-C", os.path.dirname(LAYER), "describe", "--tags", "--always")
-        info(g, "Prime version", ver or "—")
+        info(g, "Memory", memory_size(int(mem.group(1))) if mem else "—", "memory-symbolic")
+        d = disks()
+        if d:
+            _, total, free = d[0]
+            info(g, "Storage", f"{gb(total)} · {gb(free)} free", "drive-harddisk-symbolic")
+        info(g, "Computer name", GLib.get_host_name(), "network-workgroup-symbolic")
         g2 = group(page, "Help")
         opener(g2, "Check and fix the desktop", "Repairs what it safely can (Super+H)", ["prime-doctor"], "Check")
         opener(g2, "Get help", "A report to send to whoever helps you — no passwords, no files", ["prime-help"], "Make")

@@ -132,7 +132,7 @@ def audit(win):
     row("Firewall").set_active(False)
     step("firewall off through pkexec: real ufw inactive; remote sign-in now reads 'Any network'; red card",
          lambda: toast("Firewall is off") and not ufw_active() and not row("Firewall").get_active()
-         and picked("Remote sign-in") == "Any network" and hero().has_css_class("bad"))
+         and picked("Remote sign-in") == "Any network" and hero().has_css_class("tone-bad"))
     capture(win, "security-vm-firewall-off")
 
     toasts.clear()

@@ -158,7 +158,7 @@ def audit(win):
     def hero():
         return page().prime_hero
     def tone():
-        return next(t for t in ("ok", "warn", "bad", "accent") if hero().has_css_class(t))
+        return next(t for t in ("ok", "warn", "bad", "accent") if hero().has_css_class(f"tone-{t}"))
     def checks():
         out = []
         for r in rows(groups()["Safety check"]).values():

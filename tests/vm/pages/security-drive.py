@@ -145,16 +145,46 @@ def audit(win):
 
     toasts.clear()
     pick("Remote sign-in", "From my home network")
+    def reaches22(to):                 # "22/tcp", "22", "20:30/tcp", "80,22/tcp", "Anywhere", "OpenSSH"…
+        port, _, proto = to.split(" ")[0].partition("/")
+        if proto not in ("", "tcp"):
+            return False
+        if port in ("Anywhere", "OpenSSH", "22"):
+            return True
+        for p in port.split(","):
+            a, _, b = p.partition(":")
+            if a.isdigit() and int(a) <= 22 <= int(b or a):
+                return True
+        return False
+    def ssh_sources():                 # every source `ufw status` lets reach 22/tcp
+        out = []
+        for l in run("sudo", "ufw", "status").splitlines():
+            cols = [c for c in l.split("  ") if c.strip()]
+            if len(cols) >= 3 and "ALLOW" in cols[1] and reaches22(cols[0].strip()):
+                out.append(cols[2].strip())
+        return out
+    lan = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10", "fd00::/8"}
     def home_only():
         said = toast("Remote sign-in: home network only", 120)
-        st = run("sudo", "ufw", "status")
+        src = ssh_sources()
         parts = {"toast": said, "sshd": sshd("is-active") and sshd("is-enabled"),
-                 "ssh home only": "22/tcp" in st and "192.168.0.0/16" in st
-                 and not any("Anywhere" in l for l in st.splitlines() if l.startswith("22")),
+                 "every home network": lan <= set(src), "nothing else": set(src) <= lan,
                  "sign-in": picked("Remote sign-in") == "From my home network"}
-        seen.append(str(parts))
+        seen.append(str(parts) + " " + str(src))
         return all(parts.values())
-    step("remote sign-in from the home network: sshd started and enabled, port 22 for home networks only", home_only)
+    step("remote sign-in from the home network: sshd started and enabled; real ufw lets port 22 in from "
+         "every home network and from nowhere else", home_only)
+
+    run("sudo", "ufw", "allow", "20:30/tcp")            # a wide rule someone added: reaches 22 from anywhere
+    show()
+    toasts.clear()
+    step("a port range open to every network that covers 22: Settings shows 'Any network', not home only",
+         lambda: picked("Remote sign-in") == "Any network")
+    pick("Remote sign-in", "From my home network")
+    step("and asking for home network only is refused while that rule is there — not reported as done",
+         lambda: toast("Couldn't change remote sign-in", 120))
+    run("sudo", "ufw", "--force", "delete", "allow", "20:30/tcp")
+    show()
 
     toasts.clear()
     pick("Remote sign-in", "Off")

@@ -5825,6 +5825,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         rows = [l.split("\t") for l in sh("prime-security", "status", "--tsv", timeout=20).splitlines() if "\t" in l]
         state = dict(l.split("=", 1) for l in sh("prime-security", "state", timeout=10).splitlines() if "=" in l)
         sec = "/usr/local/lib/prime-linux/prime-security"
+        # The copy that makes changes is installed with the system pieces of an update.
+        # Until those are in, it's the old one: it may not know these commands, or keep
+        # remote sign-in safe the way this page promises. Changes wait for it.
+        probe = os.environ.get("PRIME_SEC_INSTALLED", sec)
+        m = re.search(r"^api=(\d+)$", sh(probe, "version", timeout=5) if os.path.exists(probe) else "", re.M)
+        stale = bool(rows) and not (m and int(m.group(1)) >= 2)
+        later = "Finish installing the update first — Settings › Updates › Update everything"
         bad = sum(r[0] == "bad" for r in rows)
         warn = sum(r[0] == "warn" for r in rows)
         if not rows:
@@ -5841,6 +5848,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                  f"All {len(rows)} checks passed", "ok")
 
         ga = group(page, "Protection")
+        if stale:
+            buttons_row(ga, "Finish installing the update", "Part of the last update isn't installed yet, "
+                        "so these can't be changed until it is", [
+                ("Update", lambda: launch("prime-update"), "suggested")], "software-update-available-symbolic")
         fw = state.get("firewall", "")
         ssh_now = state.get("ssh", "")
         if fw == "firewalld":
@@ -5850,7 +5861,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             switch(win, ga, "Firewall",
                    "On — nothing on the network can connect in unless you allow it" if fw == "on"
                    else "Off — other computers on the network can reach anything you run", fw == "on",
-                   lambda on: (background(
+                   lambda on: (False, later) if stale else (background(
                        win,
                        (lambda: act("pkexec", sec, "apply", timeout=120)) if on
                        else (lambda: act("pkexec", sec, "firewall", "off", timeout=60)),
@@ -5867,10 +5878,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opts = [("Off", "off"), ("From my home network", "lan")]
         if ssh == "everyone":
             opts.append(("Any network", "everyone"))
+        elif ssh == "unknown":                     # the system didn't say: never shown as off
+            opts.append(("Can't tell right now", "unknown"))
 
         def set_ssh(v):
-            if v == "everyone":
+            if v in ("everyone", "unknown"):
                 return False, ""
+            if stale:
+                return False, later
             if v == "lan" and fw != "on":
                 return False, ("Remote sign-in needs the firewall on, to keep it to your home network" if fw != "firewalld"
                                else "firewalld is in charge here — open SSH in its own settings")
@@ -5882,8 +5897,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                opts, ssh, set_ssh)
         buttons_row(ga, "Recommended protection", "Firewall, safe network settings and home-network discovery — "
                     "the way Prime ships. Asks for your password", [
-            ("Apply", lambda: background(win, lambda: act("pkexec", sec, "apply", timeout=300),
-                                         "Recommended protection applied", "Couldn't apply protection"), ""),
+            ("Apply", lambda: win.toast(later) if stale else background(
+                win, lambda: act("pkexec", sec, "apply", timeout=300),
+                "Recommended protection applied", "Couldn't apply protection"), ""),
         ])
 
         g = group(page, "Safety check", "What protects this computer, in plain words")

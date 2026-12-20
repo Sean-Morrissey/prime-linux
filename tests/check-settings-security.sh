@@ -36,9 +36,11 @@ for a in "$@"; do case "$a" in --quiet|-q) q=1 ;; --now) now=1 ;; *) args+=("$a"
 verb="${args[0]}"; units=("${args[@]:1}")
 # like systemd: a list naming a unit that is not installed (openssh 10 ships no sshd.socket) changes nothing at all
 case "$verb" in enable|disable) for u in "${units[@]}"; do [ "$u" = sshd.socket ] && { echo "Unit file $u does not exist." >&2; exit 1; }; done ;; esac
+# like systemd, is-active names a state even for a unit that is not installed; sshd-unknown: no answer about sshd
+case "$verb:${units[0]}" in is-*:sshd.*|disable:sshd.*) [ -e "$S/sshd-unknown" ] && { echo "Failed to connect to bus" >&2; exit 1; } ;; esac
 case "$verb" in
-  is-active)  [ -e "$S/${units[0]}.active" ] ;;
-  is-enabled) [ -e "$S/${units[0]}.enabled" ] && { [ $q = 1 ] || echo enabled; } ;;
+  is-active)  if [ -e "$S/${units[0]}.active" ]; then [ $q = 1 ] || echo active; else [ $q = 1 ] || echo inactive; exit 3; fi ;;
+  is-enabled) if [ -e "$S/${units[0]}.enabled" ]; then [ $q = 1 ] || echo enabled; else [ $q = 1 ] || echo disabled; exit 1; fi ;;
   enable)  for u in "${units[@]}"; do touch "$S/$u.enabled"; [ "${now:-}" ] && touch "$S/$u.active"; done; echo "enable ${units[*]}" >> "$HOME/changes.log" ;;
   disable) for u in "${units[@]}"; do rm -f "$S/$u.enabled"; [ "${now:-}" ] && rm -f "$S/$u.active"; done; echo "disable ${units[*]}" >> "$HOME/changes.log" ;;
   *) exit 0 ;;
@@ -50,7 +52,9 @@ case "$1" in
   enable)  sed -i s/^ENABLED=.*/ENABLED=yes/ "$C" ;;
   disable) sed -i s/^ENABLED=.*/ENABLED=no/ "$C" ;;
   default) ;;
+  status)  grep -q ^ENABLED=yes "$C" && echo "Status: active" || echo "Status: inactive" ;;
   allow)   shift; [ "$1" = from ] && src="$2" && port="$6" && proto="$8" || exit 0
+           grep -qxF "$src" "$HOME/ufw-refuses" 2>/dev/null && { echo "ERROR: could not add $src" >&2; exit 1; }
            grep -q " $proto $port 0.0.0.0/0 any $src in" "$R" || echo "### tuple ### allow $proto $port 0.0.0.0/0 any $src in" >> "$R" ;;
   delete)  sed -i "/ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;
 esac'
@@ -70,6 +74,7 @@ PRIME_TEST_ALLOW_NONROOT=1 exec "$@"'
 
 env -i PATH="$tmp/bin:$PWD/layer/bin:$tmp/usr" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
     PRIME_UFW_DIR="$tmp/ufw" PRIME_UFW_DEFAULTS="$tmp/ufw/defaults" PRIME_SSHD_CONFIG="$tmp/ssh/sshd_config" PRIME_LAYER_BIN="$PWD/layer/bin" \
+    PRIME_SEC_INSTALLED="$PWD/layer/bin/prime-security" PRIME_SEC_LOCK="$tmp/sec.lock" \
     GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 TZ=UTC \
     timeout 240 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1400x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
 import warnings; warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -271,6 +276,96 @@ def audit(win):
     assert picked("Remote sign-in") == "Off"
     defaults.write_text('DEFAULT_INPUT_POLICY="DROP"\n'); show()
     passed("firewall on but letting everything in: the card says so, and remote sign-in is refused, sshd left off")
+    defaults.write_text("# someone emptied it\n"); show()
+    assert tone() == "bad" and any("can't be read" in m for _, m, _ in checks()), checks()
+    pick("Remote sign-in", "From my home network")
+    until_toast("Couldn't change remote sign-in")
+    assert not (sysd / "sshd.service.active").exists()
+    defaults.write_text('DEFAULT_INPUT_POLICY="DROP"\n'); show()
+    passed("firewall settings that can't be read are never taken as safe: said so, remote sign-in refused")
+
+    # ── the helper itself: what Settings can't see ──────────────────────────
+    import subprocess as sp
+    helper = os.path.join(os.environ["PRIME_LAYER_BIN"], "prime-security")
+    cli = dict(os.environ, PRIME_TEST_ALLOW_NONROOT="1")
+    def sec(*a):
+        r = sp.run([helper, *a], env=cli, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+    def ssh_live():
+        return (sysd / "sshd.service.active").exists() or (sysd / "sshd.service.enabled").exists()
+    def reset_ssh():
+        for f in ("sshd.service.active", "sshd.service.enabled", "sshd-unknown"):
+            (sysd / f).unlink(missing_ok=True)
+    rules = ufw / "user.rules"
+    base = rules.read_text()
+    (home / "ufw-refuses").write_text("fd00::/8\n")       # one home network's rule won't go in
+    rc, out = sec("ssh", "on")
+    (home / "ufw-refuses").unlink()
+    assert rc != 0 and not ssh_live() and "home network" in out, out
+    passed("remote sign-in on: if even one home network's rule doesn't go in, it stays off and says why")
+    for wide, what in (("### tuple ### allow tcp 20:30 0.0.0.0/0 any 0.0.0.0/0 in", "a port range"),
+                       ("### tuple ### allow any any 0.0.0.0/0 any 0.0.0.0/0 in", "every port"),
+                       ("### tuple ### allow tcp 80,22 0.0.0.0/0 any ::/0 in", "a list of ports")):
+        rules.write_text(base + wide + "\n")
+        rc, out = sec("ssh", "on")
+        assert rc != 0 and not ssh_live(), (what, out)
+        (sysd / "sshd.service.active").touch()
+        rc, st = sec("state")
+        assert "ssh=everyone" in st, (what, st)
+        reset_ssh()
+        passed(f"a rule opening port 22 to every network through {what} counts as open: remote sign-in refused")
+    rules.write_text(base)
+    assert sec("ssh", "on")[0] == 0 and (sysd / "sshd.service.active").exists()
+    (sysd / "sshd-unknown").touch()                        # systemd stops answering about sshd
+    rc, st = sec("state")
+    assert "ssh=unknown" in st, st
+    rc, out = sec("firewall", "off")
+    assert rc != 0 and fw_on() and "left on" in out, out
+    passed("systemd doesn't answer about remote sign-in: never taken as off — the firewall stays on")
+    show()
+    assert picked("Remote sign-in") == "Can't tell right now", picked("Remote sign-in")
+    assert any("Can't tell whether remote login" in m for _, m, _ in checks()), checks()
+    passed("Settings says it can't tell, instead of showing remote sign-in as off")
+    reset_ssh()
+    assert sec("ssh", "on")[0] == 0
+    import fcntl, threading
+    lk = open(os.environ["PRIME_SEC_LOCK"], "a")
+    fcntl.flock(lk, fcntl.LOCK_EX)                         # another change is running
+    t0 = time.monotonic()
+    threading.Timer(2.0, lambda: fcntl.flock(lk, fcntl.LOCK_UN)).start()
+    rc, out = sec("firewall", "off")
+    waited = time.monotonic() - t0
+    assert rc == 0 and waited >= 1.8 and not fw_on() and not ssh_live(), (rc, waited, out)
+    rc, out = sec("ssh", "on")
+    assert rc != 0 and not ssh_live(), out
+    lk.close()
+    passed("security changes take turns: firewall off waits for a change already running, then SSH can't come back on")
+    assert sec("firewall", "on")[0] == 0 and fw_on()
+    assert sec("version")[1].strip() == "api=2"
+
+    # ── an update whose system pieces aren't installed yet ──────────────────
+    old = home / "old-prime-security"
+    old.write_text('#!/bin/bash\necho "unknown command: $1 (try: prime-security help)" >&2; exit 2\n')
+    old.chmod(0o755)
+    os.environ["PRIME_SEC_INSTALLED"] = str(old)
+    show()
+    fin = row("Finish installing the update")
+    before = log("pkexec.log")
+    row("Firewall").set_active(False)
+    settle(.4)
+    assert any("Finish installing the update first" in t for t in toasts), toasts
+    assert row("Firewall").get_active() and fw_on() and log("pkexec.log") == before
+    pick("Remote sign-in", "From my home network")
+    settle(.4)
+    assert picked("Remote sign-in") == "Off" and log("pkexec.log") == before
+    next(w for w in walk(fin) if isinstance(w, Gtk.Button)).emit("clicked")
+    assert launched[-1] == ["prime-update"], launched[-1]
+    capture(win, "security-finish-update")
+    os.environ["PRIME_SEC_INSTALLED"] = helper
+    show()
+    assert "Finish installing the update" not in rows()
+    passed("the installed helper is from before this update: changes wait, it says to finish the update, "
+           "nothing is asked for, and Update opens it")
 
     # ── firewalld in charge ─────────────────────────────────────────────────
     (sysd / "firewalld.service.active").touch()

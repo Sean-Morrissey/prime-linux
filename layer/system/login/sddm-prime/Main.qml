@@ -220,7 +220,8 @@ Rectangle {
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 Keys.onReturnPressed: password.forceActiveFocus()
                 Keys.onEnterPressed: password.forceActiveFocus()
-                onTextChanged: root.failed = ""
+                // another name is another person: a password typed for the last one never goes with it
+                onTextChanged: { root.failed = ""; password.text = "" }
             }
             Item { width: 40; height: 40 }
         }

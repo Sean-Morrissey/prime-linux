@@ -243,6 +243,20 @@ press(v2, Qt.Key_Return)
 assert s2.calls == [("someone", "pw", 0)], s2.calls
 passed("no accounts listed at all: it starts on the username field")
 
+# ── a password typed, then the name changed: the old password never goes with the new name ─
+v4, s4 = screen([])
+keys(v4, "first.person")
+press(v4, Qt.Key_Tab)
+keys(v4, "their-secret")
+item(v4, "username").forceActiveFocus()
+QTest.qWait(20)
+keys(v4, "x")
+press(v4, Qt.Key_Return)
+assert item(v4, "password").property("text") == "", "the password stayed after the name changed"
+press(v4, Qt.Key_Return)
+assert s4.calls == [("first.personx", "", 0)], s4.calls
+passed("Other account: changing the name after typing a password clears it; the new name is sent with an empty one")
+
 # ── a short screen with many accounts ────────────────────────────────────
 many = [(f"user{i}", f"Person Number {i}") for i in range(12)]
 for size in ((1024, 600), (1280, 720), (1920, 1080)):

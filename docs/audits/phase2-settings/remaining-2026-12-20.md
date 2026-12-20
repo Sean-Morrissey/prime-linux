@@ -116,3 +116,14 @@ proofs installed the new copy into the disposable guest only.
 - Gesture configuration (D44), drag-to-reorder anything: scope cut.
 - Updates: already proven in its own task; re-run here as part of the gate.
 - Seeing it on the real desktop: checklist section N in the backlog.
+
+## Spend (Sean's `/cost`, not estimated)
+
+| Work | Cost | Source |
+|---|---|---|
+| Up to the end of task 15 | $116.01 | Recorded in [bar-2026-12-19.md](bar-2026-12-19.md) |
+| Remaining pages and integration (task 16) | $26.37 | Sean's `/cost`: session total $142.38 less $116.01 |
+| **Running total** | **$142.38** | 4 h 41 min of API time over 18 h 58 min |
+
+By model, for the whole session: Opus 5.5 $116.44, Opus 5 $22.90, Sonnet 4.6 $3.03, Haiku 4.5 $0.00.
+Only Opus 5.5 changed during task 16 (+$26.36); no other model was used.

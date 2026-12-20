@@ -1569,7 +1569,12 @@ def search_text(text):
 
 
 # a setting that can't exist on this computer is replaced by a row saying why; search lands there
-ROW_STANDINS = {"Get a file back": "File History isn't available on this disk"}
+ROW_STANDINS = {"Get a file back": "File History isn't available on this disk",
+                "Mute microphone": "No microphone found", "Microphone level": "No microphone found",
+                "Input level": "No microphone found", "Microphone": "No microphone found",
+                "Volume": "No speakers or headphones found", "Mute": "No speakers or headphones found",
+                "Test output": "No speakers or headphones found", "Play sound through": "No speakers or headphones found",
+                "Output level": "No speakers or headphones found"}
 
 
 def row_target(pid, query):

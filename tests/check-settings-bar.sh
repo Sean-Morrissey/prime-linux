@@ -185,8 +185,8 @@ def audit(win):
     flip("Show seconds", True)
     assert state().get("clock_seconds") == "on" and bar()["clock"]["format"] == "{:%a %b %e   %I:%M:%S %p}"
     assert re.search(r"\d\d:\d\d:\d\d [AP]M$", preview()), preview()
-    first = preview(); settle(1.3)
-    assert preview() != first, "the preview doesn't tick"
+    first = preview()
+    wait(lambda: preview() != first, 4)          # a busy machine can be late by a tick; it must still move
     passed(f"seconds: saved, the bar's format gains :%S, and the preview ticks ({first!r} → {preview()!r})")
     flip("Show the weekday", False)
     assert bar()["clock"]["format"] == "{:%b %e   %I:%M:%S %p}" and not preview()[:3].isalpha() or \

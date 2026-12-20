@@ -88,7 +88,7 @@ firewall_status() {
     [ -n "$port" ] || continue
     if is_lan "$src"; then lan=$((lan+1)); else open+=("$port/$proto"); fi
   done < <(ufw_rules)
-  [ "$lan" -gt 0 ] && row info "$(plural "$lan" "firewall rule") let devices on your home network in (printers, casting, Steam…)"
+  [ "$lan" -gt 0 ] && row info "$(plural "$lan" "firewall rule") $([ "$lan" = 1 ] && echo lets || echo let) devices on your home network in (printers, casting, Steam…)"
   if [ ${#open[@]} -gt 0 ]; then
     row warn "Open to every network, not just yours: $(printf '%s\n' "${open[@]}" | sort -u | tr '\n' ' ')" \
       "If you don’t recognize these network exceptions, ask for help reviewing them."

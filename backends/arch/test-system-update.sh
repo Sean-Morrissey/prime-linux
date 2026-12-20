@@ -636,7 +636,7 @@ sec() { env HOME="$SH" PRIME_UFW_DIR="$U" PATH="$SB:$PATH" "$LAYER/bin/prime-sec
 sec status --tsv > "$T/sec.tsv"
 has "private files flagged" "Readable by other accounts" "$T/sec.tsv"
 has "port open to every network flagged" "Open to every network.*22/any" "$T/sec.tsv"
-has "LAN-only rule counted as home network" "1 rule(s) let devices on your home network" "$T/sec.tsv"
+has "LAN-only rule counted as home network" "1 firewall rule lets devices on your home network" "$T/sec.tsv"
 sec fix-permissions >/dev/null
 check "ai.key now 600" 600 "$(stat -c %a "$SH/.config/prime/ai.key")"
 check "~/.config/prime now private" 700 "$(stat -c %a "$SH/.config/prime")"

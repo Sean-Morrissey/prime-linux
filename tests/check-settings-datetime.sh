@@ -17,7 +17,7 @@ env -i PATH="$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" USER=tester XDG_RUNTIME_D
     timeout 200 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1200x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
 import faulthandler, html, json, os, runpy, subprocess, sys, time, traceback, zoneinfo
 faulthandler.dump_traceback_later(180, exit=True)   # a hang says where it is
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 import gi
@@ -234,8 +234,9 @@ def audit(win):
     passed("allowed: the zone is Berlin in the service and on the row")
     settle(1.1)
     top = html.unescape(first_row().get_title())
-    tb = datetime.now(zoneinfo.ZoneInfo("Europe/Berlin")).strftime("%I:%M %p").lstrip("0")
-    assert top == tb, (top, tb)
+    nb = datetime.now(zoneinfo.ZoneInfo("Europe/Berlin"))
+    tb = {(nb - timedelta(seconds=s_)).strftime("%I:%M %p").lstrip("0") for s_ in (0, 61)}   # a minute may tick over
+    assert top in tb, (top, tb)
     passed("the clock at the top follows the new zone")
 
     # ── a change made elsewhere shows up without reopening ───────────────

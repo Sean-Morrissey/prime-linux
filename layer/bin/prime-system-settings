@@ -5768,6 +5768,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         ga = group(page, "Protection")
         fw = state.get("firewall", "")
+        ssh_now = state.get("ssh", "")
         if fw == "firewalld":
             info(ga, "Firewall", "On — run by firewalld, so its own settings decide what gets in",
                  "network-wired-symbolic")
@@ -5778,8 +5779,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                    lambda on: (background(
                        win,
                        (lambda: act("pkexec", sec, "apply", timeout=120)) if on
-                       else (lambda: act("pkexec", "ufw", "--force", "disable", timeout=60)),
-                       "Firewall is on" if on else "Firewall is off",
+                       else (lambda: act("pkexec", sec, "firewall", "off", timeout=60)),
+                       "Firewall is on" if on else ("Firewall is off — remote sign-in went off with it"
+                                                    if ssh_now != "off" else "Firewall is off"),
                        "Couldn't change the firewall",
                    ), (True, ""))[1])
         else:

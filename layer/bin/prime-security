@@ -8,6 +8,7 @@
 #   prime-security aur              list apps that came from the AUR, and why that matters
 #   prime-security apply            turn the defaults on (administrator; the installer runs it)
 #   prime-security ssh off|on       remote login (SSH): off, or on for your home network only
+#   prime-security firewall off     the firewall off (remote sign-in goes off with it)
 #   prime-security discovery        let network printers, speakers and screens be found (administrator)
 #   prime-security state            firewall=…, ssh=… and discovery=… for Settings (no administrator needed)
 #
@@ -22,6 +23,7 @@ LAYER="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
 SYSCTL_SRC="$LAYER/system/security/90-prime-security.conf"
 [ -r "$SYSCTL_SRC" ] || SYSCTL_SRC="$(dirname "$(readlink -f "$0")")/90-prime-security.conf"   # the installed copy
 UFW_DIR="${PRIME_UFW_DIR:-/etc/ufw}"
+UFW_DEFAULTS="${PRIME_UFW_DEFAULTS:-/etc/default/ufw}"
 LAN4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 LAN6=(fe80::/10 fd00::/8)
 
@@ -61,6 +63,10 @@ need_root() { [ "$(id -u)" = 0 ] || [ "$TESTING" = 1 ] || { echo "This part need
 
 # ── the firewall ─────────────────────────────────────────────────────────────
 ufw_enabled() { grep -q '^ENABLED=yes' "$UFW_DIR/ufw.conf" 2>/dev/null && systemctl is-enabled ufw.service >/dev/null 2>&1; }
+# incoming policy: anything but ACCEPT keeps the unlisted ports shut
+ufw_policy() { local p; p="$(sed -n 's/^DEFAULT_INPUT_POLICY="\{0,1\}\([A-Z]*\).*/\1/p' "$UFW_DEFAULTS" 2>/dev/null)"; echo "${p:-DROP}"; }
+ufw_shut() { ufw_enabled && [ "$(ufw_policy)" != ACCEPT ]; }
+plural() { [ "$1" = 1 ] && echo "$1 $2" || echo "$1 ${3:-${2}s}"; }
 ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule (user.rules is readable without root)
   cat "$UFW_DIR/user.rules" "$UFW_DIR/user6.rules" 2>/dev/null \
     | awk '/^### tuple ### (allow|limit) / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) { print $6, $5, $9; break } }'   # port proto source (app rules: "… OpenSSH - in")
@@ -75,15 +81,14 @@ firewall_status() {
     row bad "No firewall is installed" "Turn the firewall on" firewall; return
   fi
   if ! ufw_enabled; then row bad "The firewall is off — other computers on the network can reach any service you run" "Turn the firewall on" firewall; return; fi
-  local pol; pol="$(sed -n 's/^DEFAULT_INPUT_POLICY="\{0,1\}\([A-Z]*\).*/\1/p' /etc/default/ufw 2>/dev/null)"
-  if [ "${pol:-DROP}" = ACCEPT ]; then row bad "The firewall is on but lets everything in" "Turn the firewall on" firewall; return; fi
+  if [ "$(ufw_policy)" = ACCEPT ]; then row bad "The firewall is on but lets everything in" "Turn the firewall on" firewall; return; fi
   row ok "Firewall is on — nothing can connect in unless you allow it"
   local port proto src open=() lan=0
   while read -r port proto src; do
     [ -n "$port" ] || continue
     if is_lan "$src"; then lan=$((lan+1)); else open+=("$port/$proto"); fi
   done < <(ufw_rules)
-  [ "$lan" -gt 0 ] && row info "$lan rule(s) let devices on your home network in (printers, casting, Steam…)"
+  [ "$lan" -gt 0 ] && row info "$(plural "$lan" "firewall rule") let devices on your home network in (printers, casting, Steam…)"
   if [ ${#open[@]} -gt 0 ]; then
     row warn "Open to every network, not just yours: $(printf '%s\n' "${open[@]}" | sort -u | tr '\n' ' ')" \
       "If you don’t recognize these network exceptions, ask for help reviewing them."
@@ -124,7 +129,7 @@ firewall_apply() {
   fi
   if ufw --force enable >/dev/null; then
     systemctl enable ufw.service >/dev/null 2>&1 || return 1
-    echo "  firewall on: nothing gets in, except discovery from your own network (${#rules[@]} rule(s))"
+    echo "  firewall on: nothing gets in, except discovery from your own network ($(plural "${#rules[@]}" rule))"
   else
     echo "  couldn't turn on the firewall. Check the setup log and retry on a trusted network."
     systemctl enable ufw.service >/dev/null 2>&1 || true
@@ -163,7 +168,7 @@ ssh_passwords() { # → yes|no
 # is port 22 reachable from outside your own network? (no firewall, or a rule for anyone)
 ssh_everyone() {
   systemctl is-active --quiet firewalld.service 2>/dev/null && return 1     # firewalld: its zones decide; not ours to judge
-  ufw_enabled || return 0
+  ufw_shut || return 0
   local port proto src
   while read -r port proto src; do
     [ "$port" = 22 ] || [ "$port" = ssh ] || continue
@@ -192,9 +197,9 @@ ssh_open_rules() {
   done < <(ufw_rules) | sort -u
 }
 ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from your own network
-  local proto net
+  local proto net added=0
   for net in "${LAN4[@]}" "${LAN6[@]}"; do
-    ufw allow from "$net" to any port 22 proto tcp comment "Prime: remote login from your network" >/dev/null 2>&1 || true
+    ufw allow from "$net" to any port 22 proto tcp comment "Prime: remote login from your network" >/dev/null 2>&1 && added=$((added+1))
   done
   for proto in $(ssh_open_rules); do
     case "$proto" in
@@ -208,6 +213,7 @@ ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from yo
   done
   ufw --force delete allow OpenSSH >/dev/null 2>&1 || true
   ufw --force delete limit OpenSSH >/dev/null 2>&1 || true
+  [ "$added" -gt 0 ]      # not one home-network rule went in: say so, don't report success
 }
 ssh_set() {
   need_root ssh "$1"
@@ -217,15 +223,27 @@ ssh_set() {
          for u in sshd.service sshd.socket; do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
          if ssh_on; then echo "@bad Remote sign-in is still on. Ask for help before connecting to a public network."; return 1; fi
          echo "Remote login (SSH) is off." ;;
-    on)  ufw_enabled || { echo "@bad Turn on Prime’s firewall before enabling remote sign-in."; return 1; }
+    on)  ufw_shut || { echo "@bad Turn on Prime’s firewall before enabling remote sign-in."; return 1; }
          pacman -Qq openssh >/dev/null 2>&1 || pacman -S --needed --noconfirm openssh >/dev/null || return 1
-         ssh_limit_to_lan
+         ssh_limit_to_lan || { echo "@bad Couldn’t add the home-network rule for remote sign-in."; return 1; }
          if ssh_everyone; then echo "@bad Couldn’t limit remote sign-in to your home network."; return 1; fi
          systemctl enable --now sshd.service >/dev/null 2>&1 || return 1
          echo "Remote login (SSH) is on, reachable from your home network only."
          echo "Safer still: log in with a key instead of a password (ssh-copy-id from the other computer)." ;;
     *)   echo "usage: prime-security ssh off|on" >&2; return 2 ;;
   esac
+}
+
+# The firewall is what keeps remote sign-in to your home network, so switching it
+# off switches remote sign-in off first. Otherwise SSH would be open to whatever
+# network the computer joins next.
+firewall_off() {
+  need_root firewall off
+  if ssh_on; then ssh_set off >/dev/null || { echo "@bad Remote sign-in couldn’t be switched off, so the firewall was left on."; return 1; }
+    echo "Remote sign-in was switched off too: it needs the firewall."; fi
+  ufw --force disable >/dev/null 2>&1 || { echo "@bad Couldn’t switch the firewall off."; return 1; }
+  ufw_enabled && { echo "@bad The firewall is still on."; return 1; }
+  echo "The firewall is off."
 }
 
 # ── finding things on your network ───────────────────────────────────────────
@@ -285,11 +303,11 @@ updates_status() {
     days=$(( ( $(date +%s) - last ) / 86400 ))
     if [ "$days" -ge 30 ]; then row bad "Last update was $days days ago" "Settings → Updates → Update everything"
     elif [ "$days" -ge 10 ]; then row warn "Last update was $days days ago" "Settings → Updates → Update everything"
-    else row ok "Last update: $([ "$days" = 0 ] && echo today || echo "$days day(s) ago")"; fi
+    else row ok "Last update: $([ "$days" = 0 ] && echo today || plural "$days" day | sed "s/$/ ago/")"; fi
   fi
   if command -v arch-audit >/dev/null; then
     local n; n="$(timeout 30 arch-audit -u -q 2>/dev/null | grep -c . || true)"
-    [ "${n:-0}" -gt 0 ] && row warn "$n installed package(s) have a security fix waiting" "Settings → Updates → Update everything"
+    [ "${n:-0}" -gt 0 ] && row warn "$(plural "$n" "installed package") with a security fix waiting" "Settings → Updates → Update everything"
   fi
 }
 
@@ -297,7 +315,7 @@ aur_list() { pacman -Qmq 2>/dev/null | grep -vE -- '-debug$' || true; }
 aur_status() {
   local n; n="$(aur_list | grep -c . || true)"
   if [ "${n:-0}" = 0 ]; then row ok "Every app comes from the checked CachyOS/Arch repositories or Flathub"
-  else row warn "$n app(s) came from the AUR — written by volunteers, not checked by anyone" "Check that you recognize these apps before updating."; fi
+  else row warn "$(plural "$n" app) from the AUR — written by volunteers, not checked by anyone" "Check that you recognize these apps before updating."; fi
 }
 
 kernel_status() {
@@ -363,13 +381,13 @@ status() {
   [ -n "${PRIME_PANEL:-}" ] || { say "${Bo}Security check${N}"; say; }
   firewall_status; ssh_status; updates_status; sig_status; aur_status; kernel_status; lock_status; perm_status; disk_status
   if [ -n "${PRIME_PANEL:-}" ] && [ $TSV = 0 ]; then
-    if [ $problems -gt 0 ]; then echo "@summary $problems thing(s) to fix — each says how."
-    elif [ $warnings -gt 0 ]; then echo "@summary Safe. $warnings suggestion(s) above."
+    if [ $problems -gt 0 ]; then echo "@summary $(plural "$problems" thing) to fix — each says how."
+    elif [ $warnings -gt 0 ]; then echo "@summary Safe. $(plural "$warnings" suggestion) above."
     else echo "@summary Everything looks good."; fi
   elif [ $TSV = 0 ]; then
     echo
-    if [ $problems -gt 0 ]; then echo "$problems thing(s) to fix — each one has its fix underneath."
-    elif [ $warnings -gt 0 ]; then echo "Safe. $warnings suggestion(s) above."
+    if [ $problems -gt 0 ]; then echo "$(plural "$problems" thing) to fix — each one has its fix underneath."
+    elif [ $warnings -gt 0 ]; then echo "Safe. $(plural "$warnings" suggestion) above."
     else echo "Everything looks good."; fi
   fi
   return 0
@@ -399,6 +417,7 @@ case "${1:-status}" in
   apply)           apply ;;
   fix-permissions) fix_permissions ;;
   ssh)             ssh_set "${2:-}" ;;
+  firewall)        case "${2:-}" in on) apply ;; off) firewall_off ;; *) echo "usage: prime-security firewall on|off" >&2; exit 2 ;; esac ;;
   state)           state ;;
   discovery)       need_root discovery; discovery_apply ;;
   aur)
@@ -410,6 +429,6 @@ case "${1:-status}" in
     echo "These are built from recipes written by volunteers. Nobody reviews them, and"
     echo "malware has been found there before. Prime never updates them by itself;"
     echo "\"Update everything\" asks you first. Remove one you don't need with: paru -Rns <name>" ;;
-  -h|--help|help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help)  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "unknown command: $1 (try: prime-security help)" >&2; exit 2 ;;
 esac

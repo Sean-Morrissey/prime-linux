@@ -20,6 +20,7 @@ mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" "$tmp/usr" "$tmp/sys" "$tmp/u
 # /usr/bin without this desktop's own firewall tools, so "not installed" can be tested
 for f in /usr/bin/*; do case "${f##*/}" in ufw|firewall-cmd) ;; *) ln -s "$f" "$tmp/usr/";; esac; done
 printf 'ENABLED=yes\nLOGLEVEL=low\n' > "$tmp/ufw/ufw.conf"
+printf 'DEFAULT_INPUT_POLICY="DROP"\n' > "$tmp/ufw/defaults"
 : > "$tmp/ufw/user.rules"; : > "$tmp/ufw/user6.rules"
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$tmp/ssh/sshd_config"
 touch "$tmp/sys/ufw.service.enabled" "$tmp/sys/prime-system-update.timer.enabled"
@@ -68,7 +69,7 @@ stub pkexec 'echo "pkexec $*" >> "$HOME/pkexec.log"
 PRIME_TEST_ALLOW_NONROOT=1 exec "$@"'
 
 env -i PATH="$tmp/bin:$PWD/layer/bin:$tmp/usr" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
-    PRIME_UFW_DIR="$tmp/ufw" PRIME_SSHD_CONFIG="$tmp/ssh/sshd_config" PRIME_LAYER_BIN="$PWD/layer/bin" \
+    PRIME_UFW_DIR="$tmp/ufw" PRIME_UFW_DEFAULTS="$tmp/ufw/defaults" PRIME_SSHD_CONFIG="$tmp/ssh/sshd_config" PRIME_LAYER_BIN="$PWD/layer/bin" \
     GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 TZ=UTC \
     timeout 240 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1400x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
 import warnings; warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -211,37 +212,35 @@ def audit(win):
     passed("home network only: asked for the password, sshd enabled and started, port 22 opened to "
            "home networks only; the suggestion it brings comes first, amber")
 
-    # ── the firewall off: SSH is open to everyone, and the page says so ─────
+    # ── the firewall off: remote sign-in goes off with it, never left open ──
     row("Firewall").set_active(False)
-    until_toast("Firewall is off")
-    assert "pkexec ufw --force disable" in log("pkexec.log") and not fw_on()
+    until_toast("Firewall is off — remote sign-in went off with it")
+    assert "pkexec /usr/local/lib/prime-linux/prime-security firewall off" in log("pkexec.log") and not fw_on()
+    assert not (sysd / "sshd.service.enabled").exists() and not (sysd / "sshd.service.active").exists()
     assert not row("Firewall").get_active() and sub("Firewall").startswith("Off — other computers")
-    assert picked("Remote sign-in") == "Any network"
+    assert picked("Remote sign-in") == "Off" and options("Remote sign-in") == ["Off", "From my home network"]
     assert tone() == "bad" and hero().prime_title == "1 thing needs you", hero().prime_title
     lv = [l for l, _, _ in checks()]
-    assert lv[:2] == ["bad", "warn"] and lv == sorted(lv, key=["bad", "warn", "info", "ok"].index), checks()
+    assert lv[0] == "bad" and lv == sorted(lv, key=["bad", "warn", "info", "ok"].index), checks()
     fold = next(w for w in walk(groups()["Safety check"]) if isinstance(w, Adw.ExpanderRow))
-    assert html.unescape(fold.get_title()) == f"{n - 2} more checks passed" and not fold.get_expanded()
+    assert html.unescape(fold.get_title()) == f"{n - 1} more checks passed" and not fold.get_expanded()
     fix = rows(groups()["Safety check"])
     fw_row = next(r[0] for t, r in fix.items() if t.startswith("The firewall is off"))
     btn = next(w for w in walk(fw_row) if isinstance(w, Gtk.Button))
     assert btn.get_label() == "Turn the firewall on"
     btn.emit("clicked")
     assert launched[-1][-1] == "firewall" and launched[-1][0].endswith("prime-fix"), launched[-1]
-    passed("firewall off: switch follows the real ufw.conf, remote sign-in shows 'Any network', "
+    passed("firewall off: SSH is stopped first so it is never left open, the switch follows the real ufw.conf, "
            "red card '1 thing needs you', problems first, each with its fix button, the passed checks folded away")
     capture(win, "security-needs-you")
 
     # ── remote sign-in can't be opened up without the firewall ──────────────
-    pick("Remote sign-in", "Off")
-    until_toast("Remote sign-in is off")
-    assert not (sysd / "sshd.service.enabled").exists() and not (sysd / "sshd.service.active").exists()
     before = log("pkexec.log")
     pick("Remote sign-in", "From my home network")
     settle(.4)
     assert any("needs the firewall on" in t for t in toasts), toasts
     assert log("pkexec.log") == before and picked("Remote sign-in") == "Off"
-    passed("remote sign-in Off stops and disables sshd; home network with the firewall off is refused "
+    passed("home network with the firewall off is refused "
            "in words, nothing asked, and the menu stays at Off")
 
     # ── the password prompt cancelled ───────────────────────────────────────
@@ -261,6 +260,17 @@ def audit(win):
     assert row("Firewall").get_active() and tone() == "ok"
     passed("firewall on applies Prime's protection: ufw enabled and its service too (it had been disabled), "
            "home-network discovery allowed, card green again")
+
+    # ── a firewall that lets everything in doesn't count ────────────────────
+    defaults = ufw / "defaults"
+    defaults.write_text('DEFAULT_INPUT_POLICY="ACCEPT"\n'); show()
+    assert tone() == "bad" and any("lets everything in" in m for _, m, _ in checks()), checks()
+    pick("Remote sign-in", "From my home network")
+    until_toast("Couldn't change remote sign-in")
+    assert not (sysd / "sshd.service.enabled").exists() and not (sysd / "sshd.service.active").exists()
+    assert picked("Remote sign-in") == "Off"
+    defaults.write_text('DEFAULT_INPUT_POLICY="DROP"\n'); show()
+    passed("firewall on but letting everything in: the card says so, and remote sign-in is refused, sshd left off")
 
     # ── firewalld in charge ─────────────────────────────────────────────────
     (sysd / "firewalld.service.active").touch()

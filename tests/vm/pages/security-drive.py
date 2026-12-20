@@ -130,24 +130,31 @@ def audit(win):
     polkit("yes")
     toasts.clear()
     row("Firewall").set_active(False)
-    step("firewall off through pkexec: real ufw inactive; remote sign-in now reads 'Any network'; red card",
-         lambda: toast("Firewall is off") and not ufw_active() and not row("Firewall").get_active()
-         and picked("Remote sign-in") == "Any network" and hero().has_css_class("tone-bad"))
+    step("firewall off through pkexec: sshd stopped first, so SSH is never left open; real ufw inactive; "
+         "remote sign-in reads Off; red card",
+         lambda: toast("Firewall is off — remote sign-in went off with it") and not ufw_active()
+         and not sshd("is-active") and not sshd("is-enabled") and not row("Firewall").get_active()
+         and picked("Remote sign-in") == "Off" and hero().has_css_class("tone-bad"))
     capture(win, "security-vm-firewall-off")
 
     toasts.clear()
     row("Firewall").set_active(True)
-    def back_on():
-        said = toast("Firewall is on", 240)
+    step("firewall on applies Prime's protection: ufw active, switch on, sign-in stays Off",
+         lambda: toast("Firewall is on", 240) and ufw_active() and row("Firewall").get_active()
+         and picked("Remote sign-in") == "Off" and not sshd("is-active"))
+
+    toasts.clear()
+    pick("Remote sign-in", "From my home network")
+    def home_only():
+        said = toast("Remote sign-in: home network only", 120)
         st = run("sudo", "ufw", "status")
-        parts = {"toast": said, "active": "Status: active" in st,
+        parts = {"toast": said, "sshd": sshd("is-active") and sshd("is-enabled"),
                  "ssh home only": "22/tcp" in st and "192.168.0.0/16" in st
                  and not any("Anywhere" in l for l in st.splitlines() if l.startswith("22")),
-                 "switch": row("Firewall").get_active(), "sign-in": picked("Remote sign-in") == "From my home network"}
+                 "sign-in": picked("Remote sign-in") == "From my home network"}
         seen.append(str(parts))
         return all(parts.values())
-    step("firewall on applies Prime's protection: ufw active, SSH only from home networks, sign-in back to home network",
-         back_on)
+    step("remote sign-in from the home network: sshd started and enabled, port 22 for home networks only", home_only)
 
     toasts.clear()
     pick("Remote sign-in", "Off")
@@ -158,7 +165,7 @@ def audit(win):
 
     toasts.clear()
     pick("Remote sign-in", "From my home network")
-    step("remote sign-in from the home network: sshd started and enabled again, port 22 for home networks only",
+    step("remote sign-in back on for the home network: sshd running and enabled again",
          lambda: toast("Remote sign-in: home network only") and sshd("is-active") and sshd("is-enabled")
          and picked("Remote sign-in") == "From my home network")
     capture(win, "security-vm-final")

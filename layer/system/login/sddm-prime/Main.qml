@@ -25,16 +25,42 @@ Rectangle {
         return Math.max(0, sessionModel.lastIndex)
     }
     property string failed: ""
+    // an account the list doesn't show (or no list at all): typed in by name
+    property bool manual: userModel.count === 0
 
     function userRole(role) {
         var names = { name: Qt.UserRole + 1, realName: Qt.UserRole + 2, icon: Qt.UserRole + 4 }
         return userModel.data(userModel.index(userIndex, 0), names[role]) || ""
     }
+    function accountName(i) {
+        var m = userModel.index(i, 0)
+        return userModel.data(m, Qt.UserRole + 2) || userModel.data(m, Qt.UserRole + 1) || ""
+    }
     function sessionName(i) { return sessionModel.data(sessionModel.index(i, 0), Qt.UserRole + 4) || "" }
+    function shownName() { return manual ? "" : (userRole("realName") || userRole("name")) }
+    function loginName() { return manual ? username.text.trim() : userRole("name") }
+    // a different account: what was typed for the last one goes, never sent for this one
+    function selectUser(i) {
+        manual = false; userIndex = i; password.text = ""; failed = ""
+        password.forceActiveFocus()
+    }
+    function otherAccount() {
+        manual = true; username.text = ""; password.text = ""; failed = ""
+        username.forceActiveFocus()
+    }
+    function login() {
+        if (!loginName().length) { username.forceActiveFocus(); return }
+        root.failed = ""
+        // an empty password is passed on too: some accounts sign in without one
+        sddm.login(loginName(), password.text, root.sessionIndex)
+    }
 
     Connections {
         target: sddm
-        function onLoginFailed() { root.failed = "That password didn't work. Try again."; password.text = ""; password.forceActiveFocus(); shake.start() }
+        function onLoginFailed() {
+            root.failed = root.manual ? "That name or password didn't work. Try again." : "That password didn't work. Try again."
+            password.text = ""; password.forceActiveFocus(); shake.start()
+        }
         function onLoginSucceeded() { root.failed = "" }
     }
 
@@ -55,20 +81,22 @@ Rectangle {
 
     // ── the time ────────────────────────────────────────────────────────────
     Column {
+        id: time
+        objectName: "time"
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.12
+        y: parent.height * (parent.height < 700 ? 0.06 : 0.12)
         spacing: 2
         Text {
             id: clock
             anchors.horizontalCenter: parent.horizontalCenter
-            font.family: root.font; font.pixelSize: Math.round(root.height * 0.11); font.weight: Font.DemiBold
+            font.family: root.font; font.pixelSize: Math.round(root.height * (root.height < 700 ? 0.085 : 0.11)); font.weight: Font.DemiBold
             color: root.ink1
             text: Qt.formatTime(new Date(), Qt.locale().timeFormat(Locale.ShortFormat).replace(/:ss/, ""))
         }
         Text {
             id: date
             anchors.horizontalCenter: parent.horizontalCenter
-            font.family: root.font; font.pixelSize: Math.round(root.height * 0.024)
+            font.family: root.font; font.pixelSize: Math.max(14, Math.round(root.height * 0.024))
             color: root.ink2
             text: Qt.formatDate(new Date(), "dddd d MMMM")
         }
@@ -82,11 +110,36 @@ Rectangle {
     }
 
     // ── who, and the password ───────────────────────────────────────────────
+    component Chip: Button {      // an account, or "Other account…": reachable with Tab, Enter or Space picks it
+        id: chip
+        property string label
+        property bool current: false
+        property bool quiet: false          // a link, not an account
+        height: 30
+        leftPadding: 14; rightPadding: 14
+        font.family: root.font; font.pixelSize: 13
+        Accessible.name: label
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        contentItem: Text {
+            text: chip.label; font: chip.font; verticalAlignment: Text.AlignVCenter
+            color: chip.current ? "#0a0a0e" : (chip.hovered || chip.activeFocus ? root.ink1 : root.ink2)
+        }
+        background: Rectangle {
+            radius: 15
+            color: chip.current ? root.accent : chip.hovered ? Qt.rgba(1, 1, 1, 0.14) : chip.quiet ? "transparent" : root.glass
+            border.width: chip.activeFocus ? 2 : 0
+            border.color: root.accent
+        }
+    }
+
     Column {
         id: card
+        objectName: "card"
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.52
-        spacing: 14
+        // under the time, above the corner buttons, on any screen
+        y: Math.max(time.y + time.height + 24, Math.min(parent.height * 0.5, parent.height - height - 88))
+        spacing: root.height < 700 ? 10 : 14
         SequentialAnimation on x {
             id: shake; running: false
             NumberAnimation { to: card.x - 10; duration: 50 }
@@ -95,7 +148,8 @@ Rectangle {
         }
 
         Item {
-            width: 96; height: 96
+            id: avatar
+            width: Math.round(Math.max(64, Math.min(96, root.height * 0.1))); height: width
             anchors.horizontalCenter: parent.horizontalCenter
             Rectangle {
                 id: initials
@@ -103,62 +157,90 @@ Rectangle {
                 color: root.accent
                 Text {
                     anchors.centerIn: parent
-                    font.family: root.font; font.pixelSize: 40; font.weight: Font.DemiBold
+                    visible: !root.manual
+                    font.family: root.font; font.pixelSize: Math.round(avatar.width * 0.42); font.weight: Font.DemiBold
                     color: "#0a0a0e"
-                    text: (root.userRole("realName") || root.userRole("name")).slice(0, 1).toUpperCase()
+                    text: root.shownName().slice(0, 1).toUpperCase()
+                }
+                Item {     // someone not in the list: a plain person, drawn
+                    anchors.fill: parent
+                    visible: root.manual
+                    Rectangle { width: parent.width * 0.34; height: width; radius: width / 2; color: "#0a0a0e"; opacity: 0.8
+                                anchors.horizontalCenter: parent.horizontalCenter; y: parent.height * 0.2 }
+                    Rectangle { width: parent.width * 0.56; height: parent.height * 0.26; radius: height / 2; color: "#0a0a0e"; opacity: 0.8
+                                anchors.horizontalCenter: parent.horizontalCenter; y: parent.height * 0.58 }
                 }
             }
             Image {        // the account's own picture, when it has one, in the same circle
                 id: face
                 anchors.fill: parent
-                source: root.userRole("icon") ? "file://" + root.userRole("icon") : ""
+                source: !root.manual && root.userRole("icon") ? "file://" + root.userRole("icon") : ""
                 fillMode: Image.PreserveAspectCrop
                 visible: false
             }
             Rectangle {
                 anchors.fill: parent; radius: width / 2; clip: true; color: "transparent"
-                visible: face.status === Image.Ready
+                visible: !root.manual && face.status === Image.Ready
                 layer.enabled: true
                 Image { anchors.fill: parent; source: face.source; fillMode: Image.PreserveAspectCrop }
             }
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
+            visible: !root.manual
             font.family: root.font; font.pixelSize: 20; font.weight: Font.Medium
             color: root.ink1
-            text: root.userRole("realName") || root.userRole("name")
+            text: root.shownName()
         }
 
+        component Field: TextField {
+            id: field
+            width: 260; height: 40
+            placeholderTextColor: root.ink3
+            color: root.ink1
+            font.family: root.font; font.pixelSize: 15
+            leftPadding: 16; rightPadding: 16
+            background: Rectangle {
+                radius: 20
+                color: root.glass
+                border.width: field.activeFocus ? 2 : 1
+                border.color: field.activeFocus ? root.accent : Qt.rgba(1, 1, 1, 0.14)
+            }
+        }
+        Field {
+            id: username
+            objectName: "username"
+            visible: root.manual
+            anchors.horizontalCenter: parent.horizontalCenter
+            placeholderText: "Username"
+            Accessible.name: "Username"
+            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+            Keys.onReturnPressed: password.forceActiveFocus()
+            Keys.onEnterPressed: password.forceActiveFocus()
+            onTextChanged: root.failed = ""
+        }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 8
-            TextField {
+            Field {
                 id: password
-                width: 260; height: 40
+                objectName: "password"
                 echoMode: TextInput.Password
                 placeholderText: "Password"
-                placeholderTextColor: root.ink3
-                color: root.ink1
-                font.family: root.font; font.pixelSize: 15
-                leftPadding: 16; rightPadding: 16
-                focus: true
-                background: Rectangle {
-                    radius: 20
-                    color: root.glass
-                    border.width: password.activeFocus ? 2 : 1
-                    border.color: password.activeFocus ? root.accent : Qt.rgba(1, 1, 1, 0.14)
-                }
+                focus: !root.manual
                 Keys.onReturnPressed: root.login()
                 Keys.onEnterPressed: root.login()
-                Accessible.name: "Password for " + (root.userRole("realName") || root.userRole("name"))
+                Accessible.name: root.manual ? "Password" : "Password for " + root.shownName()
             }
             RoundButton {
                 id: go
                 width: 40; height: 40
-                visible: password.text.length > 0
+                opacity: password.text.length > 0 ? 1 : 0.45
                 onClicked: root.login()
                 Accessible.name: "Sign in"
-                background: Rectangle { radius: 20; color: root.accent }
+                Keys.onReturnPressed: root.login()
+                Keys.onEnterPressed: root.login()
+                background: Rectangle { radius: 20; color: root.accent; border.width: go.activeFocus ? 2 : 0; border.color: root.ink1 }
                 contentItem: Text {
                     text: "→"; color: "#0a0a0e"; font.pixelSize: 20; font.weight: Font.Bold
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
@@ -171,25 +253,36 @@ Rectangle {
             color: root.failed ? "#f87171" : root.ink3
             text: root.failed || (keyboard.capsLock ? "Caps Lock is on" : " ")
         }
-        Row {                // another account on this computer
+        // the other accounts on this computer, by name; they scroll sideways when there are many
+        ListView {
+            id: accounts
+            objectName: "accounts"
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 6
             visible: userModel.count > 1
-            Repeater {
-                model: userModel
-                delegate: Rectangle {
-                    width: 8; height: 8; radius: 4
-                    color: index === root.userIndex ? root.ink1 : Qt.rgba(1, 1, 1, 0.3)
-                    MouseArea { anchors.fill: parent; anchors.margins: -6; onClicked: { root.userIndex = index; password.forceActiveFocus() } }
-                }
+            orientation: ListView.Horizontal
+            spacing: 6
+            width: Math.min(contentWidth, root.width - 96); height: 30
+            clip: true
+            interactive: contentWidth > width
+            keyNavigationEnabled: false
+            cacheBuffer: 100000             // every account exists, so Tab reaches the ones scrolled out of sight
+            model: userModel
+            delegate: Chip {
+                label: root.accountName(index)
+                current: !root.manual && index === root.userIndex
+                onClicked: root.selectUser(index)
+                onActiveFocusChanged: if (activeFocus) accounts.positionViewAtIndex(index, ListView.Contain)
             }
         }
-    }
-
-    function login() {
-        if (!password.text.length) return
-        root.failed = ""
-        sddm.login(root.userRole("name"), password.text, root.sessionIndex)
+        Chip {
+            id: other
+            objectName: "other"
+            quiet: true
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: userModel.count > 0
+            label: root.manual ? "Back to the accounts" : "Other account…"
+            onClicked: root.manual ? root.selectUser(root.userIndex) : root.otherAccount()
+        }
     }
 
     // ── the corners: session and keyboard on the left, power on the right ─────
@@ -199,11 +292,16 @@ Rectangle {
         height: 32
         leftPadding: 14; rightPadding: 14
         font.family: root.font; font.pixelSize: 13
-        contentItem: Text { text: pill.label; color: pill.hovered ? root.ink1 : root.ink2; font: pill.font; verticalAlignment: Text.AlignVCenter }
-        background: Rectangle { radius: 16; color: pill.hovered ? Qt.rgba(1, 1, 1, 0.14) : root.glass }
+        Accessible.name: label
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        contentItem: Text { text: pill.label; color: pill.hovered || pill.activeFocus ? root.ink1 : root.ink2; font: pill.font; verticalAlignment: Text.AlignVCenter }
+        background: Rectangle { radius: 16; color: pill.hovered ? Qt.rgba(1, 1, 1, 0.14) : root.glass
+                                border.width: pill.activeFocus ? 2 : 0; border.color: root.accent }
     }
 
     RowLayout {
+        objectName: "corner-left"
         anchors { left: parent.left; bottom: parent.bottom; margins: 24 }
         spacing: 8
         Pill {
@@ -228,11 +326,12 @@ Rectangle {
         }
     }
     RowLayout {
+        objectName: "corner-right"
         anchors { right: parent.right; bottom: parent.bottom; margins: 24 }
         spacing: 8
         Pill { label: "Restart"; visible: sddm.canReboot; onClicked: sddm.reboot() }
         Pill { label: "Shut down"; visible: sddm.canPowerOff; onClicked: sddm.powerOff() }
     }
 
-    Component.onCompleted: password.forceActiveFocus()
+    Component.onCompleted: root.manual ? username.forceActiveFocus() : password.forceActiveFocus()
 }

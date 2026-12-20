@@ -2352,7 +2352,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         d.prime_wifi = True
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
-        pg = Adw.PreferencesPage()
+        pg = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_start=18,
+                     margin_end=18, margin_bottom=4)   # sized to its content: an error line never clips the field
         intro = ("Type the network's name exactly as it is written (capitals count)." if hidden else
                  f"Type the password for {ssid}." if secured else
                  f"{ssid} is open: people nearby can see what you send that isn't already protected (most websites are).")
@@ -2363,8 +2364,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         for r in (name_row, pw_row):
             if r is not None:
                 g.add(r)
-        pg.add(g)
-        status = Gtk.Label(label=message, wrap=True, xalign=0, margin_start=24, margin_end=24, margin_top=2,
+        pg.append(g)
+        status = Gtk.Label(label=message, wrap=True, xalign=0, margin_start=24, margin_end=24, margin_top=8,
                            visible=bool(message))
         status.add_css_class("error" if message else "dim-label")
         status.update_property([Gtk.AccessibleProperty.LABEL], [message])

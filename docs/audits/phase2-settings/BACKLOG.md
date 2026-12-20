@@ -71,6 +71,7 @@ sunset/location scheduling.
 | D55 | Title bars appear during Welcome | On a first login the title-bar plugin finishes about a minute in, so Welcome gains a title bar mid-flow. Its notices are now silent during Welcome and on success. A fixed decoration policy for Welcome is part of D52 | Low impact; a proper fix needs the window-rule work |
 | D56 | Welcome assistant permission (final visual audit MUST 6) | Keep the step; three selectable rows with a one-line scope each, default Always ask, note it applies once an assistant is set up | Cheaper than moving it into assistant setup; Sean can choose the move |
 | D57 | Published history (withdrawn desktop screenshot in `d889a32`, under signed rc.6/rc.7) | Rewrite the branch to drop it right before signing rc.8; rc.6/rc.7 tags stay local | Sean's call: accept, rewrite, or squash the PR |
+| D58 | rc.6/rc.7 copies can't reach rc.8 (found in the rc.8 VM upgrade) | After the D57 rewrite, rc.8 shares history with rc.7 up to rc.3, so rc.7's updater never takes its "history restarted" path. It wrongly says the computer "has changes to Prime that GitHub hasn't been sent" and stays put. No rc.6/rc.7 copy was ever published. The only ones are Sean's ProBook and desktop, plus throwaway VMs. Fix: a one-time move on each (verify rc.8's signature, `git reset --keep` to it, then Update everything), done in the VM and proven | Sean's OK per machine. Teaching the updater to recognise a rewritten signed release is optional future work |
 
 ## Clean-up
 

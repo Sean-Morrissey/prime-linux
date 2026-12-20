@@ -53,7 +53,7 @@ printf '[Theme]\nCurrent=corporate\n' > "$r3/etc/sddm.conf.d/prime-theme.conf"
 printf '[The' > "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/prime-theme.conf"
 bash layer/system/install-system.sh install --no-enable --no-security --root "$r3" >/dev/null 2>&1
 cmp -s "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/prime-theme.conf" <(printf '[Theme]\nCurrent=corporate\n')
-ls "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/" | grep -qv prime-tmp
+[ -z "$(find "$r3/var/lib/prime-linux/saved" -name '*.prime-tmp')" ]         # no half-made copy left behind
 bash layer/system/install-system.sh uninstall --root "$r3" >/dev/null 2>&1
 grep -q corporate "$r3/etc/sddm.conf.d/prime-theme.conf"
 pass "a copy cut short by an earlier stopped install is made again from the original, and uninstall puts that back"

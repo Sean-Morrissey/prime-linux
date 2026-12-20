@@ -44,7 +44,8 @@ root() {
         run "$1" printf '%s\n' "@bad Prime’s system helper is missing. Open Settings → Updates → Update everything, then retry."
         return 1
     fi
-    if [ "$2" = "$SEC" ] && [ "$(sec_api)" -lt 2 ]; then
+    # (a helper that isn't there at all is the case above)
+    if [ "$2" = "$SEC" ] && [ -x "${PRIME_SEC_INSTALLED:-$SEC}" ] && [ "$(sec_api)" -lt 2 ]; then
         run "$1" printf '%s\n' "@bad Part of the last update isn’t installed yet. Open Settings → Updates → Update everything, then retry."
         return 1
     fi

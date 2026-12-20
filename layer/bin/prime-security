@@ -313,13 +313,14 @@ ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from yo
     [ -n "$port" ] || continue
     case "$port" in
       22|ssh)
-        if [ "$proto" = any ]; then
-          ufw --force delete allow 22 >/dev/null 2>&1 || true; ufw --force delete allow ssh >/dev/null 2>&1 || true
-          ufw --force delete limit 22 >/dev/null 2>&1 || true; ufw --force delete limit ssh >/dev/null 2>&1 || true
-        else
-          ufw --force delete allow "22/$proto" >/dev/null 2>&1 || true
-          ufw --force delete limit "22/$proto" >/dev/null 2>&1 || true
-        fi ;;
+        local act lg
+        for act in allow limit; do for lg in "" log log-all; do  # a rule with logging is deleted by naming it too
+          if [ "$proto" = any ]; then
+            ufw --force delete $act $lg 22 >/dev/null 2>&1 || true; ufw --force delete $act $lg ssh >/dev/null 2>&1 || true
+          else
+            ufw --force delete $act $lg "22/$proto" >/dev/null 2>&1 || true
+          fi
+        done; done ;;
     esac                                           # a wider rule (a range, every port) is left to you: see below
   done < <(ssh_open_rules)
   ufw --force delete allow OpenSSH >/dev/null 2>&1 || true

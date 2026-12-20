@@ -57,7 +57,8 @@ case "$1" in
   allow)   shift; [ "$1" = from ] && src="$2" && port="$6" && proto="$8" || exit 0
            grep -qxF "$src" "$HOME/ufw-refuses" 2>/dev/null && { echo "ERROR: could not add $src" >&2; exit 1; }
            grep -q " $proto $port 0.0.0.0/0 any $src in" "$R" || echo "### tuple ### allow $proto $port 0.0.0.0/0 any $src in" >> "$R" ;;
-  delete)  shift; sed -i -E "/^### tuple ### $1 [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;   # only that action
+  delete)  shift; act="$1"; case "$2" in log|log-all) act="$1_$2" ;; esac   # "allow log 22" is saved as allow_log
+           sed -i -E "/^### tuple ### $act [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;   # only that action
 esac'
 stub pacman 'case "$*" in "-Qq openssh") exit 0 ;; -Qmq) exit 0 ;; *) exit 1 ;; esac'
 # a steady machine to report on (no host disk, kernel or update state in the screenshots)
@@ -417,6 +418,12 @@ def audit(win):
     rc, st = sec("state")
     assert "ssh=everyone" in st, st
     assert "open to every network" in sec("status")[1]
+    reset_ssh()
+    # a logged "SSH from anywhere" rule is limited to the home network like any other
+    rules.write_text(base + "### tuple ### allow_log tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n")
+    rc, out = sec("ssh", "on")
+    assert rc == 0 and ssh_live() and "allow_log" not in rules.read_text(), (rc, out, rules.read_text())
+    assert "ssh=lan" in sec("state")[1]
     reset_ssh()
     rules.write_text(base + "### tuple ### allow_log-all any any 0.0.0.0/0 any 0.0.0.0/0 in\n")
     rc, out = sec("ssh", "on")

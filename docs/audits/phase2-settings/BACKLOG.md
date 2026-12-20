@@ -69,6 +69,8 @@ sunset/location scheduling.
 | D53 | Processor, Graphics, Gaming pages (visual audit #20) | Kept as pages for now. Folding Processor and Graphics into About › Hardware details is part of D52 | A navigation change best made with the identity spec, not as a quick fix |
 | D54 | Sidebar icon family (visual audit #16) | Papirus symbolic icons stay until D52 picks one family. The selected row's icon now takes the accent | One family, chosen once |
 | D55 | Title bars appear during Welcome | On a first login the title-bar plugin finishes about a minute in, so Welcome gains a title bar mid-flow. Its notices are now silent during Welcome and on success. A fixed decoration policy for Welcome is part of D52 | Low impact; a proper fix needs the window-rule work |
+| D56 | Welcome assistant permission (final visual audit MUST 6) | Keep the step; three selectable rows with a one-line scope each, default Always ask, note it applies once an assistant is set up | Cheaper than moving it into assistant setup; Sean can choose the move |
+| D57 | Published history (withdrawn desktop screenshot in `d889a32`, under signed rc.6/rc.7) | Rewrite the branch to drop it right before signing rc.8; rc.6/rc.7 tags stay local | Sean's call: accept, rewrite, or squash the PR |
 
 ## Clean-up
 
@@ -219,3 +221,5 @@ Notes for the visual audit, from the clean-install VM:
 - Welcome's last screen cuts the "Good to know" list at the bottom edge.
 - Safety check says "10 rule(s)".
 - Graphics › Hardware video decoding has "default" as its subtitle.
+
+Final audits on signed rc.7 (2026-12-20, Codex, read-only): [code](audit-code-final-2026-12-20.md) GATE OPEN with 9 blockers; [visual](audit-visual-final-2026-12-20.md) premium bar NOT MET, 6 MUST. Fix round: [plan](fixround-plan-2026-12-20.md).

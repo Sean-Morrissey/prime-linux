@@ -337,6 +337,9 @@ def gui(screenshots=None):
     .wall picture { border-radius: 9px; }
     .preview { border-radius: 16px; }
     .mock-bar { background: alpha(black, 0.45); border-radius: 10px; padding: 4px 10px; margin: 10px; }
+    .mock-switch { transform: scale(0.72); }
+    .mock-pill { background: var(--accent-bg-color, @accent_bg_color); color: #0a0a0e; border-radius: 99px; padding: 3px 14px;
+                 font-size: 0.85em; font-weight: 600; }
     .mock-window { background: alpha(#1c1c22, 0.88); border-radius: 12px; margin: 34px 60px 26px 60px;
                    border: 2px solid var(--accent-bg-color, @accent_bg_color); }
     .mock-dot { min-width: 10px; min-height: 10px; border-radius: 99px; background: var(--accent-bg-color, @accent_bg_color); }
@@ -488,6 +491,12 @@ def gui(screenshots=None):
             mock.append(mb)
             win = Gtk.Box(css_classes=["mock-window"], vexpand=True)
             win.append(Gtk.Box(hexpand=True))
+            # what the accent colours: a button and a switch, as in every app
+            sample = Gtk.Box(spacing=10, halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=12, margin_bottom=10,
+                             can_target=False)
+            sample.append(Gtk.Switch(active=True, valign=Gtk.Align.CENTER, css_classes=["mock-switch"]))
+            sample.append(Gtk.Label(label="Done", css_classes=["mock-pill"], valign=Gtk.Align.CENTER))
+            win.append(sample)
             mock.append(win)
             ov.add_overlay(mock)
             body.append(ov)

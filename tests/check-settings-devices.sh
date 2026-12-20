@@ -55,7 +55,8 @@ stub cancel "$C"'; echo "cancel $*" >> "$C/log"; grep -v "^$1 " "$C/jobs" > "$C/
 stub driverless "$C"'; sleep 1; cat "$C/nearby"'
 stub snapshot ':'
 stub wpctl 'case "$1" in
-  status) cat <<W
+  status) if [ -e "$HOME/no-mics" ]; then printf "Audio\n ├─ Devices:\n ├─ Sinks:\n │  *   52. Example Speakers  [vol: 0.50]\n ├─ Sources:\n ├─ Filters:\n └─ Streams:\nVideo\n"; exit 0; fi
+          cat <<W
 Audio
  ├─ Devices:
  │      41. Example Audio                         [alsa]
@@ -73,7 +74,11 @@ W
   set-mute) [ "$3" = 0 ] && rm -f "$HOME/muted"; echo "wpctl $*" >> "$HOME/audio.log" ;;
   *) echo "wpctl $*" >> "$HOME/audio.log" ;;
 esac'
-stub pw-record 'echo "pw-record $*" >> "$HOME/audio.log"; : > "$1"'
+# pw-record: sound until stopped; rec-empty: it records nothing; rec-fails: it ends at once in an error
+stub pw-record 'echo "pw-record $*" >> "$HOME/audio.log"; f="${@: -1}"
+[ -e "$HOME/rec-fails" ] && { echo "error: no source" >&2; exit 1; }
+[ -e "$HOME/rec-empty" ] && { : > "$f"; exec sleep 30; }
+head -c 32044 /dev/zero > "$f"; exec sleep 30'   # like pw-record: records until told to stop
 stub pw-play 'echo "pw-play $*" >> "$HOME/audio.log"'
 
 env -i PATH="$tmp/bin:$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" PRIME_SYS_ROOT="$S" \
@@ -258,6 +263,24 @@ def audit(win):
     assert "pw-record " in a and "pw-play " in a and a.index("pw-record") < a.index("pw-play")
     assert not list(Path(os.environ["XDG_RUNTIME_DIR"]).glob("prime-mic-test*"))
     passed("Test the microphone: records, plays it back, says so, and leaves no recording behind")
+    for marker, what in (("rec-empty", "records nothing"), ("rec-fails", "ends in an error")):
+        toasts.clear()
+        (home / marker).touch()
+        before = log(home / "audio.log").count("pw-play")
+        press("Test the microphone", "Record")
+        until_toast("The microphone test didn't work", 20)
+        (home / marker).unlink()
+        assert not any("That's how you sound" in t for t in toasts), (what, toasts)
+        assert log(home / "audio.log").count("pw-play") == before, what
+        assert not list(Path(os.environ["XDG_RUNTIME_DIR"]).glob("prime-mic-test*"))
+        passed(f"Test the microphone: a recorder that {what} is never called a success, and nothing is played")
+    (home / "no-mics").touch()
+    show("camera")
+    assert "Test the microphone" not in rows() and "No microphone found" in rows(), list(rows())
+    show("sound")
+    assert "No microphone found" in rows()
+    (home / "no-mics").unlink()
+    passed("no microphone: Camera hides Record and says so, as Sound does")
     capture(win, "camera")
     import shutil
     shutil.rmtree(sysroot / "sys/class/video4linux")

@@ -892,6 +892,14 @@ def audio_devices(kind: str) -> tuple:
     return out, default
 
 
+def microphones() -> tuple:
+    """([(id, name)], default id): the microphones apps can hear — what Sound and Camera
+    both show. PipeWire's stand-ins for no sound card don't count."""
+    ins, default = audio_devices("Sources")
+    ins = [(i, n) for i, n in ins if not n.startswith("Dummy")]
+    return ins, (default if any(i == default for i, _n in ins) else "")
+
+
 def app_streams() -> list:
     """[(index, app name, volume 0-150)] for every app playing sound right now."""
     try:
@@ -3298,7 +3306,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SINK@.monitor", monitor=False))
 
         gi_ = group(page, "Input", "The microphone apps hear")
-        ins, in_default = audio_devices("Sources")
+        ins, in_default = microphones()
         if not ins:
             info(gi_, "No microphone found", "Plug one in, or connect a headset in Bluetooth",
                  "microphone-disabled-symbolic")
@@ -4661,11 +4669,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         elif cams:
             missing(g, "The camera test app (Update everything adds it)")
         gm = group(page, "Microphone", "Hear yourself the way others will")
-        ins, in_default = audio_devices("Sources")
+        ins, in_default = microphones()
+        if not ins:
+            info(gm, "No microphone found", "Plug one in, or connect a headset in Bluetooth",
+                 "microphone-disabled-symbolic")
         if ins:
             choice(win, gm, "Microphone", "", [(n, i) for i, n in ins], in_default,
                    lambda i: done(ok("wpctl", "set-default", i), "Microphone changed"))
-        mv = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@")
+        mv = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@") if ins else ""
         if "[MUTED]" in mv:
             def mic_on():
                 win.toast("Microphone on" if ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0") else "That didn't work")
@@ -4676,11 +4687,43 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         def mic_test():
             def work():
-                good, why = act("sh", "-c", f"timeout 5 pw-record '{clip}'; pw-play '{clip}'; rm -f '{clip}'", timeout=30)
-                return good or "Terminated" in why or why == "", why
+                # five seconds, then stopped the way Ctrl+C would, so the recorder finishes the
+                # file. It counts only if it was still recording when stopped (it never ends by
+                # itself unless something went wrong), ended when asked and caught some sound.
+                try:
+                    os.unlink(clip)
+                except OSError:
+                    pass
+                try:
+                    rec = subprocess.Popen(["pw-record", clip], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, start_new_session=True)
+                    try:
+                        rec.wait(timeout=5)
+                        return False, "the recorder stopped by itself — check the microphone in Sound"
+                    except subprocess.TimeoutExpired:
+                        pass
+                    os.killpg(rec.pid, signal.SIGINT)
+                    try:
+                        rec.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(rec.pid, signal.SIGKILL)
+                        rec.wait()
+                        return False, "the recorder stopped answering"
+                    size = os.path.getsize(clip) if os.path.exists(clip) else 0
+                    if size <= 44:                      # 44: a WAV header with no sound after it
+                        return False, "nothing was recorded — check the microphone in Sound"
+                    rc, _o, _e = _run(["pw-play", clip], 20)
+                    return rc == 0, "" if rc == 0 else "it recorded, but couldn't play it back"
+                except (OSError, subprocess.TimeoutExpired):
+                    return False, "the recorder isn't working"
+                finally:
+                    try:
+                        os.unlink(clip)
+                    except OSError:
+                        pass
             background(win, work, "That's how you sound", "The microphone test didn't work", refresh=False)
             win.toast("Recording for 5 seconds — say something…")
-        if has("pw-record"):
+        if has("pw-record") and ins:
             buttons_row(gm, "Test the microphone", "Records 5 seconds, then plays it back",
                         [("Record", mic_test, "")], "audio-input-microphone-symbolic")
         goto(win, gm, "More sound settings", "Volume, speakers and each app", "sound")

@@ -3252,7 +3252,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             g_.add(row)
             return lb
 
-        g = group(page, "Output", "Where sound plays")
+        g = group(page, "Output")
         outs, out_default = audio_devices("Sinks")
         # PipeWire's stand-in when there is no sound card: nothing would come out of it
         outs = [(i, n) for i, n in outs if n != "Dummy Output"]
@@ -3305,7 +3305,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             lb = level_bar(g, "Output level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SINK@.monitor", monitor=False))
 
-        gi_ = group(page, "Input", "The microphone apps hear")
+        gi_ = group(page, "Input")
         ins, in_default = microphones()
         if not ins:
             info(gi_, "No microphone found", "Plug one in, or connect a headset in Bluetooth",
@@ -3357,7 +3357,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                        lambda prof, card=card, desc=desc: done(act("pactl", "set-card-profile", card, prof)[0],
                                                                f"{desc} changed"))
         g3 = group(page, "More")
-        opener(g3, "Advanced mixer", "Rare settings such as balance per device — opens the system's own tool, which looks different and uses more technical words", ["pavucontrol"])
+        opener(g3, "Advanced mixer", "Balance per device and other rare settings, in the system's own tool", ["pavucontrol"])
         return page
 
     def keep_or_revert(win, name, new_line, old_line, extra=()):
@@ -5890,7 +5890,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g2 = group(page, "Now")
         if recovery != "trial":
             opener(g2, "Update everything", "Check and apply updates for the system, apps and Prime layer", ["prime-update"], "Update")
-        opener(g2, "What's waiting", "Nothing changes until you choose to", ["prime-update", "--check"], "Show")
+        opener(g2, "What's waiting", "Checking won't install updates", ["prime-update", "--check"], "Check for updates")
         opener(g2, "Undo the last update", "Review the recovery steps for this computer", ["prime-update", "--undo"], "Undo")
         opener(g2, "System snapshots", "Every saved state of the system, newest first", ["prime-snapshots"], "Show")
         return page
@@ -5911,18 +5911,23 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         later = "Finish installing the update first — Settings › Updates › Update everything"
         bad = sum(r[0] == "bad" for r in rows)
         warn = sum(r[0] == "warn" for r in rows)
+        good = sum(r[0] == "ok" for r in rows)            # notes aren't passes
         if not rows:
             hero(page, "security-medium-symbolic", "Couldn't run the safety check",
                  "Try again in a moment — nothing has changed", "warn")
         elif bad:
             hero(page, "security-low-symbolic", f"{bad} issue{'s' if bad > 1 else ''} need{'' if bad > 1 else 's'} attention",
                  "Each one below has its fix next to it", "bad")
-        elif warn:
-            hero(page, "security-high-symbolic", "This computer is protected",
-                 f"{warn} recommendation{'s' if warn > 1 else ''} to review below", "ok")
+        elif warn:                                     # the recommendation leads, not a green all-clear
+            hero(page, "security-medium-symbolic",
+                 f"{warn} recommendation{'s' if warn > 1 else ''} to review",
+                 f"{good} check{'s' if good != 1 else ''} passed — the recommendation{'s are' if warn > 1 else ' is'} below",
+                 "warn")
+        elif good == len(rows):
+            hero(page, "security-high-symbolic", "This computer is protected", f"All {good} checks passed", "ok")
         else:
             hero(page, "security-high-symbolic", "This computer is protected",
-                 f"All {len(rows)} checks passed", "ok")
+                 f"{good} check{'s' if good != 1 else ''} passed", "ok")
 
         ga = group(page, "Protection")
         if stale:
@@ -6023,7 +6028,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g2 = group(page, "More")
         opener(g2, "Full security check", "The same report in its own window, to keep open or share",
                ["prime-panel", "--title", "Security check", "--", os.path.join(BIN, "prime-security"), "status"], "Open")
-        opener(g2, "Get a file back", "File History — earlier copies of your files", ["prime-file-history"], "Open")
+        if sh("prime-file-history", "status", "--tsv").split("\t")[0] == "info":   # same check as Storage
+            goto(win, g2, "Back up your files", "File History isn't available on this disk — "
+                 "a backup drive keeps earlier copies instead", "storage", "Set up")
+        else:
+            opener(g2, "Get a file back", "File History — earlier copies of your files", ["prime-file-history"], "Open")
         return page
 
     def p_printers(win):

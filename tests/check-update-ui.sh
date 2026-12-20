@@ -222,6 +222,9 @@ def audit(win):
                             ("Undo the last update", ("prime-update", "--undo")), ("System snapshots", ("prime-snapshots",))]:
             button = rows()[label].get_activatable_widget()
             assert button.is_sensitive()
+            if label == "What's waiting":          # checking is safe, and says so
+                assert button.get_label() == "Check for updates" and \
+                    __import__("html").unescape(rows()[label].get_subtitle()) == "Checking won't install updates", rows()[label].get_subtitle()
             button.emit("clicked")
             assert launches.pop() == args
             passed("action dispatch for " + label)

@@ -212,11 +212,12 @@ def audit(win):
     rules = (ufw / "user.rules").read_text()
     assert " tcp 22 0.0.0.0/0 any 192.168.0.0/16 in" in rules and "any 0.0.0.0/0 in" not in rules, rules
     assert picked("Remote sign-in") == "From my home network"
-    assert tone() == "ok" and hero().prime_subtitle == "1 recommendation to review below", hero().prime_subtitle
+    assert tone() == "warn" and hero().prime_title == "1 recommendation to review", (tone(), hero().prime_title)
+    assert hero().prime_subtitle == f"{n - 1} checks passed — the recommendation is below", hero().prime_subtitle
     first = checks()[0]
     assert first[0] == "warn" and "home network only, keys only" in first[1], checks()
     passed("home network only: asked for the password, sshd enabled and started, port 22 opened to "
-           "home networks only; the suggestion it brings comes first, amber")
+           "home networks only; the card leads with the recommendation (amber), counting only passed checks")
 
     # ── the firewall off: remote sign-in goes off with it, never left open ──
     row("Firewall").set_active(False)
@@ -469,6 +470,13 @@ def audit(win):
     assert "Firewall" not in rows() or not isinstance(row("Firewall"), Adw.SwitchRow)
     g["sh"] = real_sh
     passed("helper missing: an amber card says the check couldn't run; no switch pretends to know")
+
+    # ── File History not possible on this disk: not offered here either ─────
+    g["sh"] = lambda *a, **k: "info\tnot on this disk" if a[:2] == ("prime-file-history", "status") else real_sh(*a, **k)
+    show()
+    g["sh"] = real_sh
+    assert "Get a file back" not in rows() and "Back up your files" in rows(), list(rows())
+    passed("File History unavailable (the same check as Storage): no Get a file back; it points to backup setup")
 
     # ── search ──────────────────────────────────────────────────────────────
     for query, title in (("ssh", "Remote sign-in"), ("firewall", "Firewall"), ("encryption", "Safety check")):

@@ -48,6 +48,20 @@ Rectangle {
         manual = true; username.text = ""; password.text = ""; failed = ""
         username.forceActiveFocus()
     }
+    // the next whole account past an edge comes fully into view at that edge
+    function pageAccounts(dir) {
+        var edge = dir > 0 ? accounts.contentX + accounts.width - 1 : accounts.contentX + 1
+        var i = accounts.indexAt(edge, 15)
+        if (i < 0) return
+        var it = accounts.itemAtIndex(i)
+        var whole = dir > 0 ? it.x + it.width <= accounts.contentX + accounts.width + 0.5
+                            : it.x >= accounts.contentX - 0.5
+        if (whole) i += dir
+        i = Math.max(0, Math.min(accounts.count - 1, i))
+        it = accounts.itemAtIndex(i)
+        var to = dir > 0 ? it.x + it.width - accounts.width : it.x
+        accounts.contentX = Math.max(0, Math.min(accounts.contentWidth - accounts.width, to))
+    }
     function login() {
         if (!loginName().length) { username.forceActiveFocus(); return }
         root.failed = ""
@@ -131,6 +145,20 @@ Rectangle {
             border.width: chip.activeFocus ? 2 : 0
             border.color: root.accent
         }
+    }
+
+    component Edge: Button {      // an arrow beside the account names; Tab still reaches every account itself
+        id: edgeBtn
+        property string label
+        width: 30; height: 30
+        activeFocusOnTab: false
+        font.family: root.font; font.pixelSize: 18
+        opacity: enabled ? 1 : 0.35
+        contentItem: Text {
+            text: edgeBtn.label; font: edgeBtn.font; color: edgeBtn.hovered ? root.ink1 : root.ink2
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle { radius: 15; color: edgeBtn.hovered ? Qt.rgba(1, 1, 1, 0.14) : root.glass }
     }
 
     Column {
@@ -259,25 +287,48 @@ Rectangle {
             color: root.failed ? "#f87171" : root.ink3
             text: root.failed || (keyboard.capsLock ? "Caps Lock is on" : " ")
         }
-        // the other accounts on this computer, by name; they scroll sideways when there are many
-        ListView {
-            id: accounts
-            objectName: "accounts"
+        // the other accounts on this computer, by name; they scroll sideways when there are many,
+        // with an arrow at each edge that shows the next whole account
+        Row {
+            id: accountsRow
             anchors.horizontalCenter: parent.horizontalCenter
             visible: userModel.count > 1
-            orientation: ListView.Horizontal
             spacing: 6
-            width: Math.min(contentWidth, root.width - 96); height: 30
-            clip: true
-            interactive: contentWidth > width
-            keyNavigationEnabled: false
-            cacheBuffer: 100000             // every account exists, so Tab reaches the ones scrolled out of sight
-            model: userModel
-            delegate: Chip {
-                label: root.accountName(index)
-                current: !root.manual && index === root.userIndex
-                onClicked: root.selectUser(index)
-                onActiveFocusChanged: if (activeFocus) accounts.positionViewAtIndex(index, ListView.Contain)
+            property bool overflow: accounts.contentWidth > root.width - 96
+            Edge {
+                id: prevAccounts
+                objectName: "accounts-prev"
+                label: "‹"; Accessible.name: "Earlier accounts"
+                visible: accountsRow.overflow
+                enabled: !accounts.atXBeginning
+                onClicked: root.pageAccounts(-1)
+            }
+            ListView {
+                id: accounts
+                objectName: "accounts"
+                orientation: ListView.Horizontal
+                spacing: 6
+                width: Math.min(contentWidth, root.width - 96 - (accountsRow.overflow ? 2 * (30 + 6) : 0)); height: 30
+                clip: true
+                interactive: contentWidth > width
+                keyNavigationEnabled: false
+                cacheBuffer: 100000             // every account exists, so Tab reaches the ones scrolled out of sight
+                model: userModel
+                Behavior on contentX { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                delegate: Chip {
+                    label: root.accountName(index)
+                    current: !root.manual && index === root.userIndex
+                    onClicked: root.selectUser(index)
+                    onActiveFocusChanged: if (activeFocus) accounts.positionViewAtIndex(index, ListView.Contain)
+                }
+            }
+            Edge {
+                id: nextAccounts
+                objectName: "accounts-next"
+                label: "›"; Accessible.name: "More accounts"
+                visible: accountsRow.overflow
+                enabled: !accounts.atXEnd
+                onClicked: root.pageAccounts(1)
             }
         }
         Chip {

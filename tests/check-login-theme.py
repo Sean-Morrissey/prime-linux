@@ -273,6 +273,36 @@ for size in ((1024, 600), (1280, 720), (1920, 1080)):
 passed("1024×600, 1280×720 and 1920×1080 with twelve accounts: the card sits between the time and the corner "
        "buttons, and the account names scroll inside the screen")
 
+# ── more accounts than fit: arrows at the edges, a whole account at a time ─
+v3, _s3 = screen(many, (1024, 600))
+QTest.qWait(100)
+lv, prev, nxt = item(v3, "accounts"), item(v3, "accounts-prev"), item(v3, "accounts-next")
+assert nxt.property("visible") and prev.property("visible"), "no arrows although the names overflow"
+assert not prev.property("enabled") and nxt.property("enabled")
+x0 = lv.property("contentX")
+QTest.mouseClick(v3, Qt.LeftButton, Qt.NoModifier, rect(v3, "accounts-next").center().toPoint())
+QTest.qWait(400)
+x1 = lv.property("contentX")
+assert x1 > x0, (x0, x1)
+right = x1 + lv.width()
+chips = [c for c in lv.property("contentItem").childItems() if c.property("label")]
+assert len(chips) == 12, len(chips)
+edges = [c.x() + c.width() for c in chips]
+assert any(abs(e - right) < 1.5 for e in edges), (right, edges)     # an account ends exactly at the edge
+assert prev.property("enabled")
+QTest.mouseClick(v3, Qt.LeftButton, Qt.NoModifier, rect(v3, "accounts-prev").center().toPoint())
+QTest.qWait(400)
+x2 = lv.property("contentX")
+starts = [c.x() for c in chips]
+assert x2 < x1 and any(abs(st - x2) < 1.5 for st in starts), (x1, x2, starts)
+snap(v3, "login-many-arrows")
+v3.close()
+v4, _s4 = screen(people, (1024, 600))
+assert not item(v4, "accounts-next").property("visible") and not item(v4, "accounts-prev").property("visible")
+v4.close()
+passed("twelve accounts on a small screen: edge arrows show the others a whole account at a time; "
+       "two accounts that fit get no arrows")
+
 # ── power, from the keyboard ─────────────────────────────────────────────
 v, s = screen(people)
 tab_to(v, "Restart")

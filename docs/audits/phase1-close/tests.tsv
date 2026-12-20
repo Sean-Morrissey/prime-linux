@@ -98,3 +98,5 @@ phase2-gate	tests/check-settings-devices.sh	14
 rc7-supplement	tests/check-ssh.sh	23
 rc7-supplement	tests/check-system-files.sh	4
 rc7-supplement	tests/check-login-theme.py	8
+release-gate	tests/check-portable.sh	ALL PASSED
+release-gate	tests/install-in-container.sh	exit 0

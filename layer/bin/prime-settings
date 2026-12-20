@@ -1850,7 +1850,9 @@ def do_undo(e):
             st.setdefault("window_rules", [])
             warning = apply_state(st)
         if u.get("theme"):
-            _restore_theme(u["theme"])
+            missed = _restore_theme(u["theme"])
+            if missed:
+                warning += " Not everything came back: " + ", ".join(missed) + "."
     elif op == "pack":
         if _addon(u["verb"], u["name"]) != 0:
             raise Refuse(f"couldn't {u['verb']} the {u['name']} pack")
@@ -1989,17 +1991,38 @@ def _theme_conf() -> dict:
     return out
 
 
-def _restore_theme(t: dict):
+def _restore_theme(t: dict) -> list:
+    """Put back the look _theme_conf() read. Returns what couldn't be put back, in words
+    (empty: all of it) — never quietly something else in its place."""
     theme = os.path.join(BIN, "prime-theme")
+    tide = os.path.join(LAYER, "wallpapers/prime-tide.jpg")
+    missed = []
+    # the colours and sizes first, over a wallpaper Studio always accepts; the wallpaper
+    # itself afterwards through --set-wall, which takes any file name the person had
+    if run([theme, "--studio-apply", tide, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
+            t.get("MODE") or "dark", t.get("DENSITY") or "standard"]).returncode != 0:
+        missed.append("the colours and sizes")
     wall = t.get("WALL", "")
-    if not (wall and os.path.exists(wall)):
-        wall = os.path.join(LAYER, "wallpapers/prime-tide.jpg")
-    run([theme, "--studio-apply", wall, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
-         t.get("MODE") or "dark", t.get("DENSITY") or "standard"])
-    run([theme, "--set-motion", "on" if t.get("REDUCE_MOTION") == "1" else "off"])
+    if wall and not os.path.isfile(wall):
+        missed.append(f"the wallpaper ({os.path.basename(wall)} isn't there any more — on a drive that's unplugged?)")
+    elif wall and run([theme, "--set-wall", wall]).returncode != 0:
+        missed.append("the wallpaper")
+    if run([theme, "--set-motion", "on" if t.get("REDUCE_MOTION") == "1" else "off"]).returncode != 0:
+        missed.append("reduced motion")
     run([theme, "--apply"])
     if live():
         run(["hyprctl", "reload"])
+    now = _theme_conf()                    # what was written, not what was asked for
+    for k, what in (("ACCENT", "the accent colour"), ("TEXT", "the text size"), ("MODE", "light or dark"),
+                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion")):
+        if k in t and t[k] != now.get(k, "") and what not in missed and \
+                not (what in ("the accent colour", "the text size", "light or dark", "the window style")
+                     and "the colours and sizes" in missed):
+            missed.append(what)
+    if wall and os.path.isfile(wall) and os.path.realpath(now.get("WALL", "")) != os.path.realpath(wall) \
+            and "the wallpaper" not in missed:
+        missed.append("the wallpaper")
+    return missed
 
 
 def t_reset_settings(a):

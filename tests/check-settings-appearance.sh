@@ -418,6 +418,38 @@ def audit(win):
     assert saved("ACCENT") == "f472b6" and "prime-ember.jpg" in wallpaper() and mode() == "light", \
         (saved("ACCENT"), wallpaper()[-60:], mode())
     passed("Undo after reset brings back what reset replaced: the pink accent, Ember and light mode")
+    import shutil as _sh
+    mine = home / "Pictures/beach, 2026.jpg"               # a name Studio itself wouldn't take
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    _sh.copy(Path("layer/wallpapers/prime-ember.jpg"), mine)
+    for args in (["--set-wall", str(mine)], ["--set-density", "compact"], ["--set-text", "large"], ["--set-motion", "on"]):
+        subprocess.run(["prime-theme", *args], check=True, capture_output=True)
+    settle(.3)
+    ok_, msg = settings["toolbox"]("reset_settings", {"section": "all"})
+    assert ok_, msg
+    settle(.5)
+    assert __import__("shlex").split(saved("WALL"))[0].endswith("prime-tide.jpg"), saved("WALL")
+    ok_, msg = settings["toolbox"]("undo_last", {})
+    assert ok_ and "Not everything" not in msg, msg
+    settle(.5)
+    assert __import__("shlex").split(saved("WALL"))[0].endswith("beach, 2026.jpg") and saved("DENSITY") == "compact", \
+        (saved("WALL"), saved("DENSITY"))
+    assert saved("TEXT") == "large" and saved("REDUCE_MOTION") == "1", (saved("TEXT"), saved("REDUCE_MOTION"))
+    passed("Undo after resetting everything: your own wallpaper (a comma in its name), compact windows, large text "
+           "and reduced motion all come back")
+    ok_, msg = settings["toolbox"]("reset_settings", {"section": "all"})
+    assert ok_, msg
+    settle(.3)
+    ok_, msg = settings["toolbox"]("undo_last", {})          # back to the photo…
+    settle(.3)
+    ok_, msg = settings["toolbox"]("reset_settings", {"section": "appearance"})
+    settle(.3)
+    mine.unlink()                                          # …which is then gone (an unplugged drive)
+    ok_, msg = settings["toolbox"]("undo_last", {})
+    assert ok_ and "Not everything came back" in msg and "beach, 2026.jpg isn't there any more" in msg, msg
+    passed("the wallpaper is gone by the time of Undo: it says so, instead of quietly showing another")
+    for args in (["--set-density", "standard"], ["--set-text", "default"], ["--set-motion", "off"]):
+        subprocess.run(["prime-theme", *args], check=True, capture_output=True)
     ok_, msg = settings["toolbox"]("reset_settings", {"section": "appearance"})
     assert ok_, msg
     settle(.5)

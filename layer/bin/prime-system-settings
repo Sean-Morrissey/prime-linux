@@ -6024,7 +6024,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
             def change():                          # home-only is said only when it's so
                 good, why = act("pkexec", sec, "ssh", "on" if v == "lan" else "off", timeout=120)
-                if good and v == "lan" and "ssh=lan" not in sh(sec, "state", timeout=15).split():
+                if good and v == "lan" and "ssh=lan" not in sh("prime-security", "state", timeout=15).split():  # read as the page is
                     words[0] = "Remote sign-in is on — see Privacy & Security for who can reach it"
                 return good, why
             background(win, change, (lambda: words[0]) if v == "lan" else "Remote sign-in is off",

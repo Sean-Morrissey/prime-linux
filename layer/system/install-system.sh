@@ -137,6 +137,9 @@ install_all() {
         install -D -o 0 -g 0 -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
       fi
       changed=1
+      # on record at once: if this install stops before the end, the next one knows this
+      # file is Prime's and doesn't take it for someone else's original
+      grep -qxF "$dst" "$MANIFEST" 2>/dev/null || echo "$dst" >> "$MANIFEST"
     fi
     echo "$dst" >> "$MANIFEST.new"
   done

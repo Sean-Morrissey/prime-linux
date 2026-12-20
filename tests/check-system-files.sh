@@ -72,4 +72,21 @@ grep -q "could not put back" <<<"$out"
 ! grep -q "removed" <<<"$out"
 grep -q theirs "$r4/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/Main.qml"
 pass "a file that can't be put back: uninstall fails with a message, and the kept copy stays"
+
+# an install stops part-way (a later file can't go in), then a release changes a file Prime
+# already put there: the kept original isn't swapped for Prime's older file
+r5=$(mktemp -d); l5=$(mktemp -d); trap 'rm -rf "$r" "$r2" "$r3" "$r4" "$r5" "$l5"' EXIT
+mkdir -p "$r5/usr/share/sddm/themes/prime" "$r5/etc/sddm.conf.d/prime-theme.conf"   # a folder: that file can't go in
+echo "// theirs" > "$r5/usr/share/sddm/themes/prime/Main.qml"
+if bash layer/system/install-system.sh install --no-enable --no-security --root "$r5" >/dev/null 2>&1; then
+  echo "the install should have stopped"; exit 1; fi
+cmp -s layer/system/login/sddm-prime/Main.qml "$r5/usr/share/sddm/themes/prime/Main.qml"   # Prime's went in first
+rmdir "$r5/etc/sddm.conf.d/prime-theme.conf"
+cp -a layer "$l5/layer"
+echo "// the next release" >> "$l5/layer/system/login/sddm-prime/Main.qml"
+bash "$l5/layer/system/install-system.sh" install --no-enable --no-security --root "$r5" >/dev/null 2>&1
+grep -q theirs "$r5/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/Main.qml"
+bash "$l5/layer/system/install-system.sh" uninstall --root "$r5" >/dev/null 2>&1
+grep -q theirs "$r5/usr/share/sddm/themes/prime/Main.qml"
+pass "an install that stopped part-way, then a newer release: the original stays kept, and uninstall puts it back"
 echo; echo "$n passed"; echo "ALL PASSED"

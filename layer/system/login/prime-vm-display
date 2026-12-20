@@ -9,7 +9,7 @@ for path in /sys/class/drm/card[0-9]*; do
     [[ ${path##*/} =~ ^card[0-9]+$ ]] && cards+=("$path")
 done
 (( ${#cards[@]} == 2 )) || exit 0
-display= render=
+display="" render=""
 for path in "${cards[@]}"; do
     devices=("$path"/device/virtio*/features)
     (( ${#devices[@]} == 1 )) || exit 0

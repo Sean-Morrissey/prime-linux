@@ -572,7 +572,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     warn "no snapshot possible on this disk — continuing with every other safety check"
   fi
 
-  local digest=unavailable boot_mode=save images="" installed=""
+  local digest=unavailable boot_mode=save image_copy="" installed=""
   # Never replace the inventory of a broken transaction with its damaged state.
   if [ -e "$STATE/recovery-required" ]; then
     boot_mode=check
@@ -622,9 +622,9 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     if [ "$TESTING" = 0 ] && [ "$boot_mode" = save ] && [ -n "$R_SNAP" ] &&
        [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       rm -f "$STATE/snapshot-images" || return 1
-      if ! images="$(/usr/local/lib/prime-linux/prime-recovery capture "$R_SNAP" 2>>"$LOG")" ||
+      if ! image_copy="$(/usr/local/lib/prime-linux/prime-recovery capture "$R_SNAP" 2>>"$LOG")" ||
          [ "$(boot_digest)" != "$digest" ]; then
-        images=""
+        image_copy=""
         hist "No verified startup image copy. Recovery across a kernel change is unavailable."
       fi
     fi
@@ -691,9 +691,9 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       return 1
     fi
   fi
-  if [[ "$images" =~ ^[0-9a-f]{64}$ ]]; then
+  if [[ "$image_copy" =~ ^[0-9a-f]{64}$ ]]; then
     if ! installed="$(boot_digest check)" ||
-       ! sput snapshot-images "$R_SNAP $images $installed"; then
+       ! sput snapshot-images "$R_SNAP $image_copy $installed"; then
       hist "Could not bind the new boot files. Recovery across a kernel change is unavailable."
     fi
   fi

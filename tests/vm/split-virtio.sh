@@ -9,6 +9,7 @@ if (( $# == 0 )); then
     printf '%s\n' "$settings"
     exit 0
 fi
+# shellcheck disable=SC2163  # each line is NAME=value, exported as it is
 while IFS= read -r setting; do export "$setting"; done <<<"$settings"
 PRIME_VM_RENDER_NODE=$("$selector" --render-node)
 [[ -n $PRIME_VM_RENDER_NODE ]] || exit 1

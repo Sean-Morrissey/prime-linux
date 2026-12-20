@@ -96,6 +96,7 @@ echo '  PASS  native-only system has a complete empty list'
 
 incomplete_community() {
     "$L/bin/prime-update" >"$T/result"
+    # shellcheck disable=SC1112  # Prime's messages really use a typographic apostrophe
     grep -q '^@summary Couldn’t check community apps' "$T/result"
     if "$L/bin/prime-updates-count" --list >"$T/result"; then exit 1; fi
     grep -q '^@summary Update check incomplete' "$T/result"
@@ -117,6 +118,7 @@ incomplete_community 'an empty package database'
 
 stub "$T/bin/timeout" 'exit 124'
 echo '{"text":"17"}' > "$cache"
+# shellcheck disable=SC1112  # Prime's messages really use a typographic apostrophe
 "$L/bin/prime-updates-count" --refresh | jq -e '.text=="17" and .class=="yellow" and (.tooltip|contains("Couldn’t check"))' >/dev/null
 grep -Fxq '{"text":"17"}' "$cache"
 echo '  PASS  timeouts retain the last known count and flag it as stale'

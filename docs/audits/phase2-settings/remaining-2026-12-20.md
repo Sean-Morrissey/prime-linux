@@ -123,7 +123,9 @@ proofs installed the new copy into the disposable guest only.
 |---|---|---|
 | Up to the end of task 15 | $116.01 | Recorded in [bar-2026-12-19.md](bar-2026-12-19.md) |
 | Remaining pages and integration (task 16) | $26.37 | Sean's `/cost`: session total $142.38 less $116.01 |
-| **Running total** | **$142.38** | 4 h 41 min of API time over 18 h 58 min |
+| Gate (task 17) so far: rc.6 upgrades, audits, both rounds of audit fixes | $31.30 | Sean's `/cost`: $173.68 less $142.38 |
+| **Running total** | **$173.68** | 5 h 45 min of API time over 21 h 38 min |
 
 By model, for the whole session: Opus 5.5 $116.44, Opus 5 $22.90, Sonnet 4.6 $3.03, Haiku 4.5 $0.00.
 Only Opus 5.5 changed during task 16 (+$26.36); no other model was used.
+During the gate so far only Opus 5.5 changed again ($147.74, +$31.30). Codex audits ran on Sean's OpenAI plan and aren't in these figures.

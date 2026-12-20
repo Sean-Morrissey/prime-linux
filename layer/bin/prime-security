@@ -8,6 +8,7 @@
 #   prime-security aur              list apps that came from the AUR, and why that matters
 #   prime-security apply            turn the defaults on (administrator; the installer runs it)
 #   prime-security ssh off|on       remote login (SSH): off, or on for your home network only
+#   prime-security state            firewall=… and ssh=… for Settings (no administrator needed)
 #
 # Firewall choice: ufw. CachyOS already ships it switched on, it has ready-made
 # profiles for the apps people use, and a single firewall avoids two tools
@@ -210,7 +211,9 @@ ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from yo
 ssh_set() {
   need_root ssh "$1"
   case "$1" in
-    off) systemctl disable --now sshd.service sshd.socket >/dev/null 2>&1 || true
+    off) # one unit at a time: systemctl refuses the whole list if one is missing, and
+         # newer openssh ships no sshd.socket — so nothing was stopped
+         for u in sshd.service sshd.socket; do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
          if ssh_on; then echo "@bad Remote sign-in is still on. Ask for help before connecting to a public network."; return 1; fi
          echo "Remote login (SSH) is off." ;;
     on)  ufw_enabled || { echo "@bad Turn on Prime’s firewall before enabling remote sign-in."; return 1; }
@@ -222,6 +225,20 @@ ssh_set() {
          echo "Safer still: log in with a key instead of a password (ssh-copy-id from the other computer)." ;;
     *)   echo "usage: prime-security ssh off|on" >&2; return 2 ;;
   esac
+}
+
+# what Settings shows its controls from — read here, not guessed from report text
+#   firewall=firewalld|on|off|none (on/off: ufw)   ssh=off|lan|everyone
+state() {
+  local fw ssh
+  if systemctl is-active --quiet firewalld.service 2>/dev/null; then fw=firewalld
+  elif ! command -v ufw >/dev/null 2>&1 && [ ! -e "$UFW_DIR/ufw.conf" ]; then fw=none
+  elif ufw_enabled; then fw=on
+  else fw=off; fi
+  if ! ssh_on; then ssh=off
+  elif ssh_everyone; then ssh=everyone
+  else ssh=lan; fi
+  printf 'firewall=%s\nssh=%s\n' "$fw" "$ssh"
 }
 
 # ── everything else in the report ────────────────────────────────────────────
@@ -356,6 +373,7 @@ case "${1:-status}" in
   apply)           apply ;;
   fix-permissions) fix_permissions ;;
   ssh)             ssh_set "${2:-}" ;;
+  state)           state ;;
   aur)
     list="$(aur_list)"
     if [ -z "$list" ]; then echo "No apps from the AUR on this computer."; exit 0; fi
@@ -365,6 +383,6 @@ case "${1:-status}" in
     echo "These are built from recipes written by volunteers. Nobody reviews them, and"
     echo "malware has been found there before. Prime never updates them by itself;"
     echo "\"Update everything\" asks you first. Remove one you don't need with: paru -Rns <name>" ;;
-  -h|--help|help)  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help)  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "unknown command: $1 (try: prime-security help)" >&2; exit 2 ;;
 esac

@@ -1451,7 +1451,8 @@ ROW_TARGETS = {
             "Processor, memory and graphics use": ("cpu", "memory", "ram", "gpu", "system monitor", "stats"),
             "Restart the bar": ("bar missing", "bar gone", "bar froze", "reload bar")},
     "dock": {"Show the dock": ("taskbar",), "Position": ("dock position",), "Size": ("dock size",)},
-    "security": {"Firewall": (), "Get a file back": ("file history",)},
+    "security": {"Firewall": (), "Remote sign-in": ("ssh", "remote login", "remote access"), "Recommended protection": ("protection", "apply"),
+                 "Safety check": ("permissions", "encryption", "updates", "aur"), "Get a file back": ("file history",)},
     "storage": {"Back up now": ("backup", "back up", "time machine", "backup now"),
                 "Backup drive": ("backup drive", "backup disk", "external drive", "usb backup"),
                 "Open a backup": ("restore", "restore from backup", "get a file back from backup"),
@@ -1555,6 +1556,27 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         color: @accent_color;
         background: alpha(@accent_bg_color, 0.15);
     }
+    .settings-hero {
+        padding: 18px 20px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, alpha(@accent_bg_color, 0.24), alpha(@accent_bg_color, 0.06));
+        box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.18);
+    }
+    .settings-hero.ok { background: linear-gradient(135deg, alpha(@success_color, 0.22), alpha(@success_color, 0.05));
+                        box-shadow: inset 0 0 0 1px alpha(@success_color, 0.2); }
+    .settings-hero.warn { background: linear-gradient(135deg, alpha(@warning_color, 0.22), alpha(@warning_color, 0.05));
+                          box-shadow: inset 0 0 0 1px alpha(@warning_color, 0.2); }
+    .settings-hero.bad { background: linear-gradient(135deg, alpha(@error_color, 0.22), alpha(@error_color, 0.05));
+                         box-shadow: inset 0 0 0 1px alpha(@error_color, 0.2); }
+    .settings-hero-title { font-size: 1.45em; font-weight: 700; }
+    .settings-hero-icon { padding: 12px; border-radius: 16px; color: @accent_color; background: alpha(@accent_bg_color, 0.2); }
+    .settings-hero.ok .settings-hero-icon { color: @success_color; background: alpha(@success_color, 0.18); }
+    .settings-hero.warn .settings-hero-icon { color: @warning_color; background: alpha(@warning_color, 0.18); }
+    .settings-hero.bad .settings-hero-icon { color: @error_color; background: alpha(@error_color, 0.18); }
+    .settings-status-ok { color: @success_color; }
+    .settings-status-warn { color: @warning_color; }
+    .settings-status-bad { color: @error_color; }
+    .settings-status-info { opacity: 0.6; }
     .page-intro { opacity: 0.75; }
     .big-number { font-size: 1.6em; font-weight: 700; }
     .bar-track { background: alpha(currentColor, 0.12); border-radius: 99px; min-height: 8px; }
@@ -1814,6 +1836,44 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             r.add_prefix(Gtk.Image.new_from_icon_name(icon))
         g.add(r)
         return r
+
+    def hero(page, icon, title, subtitle, tone="accent", image=None):
+        """The card at the top of a page that says, in one line, where things stand."""
+        g = Adw.PreferencesGroup()
+        box = Gtk.Box(spacing=16)
+        box.add_css_class("settings-hero")
+        box.add_css_class(tone)
+        if image is not None:
+            pic = image
+        else:
+            pic = Gtk.Image.new_from_icon_name(icon)
+            pic.set_pixel_size(36)
+            pic.add_css_class("settings-hero-icon")
+        pic.set_valign(Gtk.Align.CENTER)
+        box.append(pic)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER, hexpand=True)
+        t = Gtk.Label(label=title, xalign=0, wrap=True)
+        t.add_css_class("settings-hero-title")
+        words.append(t)
+        if subtitle:
+            st = Gtk.Label(label=subtitle, xalign=0, wrap=True)
+            st.add_css_class("dim-label")
+            words.append(st)
+        box.append(words)
+        box.update_property([Gtk.AccessibleProperty.LABEL], [f"{title}. {subtitle}" if subtitle else title])
+        box.prime_title, box.prime_subtitle = title, subtitle
+        g.add(box)
+        page.add(g)
+        page.prime_hero = box
+        return box
+
+    STATUS_ICONS = {"ok": "object-select-symbolic", "warn": "dialog-warning-symbolic",
+                    "bad": "dialog-error-symbolic", "info": "dialog-information-symbolic"}
+
+    def status_icon(level):
+        img = Gtk.Image.new_from_icon_name(STATUS_ICONS.get(level, STATUS_ICONS["info"]))
+        img.add_css_class(f"settings-status-{level if level in STATUS_ICONS else 'info'}")
+        return img
 
     def opener(g, title, subtitle, cmd, label="Open"):
         r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
@@ -5551,63 +5611,95 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     def p_security(win):
         page = Adw.PreferencesPage()
-        g = group(page, "Safety check", "What protects this computer, in plain words")
         rows = [l.split("\t") for l in sh("prime-security", "status", "--tsv", timeout=20).splitlines() if "\t" in l]
-        icons = {"ok": "emblem-ok-symbolic", "warn": "dialog-warning-symbolic", "bad": "dialog-error-symbolic",
-                 "info": "dialog-information-symbolic"}
-        words = {"ok": "OK", "warn": "Worth a look", "bad": "Needs you", "info": "Note"}
-        for r in rows:
+        state = dict(l.split("=", 1) for l in sh("prime-security", "state", timeout=10).splitlines() if "=" in l)
+        sec = "/usr/local/lib/prime-linux/prime-security"
+        bad = sum(r[0] == "bad" for r in rows)
+        warn = sum(r[0] == "warn" for r in rows)
+        if not rows:
+            hero(page, "security-medium-symbolic", "Couldn't run the safety check",
+                 "Try again in a moment — nothing has changed", "warn")
+        elif bad:
+            hero(page, "security-low-symbolic", f"{bad} thing{'s' if bad > 1 else ''} need{'' if bad > 1 else 's'} you",
+                 "Each one below has its fix next to it", "bad")
+        elif warn:
+            hero(page, "security-high-symbolic", "This computer is protected",
+                 f"{warn} suggestion{'s' if warn > 1 else ''} below, if you'd like to be safer still", "ok")
+        else:
+            hero(page, "security-high-symbolic", "This computer is protected",
+                 f"All {len(rows)} checks passed", "ok")
+
+        ga = group(page, "Protection")
+        fw = state.get("firewall", "")
+        if fw == "firewalld":
+            info(ga, "Firewall", "On — run by firewalld, so its own settings decide what gets in",
+                 "network-wired-symbolic")
+        elif fw in ("on", "off"):
+            switch(win, ga, "Firewall",
+                   "On — nothing on the network can connect in unless you allow it" if fw == "on"
+                   else "Off — other computers on the network can reach anything you run", fw == "on",
+                   lambda on: (background(
+                       win,
+                       (lambda: act("pkexec", sec, "apply", timeout=120)) if on
+                       else (lambda: act("pkexec", "ufw", "--force", "disable", timeout=60)),
+                       "Firewall is on" if on else "Firewall is off",
+                       "Couldn't change the firewall",
+                   ), (True, ""))[1])
+        else:
+            buttons_row(ga, "Firewall", "Not installed — Prime can add one and switch it on", [
+                ("Turn on", lambda: background(win, lambda: act("pkexec", sec, "apply", timeout=300),
+                                               "Firewall is on", "Couldn't turn the firewall on"), "suggested"),
+            ])
+        ssh = state.get("ssh", "")
+        opts = [("Off", "off"), ("From my home network", "lan")]
+        if ssh == "everyone":
+            opts.append(("Any network", "everyone"))
+
+        def set_ssh(v):
+            if v == "everyone":
+                return False, ""
+            if v == "lan" and fw != "on":
+                return False, ("Remote sign-in needs the firewall on, to keep it to your home network" if fw != "firewalld"
+                               else "firewalld is in charge here — open SSH in its own settings")
+            background(win, lambda: act("pkexec", sec, "ssh", "on" if v == "lan" else "off", timeout=120),
+                       "Remote sign-in: home network only" if v == "lan" else "Remote sign-in is off",
+                       "Couldn't change remote sign-in")
+            return True, ""
+        choice(win, ga, "Remote sign-in", "Use this computer from another one, over SSH",
+               opts, ssh, set_ssh)
+        buttons_row(ga, "Recommended protection", "Firewall, safe network settings and home-network discovery — "
+                    "the way Prime ships. Asks for your password", [
+            ("Apply", lambda: background(win, lambda: act("pkexec", sec, "apply", timeout=300),
+                                         "Recommended protection applied", "Couldn't apply protection"), ""),
+        ])
+
+        g = group(page, "Safety check", "What protects this computer, in plain words")
+        words = {"ok": "Fine", "warn": "Worth a look", "bad": "Needs you", "info": "Note"}
+        passed_ = [r for r in rows if r[0] == "ok"]
+        fold = None
+        if passed_ and len(passed_) < len(rows):        # the things to look at first; what passed, folded away
+            fold = Adw.ExpanderRow(title=GLib.markup_escape_text(
+                f"{len(passed_)} more check{'s' if len(passed_) > 1 else ''} passed"))
+            fold.add_prefix(status_icon("ok"))
+        for r in sorted(rows, key=lambda r: {"bad": 0, "warn": 1, "info": 2}.get(r[0], 3)):
+            if fold is not None and r[0] == "ok" and fold.get_parent() is None:
+                g.add(fold)
             lvl, msg = r[0], r[1]
             fix = r[2] if len(r) > 2 else ""
             repair = r[3] if len(r) == 4 else ""
             if fix and repair and lvl in ("bad", "warn"):
-                row = opener(g, msg, words[lvl], [os.path.join(BIN, "prime-fix"), repair], fix)
-                row.add_prefix(Gtk.Image.new_from_icon_name(icons[lvl]))
+                row = opener(g, msg, "", [os.path.join(BIN, "prime-fix"), repair], fix)
             else:
-                row = info(g, msg, f"{words.get(lvl, '')}{' — ' + fix if fix else ''}", icons.get(lvl))
+                row = Adw.ActionRow(title=GLib.markup_escape_text(msg), subtitle=GLib.markup_escape_text(fix))
+                (fold.add_row if fold is not None and lvl == "ok" else g.add)(row)
+            row.set_title_lines(0)
+            row.add_prefix(status_icon(lvl))
             row.update_property([Gtk.AccessibleProperty.DESCRIPTION], [words.get(lvl, "")])
-        if not rows:
-            info(g, "Safety check", "Couldn't read it right now")
-
-        ga = group(page, "Protection controls", "Turn protections on or fix permissions with one click")
-        fw_on = any("firewall is on" in r[1].lower() for r in rows if len(r) >= 2 and r[0] == "ok")
-        ssh_on = any("remote login" in r[1].lower() and "is off" not in r[1].lower() for r in rows if len(r) >= 2)
-        switch(win, ga, "Firewall", "Blocks unwanted incoming connections from the network", fw_on,
-               lambda on: (background(
-                   win,
-                   lambda: act("pkexec", "ufw", "--force", "enable" if on else "disable", timeout=60)
-                   if has("ufw") else (False, "Firewall tool is not installed"),
-                   "Firewall turned on" if on else "Firewall turned off",
-                   "Couldn't change firewall",
-               ), (True, ""))[1])
-        switch(win, ga, "Limit remote sign-in to local network", "Allows remote sign-in only from devices on your home network", ssh_on,
-               lambda on: (background(
-                   win,
-                   lambda: act("pkexec", "/usr/local/lib/prime-linux/prime-security", "ssh", "on" if on else "off", timeout=60),
-                   "Remote sign-in limited to your local network" if on else "Remote sign-in turned off",
-                   "Couldn't change remote sign-in",
-               ), (True, ""))[1])
-        buttons_row(ga, "Fix private file permissions", "Make Prime's private files and saved copies readable only by you", [
-            ("Fix permissions", lambda: background(
-                win,
-                lambda: act("prime-security", "fix-permissions", timeout=20),
-                "Private file permissions fixed",
-                "Couldn't fix permissions",
-            ), ""),
-        ])
-        buttons_row(ga, "Apply recommended protection", "Turn on Prime's firewall and safe network defaults (asks for your password)", [
-            ("Apply protection", lambda: background(
-                win,
-                lambda: act("pkexec", "/usr/local/lib/prime-linux/prime-security", "apply", timeout=60),
-                "Recommended protection applied",
-                "Couldn't apply protection",
-            ), "suggested"),
-        ])
 
         g2 = group(page, "More")
-        opener(g2, "Full security check", "With the fix for anything that needs you",
+        opener(g2, "Full security check", "The same report in its own window, to keep open or share",
                ["prime-panel", "--title", "Security check", "--", os.path.join(BIN, "prime-security"), "status"], "Open")
-        opener(g2, "Get a file back", "File History", ["prime-file-history"], "Open")
+        opener(g2, "Get a file back", "File History — earlier copies of your files", ["prime-file-history"], "Open")
         return page
 
     def p_printers(win):

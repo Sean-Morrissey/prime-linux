@@ -370,6 +370,28 @@ def audit(win):
     (sysd / "sshd.service.active").touch()
     assert "ssh=lan" not in sec("state")[1]
     reset_ssh()
+    # D58: a rule for one connection only. Tailscale's "everything in on tailscale0" lets in
+    # the people on that private network, not every network; it must not fail the update
+    vpn = "### tuple ### allow any any 0.0.0.0/0 any 0.0.0.0/0 in_tailscale0 comment=5461696c7363616c65\n"
+    rules.write_text(base + vpn)
+    rc, out = sec("ssh", "on")
+    assert rc == 0 and ssh_live(), (rc, out)
+    assert "ssh=lan" in sec("state")[1]
+    rc, out = sec("firewall", "on")
+    assert rc == 0 and fw_on(), (rc, out)
+    st = sec("status")[1]
+    assert "open to every network" not in st and "Open to every network" not in st, st
+    assert "private network (VPN)" in st, st
+    assert vpn in rules.read_text(), rules.read_text()
+    reset_ssh()
+    passed("a rule for a VPN connection only (Tailscale) isn't 'every network': remote sign-in and firewall on still work")
+    rules.write_text(base + vpn.replace("in_tailscale0", "in_eth0"))
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=unknown" in st, st
+    assert "doesn't make clear who can reach it" in sec("status")[1]
+    reset_ssh()
+    passed("a rule for one ordinary connection: Settings can't tell who it lets in, and says so")
     rules.write_text(base)
     (sysd / "ufw.service.active").unlink()                 # the firewall is set up, but not running
     (sysd / "sshd.service.active").touch()

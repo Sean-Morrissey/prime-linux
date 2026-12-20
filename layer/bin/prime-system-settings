@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import html
 import json
+import filecmp
 import os
 import re
 import shlex
@@ -3919,6 +3920,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                  "prime-ember.jpg", "prime-graphite.jpg", "prime-emblem.jpg"]
         paths = [os.path.join(LAYER, "wallpapers", n) for n in order if n in shipped]
         cur = os.path.realpath(now["wallpaper"]) if now else ""
+        # one of Prime's own, saved from another copy of Prime (an older install): that tile
+        same = [p for p in paths if os.path.basename(p) == os.path.basename(cur)]
+        if cur and same and os.path.realpath(same[0]) != cur:
+            try:
+                if filecmp.cmp(same[0], cur, shallow=False):
+                    cur = os.path.realpath(same[0])
+            except OSError:
+                pass
         items = [(p, WALLPAPER_NAMES[os.path.basename(p)], thumbnail(p)) for p in paths]
         if cur and cur not in [os.path.realpath(p) for p in paths] and thumbnail(cur) is not None:
             items.insert(0, (cur, os.path.splitext(os.path.basename(cur))[0][:24], thumbnail(cur)))

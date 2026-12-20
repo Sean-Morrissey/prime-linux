@@ -270,6 +270,20 @@ def audit(win):
     wp = tiles("Wallpaper")
     assert os.path.basename(chosen(wp)[0]) == "my-photo.jpg" and list(wp.prime_children)[0].endswith("my-photo.jpg")
     passed("Add a picture…: a text file is refused, a photo becomes the wallpaper and leads the grid, chosen")
+    import shutil, subprocess
+    # the wallpaper saved from another copy of Prime (an older install, Welcome's own copy):
+    # it's that shipped wallpaper, not a second "prime-tide" tile next to Tide
+    other = home / "elsewhere/wallpapers"
+    other.mkdir(parents=True)
+    shutil.copy("layer/wallpapers/prime-tide.jpg", other / "prime-tide.jpg")
+    subprocess.run(["prime-theme", "--set-wall", str(other / "prime-tide.jpg")], check=True, capture_output=True)
+    wait(lambda: "elsewhere" in wallpaper(), 20)
+    settle(1); show()
+    wp = tiles("Wallpaper")
+    labels = [html.unescape(c.get_child().get_last_child().get_label()) for c in wp.prime_children.values()]
+    assert labels.count("Tide") == 1 and "prime-tide" not in labels, labels
+    assert [os.path.basename(v) for v in chosen(wp)] == ["prime-tide.jpg"] and "Tide" == labels[0], (chosen(wp), labels)
+    passed("the same wallpaper saved from another copy of Prime: one Tide tile, chosen — no 'prime-tide' duplicate")
     capture(win, "appearance-changed")
 
     # ── windows ──────────────────────────────────────────────────────────

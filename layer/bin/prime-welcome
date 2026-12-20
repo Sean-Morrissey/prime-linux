@@ -231,6 +231,13 @@ def pack_needs_password(pack):
         return False
 
 
+def current_autonomy():
+    """How much Prime may do on its own right now (prime-settings autonomy: "auto-user: …")."""
+    ok, out = settings("autonomy", json_out=False)
+    level = out.split(":")[0].strip() if ok else ""
+    return level if level in [k for k, _t, _d in AUTONOMY] else "suggest"
+
+
 def apply_answers(a, log=print, interactive=True):
     """Everything the window's last step does. Returns a list of summary rows."""
     rows = []
@@ -239,15 +246,21 @@ def apply_answers(a, log=print, interactive=True):
     if a.get("accent"):
         ok, msg = settings("run", "set_accent", json.dumps({"color": a["accent"]}))
         name = a.get("accent_name") or dict((h, n) for n, h in ACCENTS).get(a["accent"].lower(), "Custom colour")
-        rows.append(("Accent colour", name, ok))
+        rows.append(("Accent colour", name if ok else f"{name} didn't go on. Choose it in Settings › Appearance", ok))
     if a.get("wallpaper"):
         ok, msg = settings("run", "set_wallpaper", json.dumps({"name": os.path.basename(a["wallpaper"])}))
-        rows.append(("Wallpaper", os.path.splitext(os.path.basename(a["wallpaper"]))[0].replace("prime-", "").title(), ok))
+        name = os.path.splitext(os.path.basename(a["wallpaper"]))[0].replace("prime-", "").title()
+        rows.append(("Wallpaper", name if ok else f"{name} didn't go on. Choose it in Settings › Appearance", ok))
     write_identity(a)
     rows.append(("Name", (a.get("name") or default_name() or "you"), True))
     if a.get("autonomy"):
         ok, _ = settings("autonomy", a["autonomy"], json_out=False)
-        rows.append(("Assistant permissions", dict((k, t) for k, t, _ in AUTONOMY)[a["autonomy"]], ok))
+        title = dict((k, t) for k, t, _ in AUTONOMY)[a["autonomy"]]
+        rows.append(("Assistant permissions", title if ok else
+                     f"Couldn't change it — it's as it was. Choose “{title}” in Settings › AI Assistant", ok))
+    elif a.get("autonomy_kept"):                  # the step was skipped: say what stays in force
+        rows.append(("Assistant permissions", dict((k, t) for k, t, _ in AUTONOMY).get(a["autonomy_kept"], "")
+                     + " (as before)", True))
     if a.get("updates"):
         ok, msg = settings("run", "set_update_policy", json.dumps({"policy": a["updates"]}))
         title = dict((k, t) for k, t, _ in UPDATES)[a["updates"]]
@@ -264,7 +277,8 @@ def apply_answers(a, log=print, interactive=True):
     for p in quiet:
         r = subprocess.run([os.path.join(BIN, "prime-addon"), "enable", p], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True)
-        rows.append((f"{p.title()} pack", "on" if r.returncode == 0 else "couldn't switch it on", r.returncode == 0))
+        rows.append((f"{p.title()} pack", "on" if r.returncode == 0 else
+                     "Couldn't switch it on. Try again in Settings › Apps", r.returncode == 0))
     if loud and interactive:
         # one Prime window installs them in turn; the password is asked in a Prime box
         script = "; ".join(f"{shlex.quote(os.path.join(BIN, 'prime-addon'))} enable {shlex.quote(p)}" for p in loud)
@@ -359,8 +373,9 @@ def gui(screenshots=None):
             self.set_default_size(820, 680)
             self.add_css_class("prime-welcome")
             th = current_theme()
+            self.autonomy_now = current_autonomy()
             self.a = {"name": default_name(), "accent": th["ACCENT"], "accent_name": "",
-                      "wallpaper": th["WALL"], "uses": [], "updates": "automatic", "autonomy": "suggest",
+                      "wallpaper": th["WALL"], "uses": [], "updates": "automatic", "autonomy": self.autonomy_now,
                       "text_scale": "normal"}
             adw = os.path.join(os.path.expanduser("~"), ".config/prime/theme/adw.css")
             if os.path.exists(adw):            # Prime's surfaces (prime-theme); the accent below follows the picker
@@ -628,7 +643,8 @@ def gui(screenshots=None):
             self.scale.set_round_digits(0)
             for i, (_, title, _) in enumerate(AUTONOMY):
                 self.scale.add_mark(i, Gtk.PositionType.BOTTOM, title)
-            self.scale.set_value(0)
+            levels = [k for k, _t, _d in AUTONOMY]          # starts where it is now, not at the lowest
+            self.scale.set_value(levels.index(self.autonomy_now) if self.autonomy_now in levels else 0)
             self.labelled(self.scale, "How much Prime may do on its own")
             self.auto_desc = Gtk.Label(xalign=0, wrap=True, css_classes=["title-4"])
             self.scale.connect("value-changed", self.on_scale)
@@ -665,13 +681,20 @@ def gui(screenshots=None):
             grp = Adw.PreferencesGroup()
             for title, value, ok in rows:
                 r = Adw.ActionRow(title=title)
-                r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END,
-                                       max_width_chars=34, xalign=1))
+                if ok is False:                   # what to do, in full, under the line — never cut off
+                    r.set_subtitle(GLib.markup_escape_text(value))
+                    r.set_subtitle_lines(0)
+                else:
+                    r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END,
+                                           max_width_chars=34, xalign=1))
                 icon = {True: "object-select-symbolic", None: "emblem-synchronizing-symbolic"}.get(ok, "dialog-warning-symbolic")
                 r.add_prefix(Gtk.Image(icon_name=icon, css_classes=["done-row-icon"] if ok else []))
                 grp.add(r)
             self.done_box.append(grp)
-            if any(ok is False for *_r, ok in rows):
+            if any(t == "Setup stopped partway" for t, *_r in rows):
+                self.stack.get_child_by_name("done").prime_title.set_text("Setup didn't finish")
+                self.done_sub.set_text("Something went wrong part of the way through. You can run it again any time.")
+            elif any(ok is False for *_r, ok in rows):
                 self.stack.get_child_by_name("done").prime_title.set_text("A few things need a look")
                 self.done_sub.set_text("Everything else is set up. Each line with a warning says what to do — "
                                        "or ask Prime.")
@@ -721,12 +744,14 @@ def gui(screenshots=None):
                 a.pop("updates", None)
             if not getattr(self, "apply_autonomy", True):
                 a.pop("autonomy", None)
+                a["autonomy_kept"] = self.autonomy_now
 
             def work():
                 try:
                     rows = apply_answers(a)
-                except Exception as e:
-                    rows = [("Something went wrong", str(e), False)]
+                except Exception:
+                    rows = [("Setup stopped partway", "Some of your choices may not be in place. "
+                             "Open it again: " + "Settings › Users & Accounts › Set up my computer again", False)]
                 GLib.idle_add(self.fill_done, rows)
             threading.Thread(target=work, daemon=True).start()
 

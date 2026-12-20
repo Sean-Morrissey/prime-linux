@@ -5843,9 +5843,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         # The copy that makes changes is installed with the system pieces of an update.
         # Until those are in, it's the old one: it may not know these commands, or keep
         # remote sign-in safe the way this page promises. Changes wait for it.
+        # Asked on its own, never read from the report: a report that timed out says nothing.
         probe = os.environ.get("PRIME_SEC_INSTALLED", sec)
         m = re.search(r"^api=(\d+)$", sh(probe, "version", timeout=5) if os.path.exists(probe) else "", re.M)
-        stale = bool(rows) and not (m and int(m.group(1)) >= 2)
+        stale = not (m and int(m.group(1)) >= 2)
+        sec_fixes = {"firewall", "ssh-off", "ssh-lan"}       # the repairs that run the installed helper
         later = "Finish installing the update first — Settings › Updates › Update everything"
         bad = sum(r[0] == "bad" for r in rows)
         warn = sum(r[0] == "warn" for r in rows)
@@ -5886,8 +5888,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                    ), (True, ""))[1])
         else:
             buttons_row(ga, "Firewall", "Not installed — Prime can add one and switch it on", [
-                ("Turn on", lambda: background(win, lambda: act("pkexec", sec, "apply", timeout=300),
-                                               "Firewall is on", "Couldn't turn the firewall on"), "suggested"),
+                ("Turn on", lambda: win.toast(later) if stale else background(
+                    win, lambda: act("pkexec", sec, "apply", timeout=300),
+                    "Firewall is on", "Couldn't turn the firewall on"), "" if stale else "suggested"),
             ])
         ssh = state.get("ssh", "")
         opts = [("Off", "off"), ("From my home network", "lan")]
@@ -5916,6 +5919,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 win, lambda: act("pkexec", sec, "apply", timeout=300),
                 "Recommended protection applied", "Couldn't apply protection"), ""),
         ])
+        if stale:                                  # readable, but plainly not available until the update is in
+            def tree(w):
+                yield w
+                c = w.get_first_child()
+                while c:
+                    yield from tree(c)
+                    c = c.get_next_sibling()
+            for w in list(tree(ga)):
+                if isinstance(w, Adw.PreferencesRow) and html.unescape(w.get_title()) != "Finish installing the update":
+                    w.set_sensitive(False)
 
         g = group(page, "Safety check", "What protects this computer, in plain words")
         words = {"ok": "Fine", "warn": "Worth a look", "bad": "Needs you", "info": "Note"}
@@ -5931,7 +5944,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             lvl, msg = r[0], r[1]
             fix = r[2] if len(r) > 2 else ""
             repair = r[3] if len(r) == 4 else ""
-            if fix and repair and lvl in ("bad", "warn"):
+            if fix and repair and lvl in ("bad", "warn") and stale and repair in sec_fixes:
+                row = Adw.ActionRow(title=GLib.markup_escape_text(msg),
+                                    subtitle=GLib.markup_escape_text(f"{fix} — once the update is finished"))
+                b = Gtk.Button(label=fix, valign=Gtk.Align.CENTER, sensitive=False)
+                b.update_property([Gtk.AccessibleProperty.LABEL], [f"{fix}: {msg}"])
+                row.add_suffix(b)
+                g.add(row)
+            elif fix and repair and lvl in ("bad", "warn"):
                 row = opener(g, msg, "", [os.path.join(BIN, "prime-fix"), repair], fix)
             else:
                 row = Adw.ActionRow(title=GLib.markup_escape_text(msg), subtitle=GLib.markup_escape_text(fix))

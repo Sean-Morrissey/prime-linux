@@ -69,6 +69,15 @@ ufw_policy() { local p; p="$(sed -n 's/^DEFAULT_INPUT_POLICY="\{0,1\}\([A-Z]*\).
 ufw_shut() { ufw_enabled && case "$(ufw_policy)" in DROP|REJECT) true ;; *) false ;; esac; }
 # filtering right now, not just configured to (only an administrator can ask ufw)
 ufw_active() { ufw status 2>/dev/null | head -1 | grep -q '^Status: active'; }
+# running now, as far as this account can tell: ufw.service loaded the rules (and,
+# for an administrator, ufw itself says it's filtering). Not running: can't promise anything.
+ufw_running() {
+  systemctl is-active --quiet ufw.service 2>/dev/null || return 1
+  if [ "$(id -u)" = 0 ] || [ "$TESTING" = 1 ]; then ufw_active; fi
+}
+# the rule files that decide what gets in; both must be readable (IPv6 unless ufw doesn't do it)
+ufw_files() { echo "$UFW_DIR/user.rules"; grep -q '^IPV6=no' "$UFW_DEFAULTS" 2>/dev/null || echo "$UFW_DIR/user6.rules"; }
+ufw_readable() { local f; while read -r f; do [ -f "$f" ] && [ -r "$f" ] || return 1; done < <(ufw_files); }
 # does a rule's port field reach 22/tcp? "any", a list (22,80), a range (20:30), or the name
 port22() { # <port> <proto>
   case "$2" in tcp|any) ;; *) return 1 ;; esac
@@ -82,11 +91,19 @@ port22() { # <port> <proto>
   return 1
 }
 plural() { [ "$1" = 1 ] && echo "$1 $2" || echo "$1 ${3:-${2}s}"; }
-ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule (user.rules is readable without root)
-  cat "$UFW_DIR/user.rules" "$UFW_DIR/user6.rules" 2>/dev/null \
-    | awk '/^### tuple ### (allow|limit) / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) { print $6, $5, $9; break } }'   # port proto source (app rules: "… OpenSSH - in")
+ufw_tuples() { # "<action> <port> <proto> <source>" for every incoming rule, in the order ufw applies
+  # them, each file starting with "file" (user.rules is readable without root)
+  local f
+  while read -r f; do
+    echo file
+    awk '/^### tuple ### / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) { print $4, $6, $5, $9; break } }' "$f" 2>/dev/null   # app rules: "… OpenSSH - in"
+  done < <(ufw_files)
+}
+ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule
+  ufw_tuples | awk '$1 == "allow" || $1 == "limit" { print $2, $3, $4 }'
 }
 is_lan() { case "$1" in 10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*|fe80:*|fd*|127.*|::1*) return 0 ;; esac; return 1; }
+reaches_lan() { is_lan "$1" || [ "$1" = 0.0.0.0/0 ] || [ "$1" = ::/0 ] || [ "$1" = any ]; }
 
 firewall_status() {
   if systemctl is-active --quiet firewalld.service 2>/dev/null; then
@@ -101,6 +118,13 @@ firewall_status() {
     DROP|REJECT) ;;
     *) row bad "The firewall is on, but its settings can't be read, so it may let everything in" "Turn the firewall on" firewall; return ;;
   esac
+  if ! ufw_running; then
+    row bad "The firewall is set to be on, but it isn't running right now" "Turn the firewall on" firewall; return
+  fi
+  if ! ufw_readable; then
+    row warn "The firewall is on, but its rules can't be read, so Prime can't tell what they let in" \
+      "If you don’t recognize changes to the firewall, ask for help reviewing them."; return
+  fi
   row ok "Firewall is on — nothing can connect in unless you allow it"
   local port proto src open=() lan=0
   while read -r port proto src; do
@@ -149,7 +173,8 @@ firewall_apply() {
     elif [ -n "$was_open" ]; then echo "  remote login (SSH): was open to every network — now your home network only"; fi
   fi
   if ufw --force enable >/dev/null; then
-    systemctl enable ufw.service >/dev/null 2>&1 || return 1
+    systemctl enable --now ufw.service >/dev/null 2>&1 || return 1
+    [ $lan_ok = 0 ] || ! ssh_on || [ "$(ssh_reach)" = lan ] || lan_ok=0
     echo "  firewall on: nothing gets in, except discovery from your own network ($(plural "${#rules[@]}" rule))"
     if [ $lan_ok = 0 ]; then          # the firewall is still better on; but don't call this done
       echo "@bad Remote sign-in (SSH) may still be reachable from every network: a firewall rule didn’t go in, or one lets every network reach it. Switch remote sign-in off, or ask for help with the firewall rules."
@@ -164,16 +189,18 @@ firewall_apply() {
 
 # ── remote login ─────────────────────────────────────────────────────────────
 SSHD_CONFIG="${PRIME_SSHD_CONFIG:-/etc/ssh/sshd_config}"
-# on, off, or unknown: systemd didn't answer. is-active names a state for every unit,
-# installed or not, so no answer means it couldn't be asked — never taken as off.
+# on, off, or unknown: systemd didn't answer. is-active and is-enabled name a state for
+# every unit, installed or not ("inactive", "not-found"), so no answer means it couldn't
+# be asked — never taken as off. Off is only ever the confirmed states: stopped, and
+# disabled, masked or not installed. Anything else may start it, so it counts as on.
 ssh_state() {
   local u a e on=0
   for u in sshd.service sshd.socket; do
     a="$(systemctl is-active "$u" 2>/dev/null)"
-    [ -n "$a" ] || { echo unknown; return; }
-    case "$a" in active|activating|reloading|refreshing|deactivating) on=1 ;; esac
     e="$(systemctl is-enabled "$u" 2>/dev/null)"
-    case "$e" in enabled|enabled-runtime|static|indirect|generated|transient|alias|linked|linked-runtime) on=1 ;; esac
+    [ -n "$a" ] && [ -n "$e" ] || { echo unknown; return; }
+    case "$a" in inactive|failed) ;; *) on=1 ;; esac
+    case "$e" in disabled|masked|masked-runtime|not-found) ;; *) on=1 ;; esac
   done
   [ $on = 1 ] && echo on || echo off
 }
@@ -202,22 +229,36 @@ ssh_passwords() { # → yes|no
   # keyboard-interactive through PAM asks for the same password
   if [ "${pw:-yes}" = yes ] || [ "$kbd" = yes ]; then echo yes; else echo no; fi
 }
-# is port 22 reachable from outside your own network? (no firewall, or a rule for anyone)
-ssh_everyone() {
-  systemctl is-active --quiet firewalld.service 2>/dev/null && return 1     # firewalld: its zones decide; not ours to judge
-  ufw_shut || return 0
-  local port proto src
-  while read -r port proto src; do
+# who can reach port 22: everyone (no firewall, or a rule for anyone), lan (only the
+# home networks' allow rules), or unsure — the firewall isn't running, its rules can't
+# be read, or a deny/reject/limit rule comes before the home-network allows (ufw takes
+# the first rule that matches, so that one decides, not the allow).
+ssh_reach() {
+  systemctl is-active --quiet firewalld.service 2>/dev/null && { echo lan; return; }   # firewalld: its zones decide; not ours to judge
+  ufw_shut || { echo everyone; return; }
+  { ufw_running && ufw_readable; } || { echo unsure; return; }
+  local act port proto src stop=0 everyone=0 unsure=0
+  while read -r act port proto src; do
+    [ "$act" = file ] && { stop=0; continue; }
     port22 "$port" "$proto" || continue
-    is_lan "$src" || return 0
-  done < <(ufw_rules)
-  return 1
+    case "$act" in
+      deny|reject) reaches_lan "$src" && stop=1 ;;
+      limit) if is_lan "$src"; then stop=1; else everyone=1; fi ;;
+      allow) if ! is_lan "$src"; then everyone=1; elif [ $stop = 1 ]; then unsure=1; fi ;;
+    esac
+  done < <(ufw_tuples)
+  if [ $everyone = 1 ]; then echo everyone; elif [ $unsure = 1 ]; then echo unsure; else echo lan; fi
 }
+ssh_everyone() { [ "$(ssh_reach)" = everyone ]; }
 ssh_status() {
   case "$(ssh_state)" in
     off) row ok "Remote login (SSH) is off"; return ;;
     unknown) row warn "Can't tell whether remote login (SSH) is on — the system didn't answer" "Check again in a moment."; return ;;
   esac
+  if [ "$(ssh_reach)" = unsure ]; then
+    row warn "Remote login (SSH) is on, but the firewall doesn't make clear who can reach it" "Switch remote sign-in off" ssh-off
+    return
+  fi
   local everyone=0 pw; ssh_everyone && everyone=1; pw="$(ssh_passwords)"
   if [ $everyone = 1 ] && [ "$pw" = yes ]; then
     row bad "Remote login (SSH) is on, open to every network, and accepts passwords" "Switch remote sign-in off" ssh-off
@@ -280,7 +321,11 @@ ssh_set() {
     on)  { ufw_shut && ufw_active; } || { echo "@bad Turn on Prime’s firewall before enabling remote sign-in."; return 1; }
          pacman -Qq openssh >/dev/null 2>&1 || pacman -S --needed --noconfirm openssh >/dev/null || return 1
          ssh_limit_to_lan || { echo "@bad Couldn’t keep remote sign-in to your home network: a firewall rule didn’t go in, or one lets every network reach it."; return 1; }
-         if ssh_everyone; then echo "@bad Couldn’t limit remote sign-in to your home network."; return 1; fi
+         case "$(ssh_reach)" in
+           lan) ;;
+           unsure) echo "@bad Couldn’t make sure remote sign-in reaches your home network: an earlier firewall rule blocks or limits it, or the rules can’t be read. Ask for help with the firewall rules."; return 1 ;;
+           *) echo "@bad Couldn’t limit remote sign-in to your home network."; return 1 ;;
+         esac
          systemctl enable --now sshd.service >/dev/null 2>&1 || return 1
          echo "Remote login (SSH) is on, reachable from your home network only."
          echo "Safer still: log in with a key instead of a password (ssh-copy-id from the other computer)." ;;
@@ -336,7 +381,7 @@ state() {
   case "$(ssh_state)" in
     off) ssh=off ;;
     unknown) ssh=unknown ;;
-    *) if ssh_everyone; then ssh=everyone; else ssh=lan; fi ;;
+    *) case "$(ssh_reach)" in everyone) ssh=everyone ;; lan) ssh=lan ;; *) ssh=unknown ;; esac ;;
   esac
   printf 'firewall=%s\nssh=%s\ndiscovery=%s\n' "$fw" "$ssh" "$(discovery_on && echo on || echo off)"
 }

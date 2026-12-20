@@ -23,7 +23,7 @@ printf 'ENABLED=yes\nLOGLEVEL=low\n' > "$tmp/ufw/ufw.conf"
 printf 'DEFAULT_INPUT_POLICY="DROP"\n' > "$tmp/ufw/defaults"
 : > "$tmp/ufw/user.rules"; : > "$tmp/ufw/user6.rules"
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$tmp/ssh/sshd_config"
-touch "$tmp/sys/ufw.service.enabled" "$tmp/sys/prime-system-update.timer.enabled"
+touch "$tmp/sys/ufw.service.enabled" "$tmp/sys/ufw.service.active" "$tmp/sys/prime-system-update.timer.enabled"
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }
 stub notify-send ':'
@@ -40,7 +40,8 @@ case "$verb" in enable|disable) for u in "${units[@]}"; do [ "$u" = sshd.socket 
 case "$verb:${units[0]}" in is-*:sshd.*|disable:sshd.*) [ -e "$S/sshd-unknown" ] && { echo "Failed to connect to bus" >&2; exit 1; } ;; esac
 case "$verb" in
   is-active)  if [ -e "$S/${units[0]}.active" ]; then [ $q = 1 ] || echo active; else [ $q = 1 ] || echo inactive; exit 3; fi ;;
-  is-enabled) if [ -e "$S/${units[0]}.enabled" ]; then [ $q = 1 ] || echo enabled; else [ $q = 1 ] || echo disabled; exit 1; fi ;;
+  is-enabled) case "${units[0]}" in sshd.*) [ -e "$S/sshd-enabled-silent" ] && exit 1 ;; esac   # asked, no answer
+              if [ -e "$S/${units[0]}.enabled" ]; then [ $q = 1 ] || echo enabled; else [ $q = 1 ] || echo disabled; exit 1; fi ;;
   enable)  for u in "${units[@]}"; do touch "$S/$u.enabled"; [ "${now:-}" ] && touch "$S/$u.active"; done; echo "enable ${units[*]}" >> "$HOME/changes.log" ;;
   disable) for u in "${units[@]}"; do rm -f "$S/$u.enabled"; [ "${now:-}" ] && rm -f "$S/$u.active"; done; echo "disable ${units[*]}" >> "$HOME/changes.log" ;;
   *) exit 0 ;;
@@ -56,7 +57,7 @@ case "$1" in
   allow)   shift; [ "$1" = from ] && src="$2" && port="$6" && proto="$8" || exit 0
            grep -qxF "$src" "$HOME/ufw-refuses" 2>/dev/null && { echo "ERROR: could not add $src" >&2; exit 1; }
            grep -q " $proto $port 0.0.0.0/0 any $src in" "$R" || echo "### tuple ### allow $proto $port 0.0.0.0/0 any $src in" >> "$R" ;;
-  delete)  sed -i "/ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;
+  delete)  shift; sed -i -E "/^### tuple ### $1 [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;   # only that action
 esac'
 stub pacman 'case "$*" in "-Qq openssh") exit 0 ;; -Qmq) exit 0 ;; *) exit 1 ;; esac'
 # a steady machine to report on (no host disk, kernel or update state in the screenshots)
@@ -343,6 +344,51 @@ def audit(win):
     assert sec("firewall", "on")[0] == 0 and fw_on()
     assert sec("version")[1].strip() == "api=2"
 
+    # C6: enabled but stopped, and asking whether it's enabled gets no answer
+    (sysd / "sshd.service.enabled").touch()
+    (sysd / "sshd-enabled-silent").touch()
+    rc, st = sec("state")
+    assert "ssh=unknown" in st, st
+    rc, out = sec("firewall", "off")
+    (sysd / "sshd-enabled-silent").unlink()
+    assert rc != 0 and fw_on(), (rc, out)
+    reset_ssh()
+    passed("SSH enabled for the next start but stopped, enablement unanswered: never off — the firewall stays on")
+
+    # C7: what the rules really do decides, not just which allow rules exist
+    rules.write_text("### tuple ### deny tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n" + base)
+    rc, out = sec("ssh", "on")
+    assert rc != 0 and not ssh_live(), (rc, out)
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=lan" not in st and "ssh=unknown" in st, st
+    assert "doesn't make clear who can reach it" in sec("status")[1]
+    reset_ssh()
+    passed("a deny rule before the home-network allows: remote sign-in isn't promised, Settings can't tell")
+    rules.write_text("### tuple ### limit tcp 22 0.0.0.0/0 any 192.168.0.0/16 in\n" + base)
+    (sysd / "sshd.service.active").touch()
+    assert "ssh=lan" not in sec("state")[1]
+    reset_ssh()
+    rules.write_text(base)
+    (sysd / "ufw.service.active").unlink()                 # the firewall is set up, but not running
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=lan" not in st, st
+    assert "isn't running right now" in sec("status")[1]
+    (sysd / "ufw.service.active").touch()
+    reset_ssh()
+    passed("a firewall that isn't running can't keep remote sign-in to the home network: not called home-only")
+    (ufw / "user6.rules").rename(ufw / "user6.off")        # a rule file that can't be read
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=lan" not in st, st
+    assert "rules can't be read" in sec("status")[1]
+    reset_ssh()
+    rc, out = sec("ssh", "on")
+    assert rc != 0 and not ssh_live(), (rc, out)
+    (ufw / "user6.off").rename(ufw / "user6.rules")
+    passed("unreadable firewall rules mean 'can't tell', not 'no broad rules': remote sign-in refused")
+
     # ── an update whose system pieces aren't installed yet ──────────────────
     old = home / "old-prime-security"
     old.write_text('#!/bin/bash\necho "unknown command: $1 (try: prime-security help)" >&2; exit 2\n')
@@ -350,6 +396,9 @@ def audit(win):
     os.environ["PRIME_SEC_INSTALLED"] = str(old)
     show()
     fin = row("Finish installing the update")
+    assert fin.get_sensitive() and not row("Firewall").get_sensitive() and not row("Remote sign-in").get_sensitive() \
+        and not row("Recommended protection").get_sensitive()
+    passed("an unfinished update: the security controls show their values but are plainly unavailable up front")
     before = log("pkexec.log")
     row("Firewall").set_active(False)
     settle(.4)
@@ -361,6 +410,28 @@ def audit(win):
     next(w for w in walk(fin) if isinstance(w, Gtk.Button)).emit("clicked")
     assert launched[-1] == ["prime-update"], launched[-1]
     capture(win, "security-finish-update")
+    # C5: no other way in while the old helper is installed — not a repair button, not prime-fix
+    rules.write_text(base + "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n")
+    (sysd / "sshd.service.active").touch()
+    show()
+    wide = next(r[0] for t, r in rows(groups()["Safety check"]).items() if "open to every network (keys only)" in t)
+    b = next(w for w in walk(wide) if isinstance(w, Gtk.Button))
+    n_launched = len(launched)
+    b.emit("clicked")
+    settle(.3)
+    assert not b.get_sensitive() and len(launched) == n_launched, (b.get_sensitive(), launched[n_launched:])
+    fx = sp.run([os.path.join(os.environ["PRIME_LAYER_BIN"], "prime-fix"), "ssh-lan"],
+                env=dict(os.environ, PRIME_FIX_DRY="1"), capture_output=True, text=True, timeout=30)
+    assert "sudo" not in fx.stdout and "isn’t installed yet" in fx.stdout, fx.stdout
+    passed("old helper + a keys-only rule open to every network: the Home network only repair is disabled, "
+           "and prime-fix refuses it too")
+    rules.write_text(base)
+    reset_ssh()
+    g["sh"] = lambda *a, **k: "" if a[:2] == ("prime-security", "status") else real_sh(*a, **k)
+    show()
+    g["sh"] = real_sh
+    assert "Finish installing the update" in rows() and not row("Firewall").get_sensitive()
+    passed("the report times out with the old helper installed: it still says to finish the update first")
     os.environ["PRIME_SEC_INSTALLED"] = helper
     show()
     assert "Finish installing the update" not in rows()

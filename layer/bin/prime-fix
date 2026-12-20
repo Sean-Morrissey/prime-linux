@@ -31,9 +31,21 @@ run() {
     if [ -n "${PRIME_PANEL:-}" ]; then "$@"; return; fi
     exec "$BIN/prime-panel" --title "$title" -- "$@"
 }
+# api=N from the installed helper, asked on its own (never read from a report): an
+# older copy may not keep remote sign-in safe the way the repair promises
+sec_api() {
+    local probe="${PRIME_SEC_INSTALLED:-$SEC}" v
+    [ -x "$probe" ] || { echo 0; return; }
+    v="$(timeout 5 "$probe" version 2>/dev/null | sed -n 's/^api=\([0-9][0-9]*\)$/\1/p' | head -1)"
+    echo "${v:-0}"
+}
 root() {
     if [ "$2" = "$SEC" ] && [ ! -x "$SEC" ] && [ -z "${PRIME_FIX_DRY:-}" ]; then
         run "$1" printf '%s\n' "@bad Prime’s system helper is missing. Open Settings → Updates → Update everything, then retry."
+        return 1
+    fi
+    if [ "$2" = "$SEC" ] && [ "$(sec_api)" -lt 2 ]; then
+        run "$1" printf '%s\n' "@bad Part of the last update isn’t installed yet. Open Settings → Updates → Update everything, then retry."
         return 1
     fi
     export PRIME_ASKPASS_REASON="$1. Enter your password to continue."

@@ -178,6 +178,18 @@ gpg --export-secret-keys --armor > prime-release-secret.asc   # → offline back
 ```
 
 For every subsequent release, use the signed candidate procedure above.
+
+Before signing any tag, check who the tag will name, in the checkout you will
+sign from:
+
+```bash
+git config user.name; git config user.email      # must be the owner and the email on the release key
+git config --global user.email                   # a test once overwrote this (backlog D65)
+```
+
+A tagger email that isn't on the release key and verified on GitHub makes the
+tag show "Unverified" there, even though `prime-release-verify` accepts it.
+Keep this check until D65 is fixed.
 `tools/release-sign.sh --verify TAG` checks the requested tag against the
 checkout's keys. The beta check additionally tests the previous public keys.
 

@@ -1222,7 +1222,7 @@ class AudioMeter:
         self.source = source
         self.monitor = monitor
         self.proc = None
-        self._running = False
+        self._running = True          # stop() may come before parec has even started
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
@@ -1234,7 +1234,9 @@ class AudioMeter:
             cmd.insert(1, "--monitor-stream")
         try:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            self._running = True
+            if not self._running:
+                self.proc.terminate()
+                return
             while self._running:
                 data = self.proc.stdout.read(1600)      # 100 ms of 8 kHz mono s16le
                 if not data:
@@ -1266,24 +1268,31 @@ class AudioMeter:
             pass
 
 
-def _play_test_sound():
-    """Play through the default sink to let the user confirm the right device is active."""
-    candidates = [
-        "/usr/share/sounds/freedesktop/stereo/audio-channel-front-left.oga",
-        "/usr/share/sounds/freedesktop/stereo/bell.oga",
-        "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            if os.environ.get("PRIME_SETTINGS_DRY"):
-                print(f"ACT paplay {path}", flush=True)
-                return True
-            try:
-                subprocess.Popen(["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                pass
-            return True
-    return False
+def _play_test_sound(on_fail=None) -> bool:
+    """Play through the default sink to let the user confirm the right device is active.
+    False when there is no sound to play; on_fail(why) runs (in the GTK thread) if
+    paplay can't start or ends in an error."""
+    path = next((p for p in ("/usr/share/sounds/freedesktop/stereo/audio-channel-front-left.oga",
+                             "/usr/share/sounds/freedesktop/stereo/bell.oga",
+                             "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga") if os.path.exists(p)), "")
+    if not path:
+        return False
+    if os.environ.get("PRIME_SETTINGS_DRY"):
+        print(f"ACT paplay {path}", flush=True)
+        return True
+
+    def play():
+        try:
+            rc = subprocess.run(["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=20).returncode
+            why = "the sound system didn't play it" if rc else ""
+        except (OSError, subprocess.TimeoutExpired):
+            why = "the sound player isn't working"
+        if why and on_fail:
+            from gi.repository import GLib as _GLib
+            _GLib.idle_add(lambda: on_fail(why) and False)
+    threading.Thread(target=play, daemon=True).start()
+    return True
 
 
 def printers() -> tuple:
@@ -1469,7 +1478,7 @@ ROW_TARGETS = {
                       "Text size": ("bigger text", "font size", "larger text"),
                       "Zoom": ("magnifier", "zoom in", "magnify", "screen zoom")},
     "sound": {"Volume": ("output volume",), "Mute": (), "Microphone level": ("input volume",),
-              "Microphone off": ("mute microphone",), "Play sound through": ("output device",),
+              "Mute microphone": ("mute microphone", "microphone off"), "Play sound through": ("output device",),
               "Test output": ("test sound", "test speaker", "play test")},
     "network": {"Wi-Fi": ("wifi",), "Choose a network": ("join wifi", "nearby networks", "scan for networks"),
                 "Join a hidden network": ("hidden network",), "Hotspot": (),
@@ -3187,38 +3196,52 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         g = group(page, "Output", "Where sound plays")
         outs, out_default = audio_devices("Sinks")
+        # PipeWire's stand-in when there is no sound card: nothing would come out of it
+        outs = [(i, n) for i, n in outs if n != "Dummy Output"]
+        if not outs:
+            info(g, "No speakers or headphones found", "Plug some in, or connect them in Bluetooth",
+                 "audio-volume-muted-symbolic")
         if outs:
             choice(win, g, "Play sound through", "Speakers, headphones, the screen's speakers…",
                    [(n, i) for i, n in outs], out_default,
                    lambda i: done(ok("wpctl", "set-default", i), "Sound now plays there"))
-        v = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
+        v = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@") if outs else ""
         m_ = re.search(r"Volume:\s*([0-9.]+)", v)
-        slider(win, g, "Volume", "", 0, 150, 1, round(float(m_.group(1)) * 100) if m_ else 50,
+        outs and slider(win, g, "Volume", "", 0, 150, 1, round(float(m_.group(1)) * 100) if m_ else 50,
                lambda x: done(ok("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{x / 100:.2f}"), ""),
                fmt=lambda x: f"{x:.0f}%")
-        switch(win, g, "Mute", "Silence everything", "[MUTED]" in v,
+        outs and switch(win, g, "Mute", "", "[MUTED]" in v,
                lambda on: done(ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if on else "0"),
                                "Muted" if on else "Sound is on"))
-        buttons_row(g, "Test output", "Play a sound to confirm sound is working and coming from the right place",
-                    [("Test", lambda: win.toast("Playing…") or _play_test_sound() or True, "")])
+        def test_sound():
+            if _play_test_sound(lambda why: win.toast(f"Couldn't play the test sound: {why}")):
+                win.toast("Playing a test sound…")
+            else:
+                win.toast("There's no test sound on this computer")
+            return True
+        outs and buttons_row(g, "Test output", "Play a sound to check it comes from the right place",
+                             [("Test", test_sound, "")])
         if has("parec") and outs:
             lb = level_bar(g, "Output level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SINK@.monitor", monitor=False))
 
         gi_ = group(page, "Input", "The microphone apps hear")
         ins, in_default = audio_devices("Sources")
+        if not ins:
+            info(gi_, "No microphone found", "Plug one in, or connect a headset in Bluetooth",
+                 "microphone-disabled-symbolic")
         if ins:
             choice(win, gi_, "Microphone", "", [(n, i) for i, n in ins], in_default,
                    lambda i: done(ok("wpctl", "set-default", i), "Microphone changed"))
-        mv = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@")
+        mv = sh("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@") if ins else ""
         mm = re.search(r"Volume:\s*([0-9.]+)", mv)
-        slider(win, gi_, "Microphone level", "How loud you are to others", 0, 150, 1,
+        ins and slider(win, gi_, "Microphone level", "How loud you are to others", 0, 150, 1,
                round(float(mm.group(1)) * 100) if mm else 100,
                lambda x: done(ok("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{x / 100:.2f}"), ""),
                fmt=lambda x: f"{x:.0f}%")
-        switch(win, gi_, "Microphone off", "Nobody can hear you until you switch it back", "[MUTED]" in mv,
+        ins and switch(win, gi_, "Mute microphone", "Apps hear nothing while this is on", "[MUTED]" in mv,
                lambda on: done(ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if on else "0"),
-                               "Microphone off" if on else "Microphone on"))
+                               "Microphone muted" if on else "Microphone on"))
         if has("parec") and ins:
             lb = level_bar(gi_, "Input level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SOURCE@"))
@@ -3226,6 +3249,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         def stop_all(*_a):
             for m in meters:
                 m.stop()
+        # a page left for another one is kept (not destroyed), so leaving it is what stops listening
+        page.connect("unmap", stop_all)
         page.connect("destroy", stop_all)
 
         ga = group(page, "Apps playing sound", "Each app's own volume, and where it plays — music on the speakers, "

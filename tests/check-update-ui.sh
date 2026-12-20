@@ -161,7 +161,7 @@ def audit(win):
     for query, pid, title in (
         ("night shift", "display", "Night light"),
         ("focus mode", "notifications", "Focus"),
-        ("mute microphone", "sound", "Microphone off"),
+        ("mute microphone", "sound", "Mute microphone"),
         ("reduced motion", "accessibility", "Reduce motion"),
         ("cursor size", "accessibility", "Pointer size"),
         ("repeat delay", "keyboard", "Repeat delay"),

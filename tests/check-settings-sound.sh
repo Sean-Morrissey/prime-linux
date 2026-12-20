@@ -119,6 +119,8 @@ chmod +x "$tmp/bin/pactl"
 cat > "$tmp/bin/parec" <<'PR'
 #!/usr/bin/python3
 import sys, time, os
+with open(os.path.join(os.environ["HOME"], "parec-pids"), "a") as f:
+    f.write(f"{os.getpid()}\n")
 # Write silence (zeros) so the meter stays near 0; stay alive until killed
 while True:
     sys.stdout.buffer.write(b'\x00' * 1600)
@@ -128,7 +130,7 @@ PR
 chmod +x "$tmp/bin/parec"
 
 # ── fake paplay ──────────────────────────────────────────────────────────────
-printf '#!/bin/sh\necho "paplay $*" >> "$HOME/paplay-calls"\n' > "$tmp/bin/paplay"; chmod +x "$tmp/bin/paplay"
+printf '#!/bin/sh\necho "paplay $*" >> "$HOME/paplay-calls"\n[ -e "$HOME/paplay-fails" ] && exit 1\nexit 0\n' > "$tmp/bin/paplay"; chmod +x "$tmp/bin/paplay"
 printf '#!/bin/sh\necho "pavucontrol $*" >> "$HOME/launched"\n' > "$tmp/bin/pavucontrol"; chmod +x "$tmp/bin/pavucontrol"
 
 # ── initial state ─────────────────────────────────────────────────────────────
@@ -216,6 +218,9 @@ settings = runpy.run_path("layer/bin/prime-system-settings", run_name="PrimeSoun
 
 def audit(win):
     win.set_default_size(1080, 1150)
+    toasts = []
+    real_toast = win.toast
+    win.toast = lambda text, *a, **k: (toasts.append(text), real_toast(text, *a, **k))[1]
     page = lambda: win.content_view.get_content()
     def rows():
         found = {}
@@ -233,7 +238,7 @@ def audit(win):
     assert "Volume" in r, f"Volume missing, got: {list(r)}"
     assert "Mute" in r, "Mute missing"
     assert "Microphone level" in r, "Microphone level missing"
-    assert "Microphone off" in r, "Microphone off missing"
+    assert "Mute microphone" in r, "Mute microphone missing"
     assert "Test output" in r, "Test output missing"
     # Play sound through and Microphone require >1 device; skip if sinks absent
     passed("existing sound controls present plus new Test output row")
@@ -266,19 +271,24 @@ def audit(win):
     passed("Mute switch writes to wpctl and reads back")
 
     # ── microphone mute ──────────────────────────────────────────────────
-    mic_off = r["Microphone off"][0]
+    mic_off = r["Mute microphone"][0]
     mic_off.set_active(True)
     wait(lambda: st()["sources"][0]["muted"])
     mic_off.set_active(False)
     wait(lambda: not st()["sources"][0]["muted"])
-    passed("Microphone off switch writes to wpctl")
+    passed("Mute microphone switch writes to wpctl")
 
     # ── test output button ───────────────────────────────────────────────
     test_btn = next(w for w in walk(r["Test output"][0]) if isinstance(w, Gtk.Button) and w.get_label() == "Test")
     test_btn.emit("clicked")
     wait(lambda: (home / "paplay-calls").exists())
     assert "paplay" in (home / "paplay-calls").read_text()
-    passed("Test output button invokes paplay")
+    wait(lambda: any("Playing a test sound" in t for t in toasts))
+    (home / "paplay-fails").touch()
+    test_btn.emit("clicked")
+    wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
+    (home / "paplay-fails").unlink()
+    passed("Test output plays through paplay, and says so when playback fails")
 
     # ── level bars present and showing zero (fake parec emits silence) ───
     level_bars = [w for w in walk(page()) if isinstance(w, Gtk.LevelBar)]
@@ -290,10 +300,16 @@ def audit(win):
     # ── leaving the page stops capture (destroy signal) ──────────────────
     win.show("network")
     settle(.4)
-    # parec processes from this page should be gone
-    running = subprocess.run(["pgrep", "-f", f"parec.*{os.getenv('XDG_RUNTIME_DIR', '')}"],
-                             capture_output=True, text=True).stdout.strip()
-    assert not running, f"parec still running after leaving Sound: {running!r}"
+    # every recorder this page started must be gone: their pids, not a guessed command line
+    pids = [int(x) for x in (home / "parec-pids").read_text().split()]
+    assert len(pids) >= 2, pids
+    def alive(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
+        except OSError:
+            return False
+    wait(lambda: not any(alive(p) for p in pids))
+    assert not any(alive(p) for p in pids), [p for p in pids if alive(p)]
     passed("capture stops when navigating away from Sound (parec terminated)")
 
     # ── no-sink state ────────────────────────────────────────────────────
@@ -303,14 +319,16 @@ def audit(win):
     state_file.write_text(json.dumps(empty))
     win.show("network"); win.show("sound"); settle(.3)
     r2 = rows()
-    # Should not crash; existing controls should not appear
     assert "Firefox" not in r2
-    passed("empty audio state: page builds without crashing")
+    assert "No speakers or headphones found" in r2 and "No microphone found" in r2, list(r2)
+    for gone in ("Volume", "Mute", "Test output", "Output level", "Microphone level", "Mute microphone", "Input level"):
+        assert gone not in r2, gone
+    passed("no sound devices: says so for output and microphone, and shows no controls that couldn't work")
     state_file.write_text(json.dumps(old))
 
     # ── search ───────────────────────────────────────────────────────────
     win.show("sound"); settle(.1)
-    for query, title in (("test speaker", "Test output"), ("mute microphone", "Microphone off"),
+    for query, title in (("test speaker", "Test output"), ("mute microphone", "Mute microphone"),
                          ("output volume", "Volume")):
         win.search.set_text(query)
         win.search.emit("activate")

@@ -1605,7 +1605,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     gi.require_version("Adw", "1")
     gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("PangoCairo", "1.0")
-    from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
+    from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Graphene, Gtk, Pango, PangoCairo
 
     CSS = """
     .settings-sidebar row { padding: 2px 0; }
@@ -1744,6 +1744,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.list.add_controller(tabkeys)
             sc = Gtk.ScrolledWindow(vexpand=True)
             sc.set_child(self.list)
+            self.sidebar_scroll = sc
             box.append(sc)
             side.set_content(box)
             self.split.set_sidebar(Adw.NavigationPage(title="Settings", child=side))
@@ -1898,8 +1899,23 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             self.set_title("Settings" if pid == "home" else title)
             self.content_view.set_content(page)
             self.list.select_row(self.rows[pid])
+            GLib.idle_add(self.reveal_in_sidebar, pid)
             self.split.set_show_content(True)
             self.focus_target(page, pid)
+
+        def reveal_in_sidebar(self, pid):
+            """Scroll the sidebar so the page that's open is in sight (arriving by search,
+            a link or --page must still show where you are)."""
+            row, adj = self.rows.get(pid), self.sidebar_scroll.get_vadjustment()
+            ok_, pt = row.compute_point(self.list, Graphene.Point()) if row is not None and row.get_mapped() else (False, None)
+            if not ok_:
+                return False
+            top, h, view = pt.y, row.get_height(), adj.get_page_size()
+            if top < adj.get_value() + 8:
+                adj.set_value(max(0, top - 40))            # a little of the section heading above it too
+            elif top + h > adj.get_value() + view - 8:
+                adj.set_value(min(adj.get_upper() - view, top + h - view + 24))
+            return False
 
         def sidebar_tab(self, _ctl, keyval, _code, state):
             if keyval not in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_KP_Tab):

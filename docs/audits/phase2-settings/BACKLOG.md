@@ -140,14 +140,14 @@ The existing paired device stays untouched throughout.
 - [ ] Focus on, one app set to **Even in Focus**: only that app pops up.
 
 ### F. ProBook Wi-Fi (when unpacked, 10 min) — `--page network`, on the home network
-- [ ] Nearby networks listed, home network first once connected.
-- [ ] Forget home, join with a wrong password: "didn't accept" within about 5 s, dialog stays open.
-- [ ] Right password: connects; the page shows the network and an address.
-- [ ] Disconnect, then Connect: no password asked.
-- [ ] Hotspot on: a phone joins with the name and password shown and loads a page. Hotspot off: back on home.
-- [ ] Reboot: it rejoins by itself.
-- [ ] Wi-Fi hardware key (if fitted): the page explains it, no dead switch. Press again to restore.
-- [ ] The bar's network icon opens Settings at Wi-Fi & Network.
+- [x] Nearby networks listed, home network first once connected.
+- [x] Forget home, join with a wrong password: "didn't accept" within about 5 s, dialog stays open.
+- [x] Right password: connects; the page shows the network and an address.
+- [x] Disconnect, then Connect: no password asked.
+- [x] Hotspot on: a phone joins with the name and password shown and loads a page. Hotspot off: back on home.
+- [x] Reboot: it rejoins by itself.
+- [x] Wi-Fi hardware key (if fitted): the page explains it, no dead switch. Press again to restore.
+- [x] The bar's network icon opens Settings at Wi-Fi & Network.
 
 ### G. Date & Time on the real desktop (2 min) — `--page datetime`
 - [ ] **24-hour time** on: the top bar's clock changes within a second or two. Lock the screen (Super+L): the big clock is 24-hour too. Switch it back off.
@@ -165,7 +165,7 @@ The existing paired device stays untouched throughout.
 ### J. Sleep, wake and the lid on real hardware (10 min) — `--page power`
 - [ ] Desktop: power menu › Sleep. Wake it with the keyboard: the lock screen is up, the password unlocks, Wi-Fi/Ethernet is back by itself.
 - [ ] Keep awake on, then Sleep again: it still wakes to the lock screen. Switch Keep awake off.
-- [ ] ProBook (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.
+- [x] ProBook (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.
 
 ### K. Shortcuts on the real desktop (5 min) — `--page keyboard`
 - [ ] Keyboard shortcuts › Change… › Files: press Super+Y, Set. Press Super+Y — Files opens; Super+E does nothing.
@@ -183,12 +183,27 @@ The existing paired device stays untouched throughout.
 - [ ] Turn on Processor, memory and graphics use: the meters read sensibly on this machine. Off again (or keep, your call).
 
 ### N. Task 16 pages on the real desktop (8 min)
-- [ ] `--page appearance`: Light, then Dark — the bar, menus, a window and Settings itself follow at once. Pick another accent: window borders and Settings' switches change. Undo in the toast puts it back.
-- [ ] Wallpaper › a different one, then Tide again; "Add a picture…" with a photo of your own (then back to Tide).
-- [ ] `--page mouse`: Pointer speed a little faster, Natural scrolling on — the wheel reverses at once. Put both back.
-- [ ] `--page dock`: Left, then Bottom; Large, then Medium — the dock moves and resizes each time.
-- [ ] `--page security`: the card is green, Firewall on, Remote sign-in reads what you expect (home network if you SSH in). Don't change anything here.
-- [ ] `--page printers`: Switch on "Finding printers" (needs the signed update, D48) then Look — your printer is found by name; Test page prints.
-- [ ] `--page camera`: your webcam listed; Test the microphone — you hear yourself back.
-- [ ] `--page about`: the card and the names read right for this computer (graphics, processor, memory).
-- [ ] Super+I opens Settings; Spotlight "bluetooth" ↵ lands on Bluetooth; the dock's Settings icon opens it.
+- [x] `--page appearance`: Light, then Dark — the bar, menus, a window and Settings itself follow at once. Pick another accent: window borders and Settings' switches change. Undo in the toast puts it back.
+- [x] Wallpaper › a different one, then Tide again; "Add a picture…" with a photo of your own (then back to Tide).
+- [x] `--page mouse`: Pointer speed a little faster, Natural scrolling on — the wheel reverses at once. Put both back.
+- [x] `--page dock`: Left, then Bottom; Large, then Medium — the dock moves and resizes each time.
+- [x] `--page security`: the card is green, Firewall on, Remote sign-in reads what you expect (home network if you SSH in). Don't change anything here.
+- [x] `--page printers`: Switch on "Finding printers" (needs the signed update, D48) then Look — your printer is found by name; Test page prints.
+- [x] `--page camera`: your webcam listed; Test the microphone — you hear yourself back.
+- [x] `--page about`: the card and the names read right for this computer (graphics, processor, memory).
+- [x] Super+I opens Settings; Spotlight "bluetooth" ↵ lands on Bluetooth; the dock's Settings icon opens it.
+
+Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.6 upgrade on 2026-12-20: "all works". N was run on the ProBook, not the desktop.
+
+## Gate finish (task 17)
+
+- [ ] Sean's desktop: signed upgrade to rc.6.
+- [ ] Codex: independent final audit.
+- [ ] Astra: overall visual and UI audit of Settings, its pages and the desktop, at the very end (Sean asked for it on 2026-12-20).
+
+Notes for the visual audit, from the clean-install VM:
+- The login screen is SDDM's stock theme, not Prime-styled.
+- Welcome's summary shows the accent as a hex code ("#60a5fa") rather than its name.
+- Welcome's last screen cuts the "Good to know" list at the bottom edge.
+- Safety check says "10 rule(s)".
+- Graphics › Hardware video decoding has "default" as its subtitle.

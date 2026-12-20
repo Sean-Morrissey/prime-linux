@@ -268,6 +268,13 @@ def audit(win):
     rec_btn.emit("clicked")
     settle(.3)
     assert log(home / "audio.log").count("pw-record ") == recs + 1
+    # leaving the page and coming back mid-test: still one test, and the new page says so
+    show("sound"); show("camera")
+    rec_btn = next(w for w in walk(row("Test the microphone")) if isinstance(w, Gtk.Button))
+    assert not rec_btn.get_sensitive() and rec_btn.get_label() in ("Recording…", "Playing…"), rec_btn.get_label()
+    rec_btn.emit("clicked")
+    settle(.3)
+    assert log(home / "audio.log").count("pw-record ") == recs + 1
     until_toast("That's how you sound", 20)
     assert rec_btn.get_label() == "Record" and rec_btn.get_sensitive()
     passed("Test the microphone: 'say something' shows as it starts recording; Record waits, saying Recording…, until it's done")

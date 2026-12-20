@@ -2037,6 +2037,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g.add(r)
         return r
 
+    def descendants(w):
+        c = w.get_first_child()
+        while c is not None:
+            yield c
+            yield from descendants(c)
+            c = c.get_next_sibling()
+
     def buttons_row(g, title, subtitle, buttons, icon=None):
         """A row with one or more buttons: [(label, callback, style)] — style "", "suggested" or "destructive"."""
         r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
@@ -4695,25 +4702,31 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                         [("Switch on", mic_on, "suggested")], "microphone-disabled-symbolic")
         clip = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "prime-mic-test.wav")
 
-        mic_busy = []
+        # kept on the window, not the page: leaving and coming back mid-test is still one test,
+        # and the Record button on the page shown now says what it's doing
+        mic = win.__dict__.setdefault("prime_mic", {"busy": "", "btn": None})
+
+        def mic_show(label):
+            b = mic["btn"]
+            if b is not None:
+                b.set_label(label or "Record")
+                b.set_sensitive(not label)
 
         def mic_test(btn=None):
-            if mic_busy:                            # one test at a time
+            if mic["busy"]:                         # one test at a time
                 return
-            mic_busy.append(1)
+            if btn is not None:
+                mic["btn"] = btn
 
             def say(label):
-                if btn is not None:
-                    GLib.idle_add(lambda: (btn.set_label(label), False)[1])
+                mic["busy"] = label
+                GLib.idle_add(lambda: (mic_show(label), False)[1])
 
             def done(_good):
-                mic_busy.clear()
-                if btn is not None:
-                    btn.set_label("Record")
-                    btn.set_sensitive(True)
-            if btn is not None:                     # one test at a time, and what it's doing now
-                btn.set_label("Recording…")
-                btn.set_sensitive(False)
+                mic["busy"] = ""
+                mic_show("")
+            mic["busy"] = "Recording…"
+            mic_show("Recording…")
 
             def work():
                 # five seconds, then stopped the way Ctrl+C would, so the recorder finishes the
@@ -4756,8 +4769,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                        on_complete=done, start="Recording for 5 seconds — say something…")
         mic_test.takes_button = True
         if has("pw-record") and ins:
-            buttons_row(gm, "Test the microphone", "Records 5 seconds, then plays it back",
-                        [("Record", mic_test, "")], "audio-input-microphone-symbolic")
+            mr = buttons_row(gm, "Test the microphone", "Records 5 seconds, then plays it back",
+                             [("Record", mic_test, "")], "audio-input-microphone-symbolic")
+            mic["btn"] = next((w for w in descendants(mr) if isinstance(w, Gtk.Button)), None)
+            if mic["busy"]:
+                mic_show(mic["busy"])
         goto(win, gm, "More sound settings", "Volume, speakers and each app", "sound")
         if users:
             g.set_description("Check it before a call or a lesson. The camera is in use right now")

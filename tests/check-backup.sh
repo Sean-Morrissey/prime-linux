@@ -564,6 +564,8 @@ assert (fl / "docs/plan.txt").exists() and (fl / "draft").exists() and not (fl /
 assert pbm.missing(str(fl), {"Docs/plan.txt", "draft."}) == []
 (fh / "Docs/new.txt").write_text("n")
 assert pbm.missing(str(fl), {"Docs/plan.txt", "draft.", "Docs/new.txt"}) == ["Docs/new.txt"]
+# …and no more than the drive does: these are different names on FAT and exFAT too
+assert pbm.fat_name("Straße") != pbm.fat_name("Strasse") and pbm.fat_name("notes ") != pbm.fat_name("notes")
 passed("FAT/exFAT single copy: a folder renamed only in case, or a name ending in a dot, isn't cleared or called missing")
 real_run = pbm.subprocess.run
 pbm.subprocess.run = lambda *a, **k: types.SimpleNamespace(

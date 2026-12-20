@@ -271,9 +271,9 @@ def inventory(ex):
 
 
 def fat_name(path):
-    """A path as FAT and exFAT tell names apart: without case, and without the
-    trailing dots and spaces they don't store ("Draft." is saved as "draft")."""
-    return "/".join(p.rstrip(" .").casefold() for p in path.split("/"))
+    """A path as Linux's FAT and exFAT drivers tell names apart: letters without
+    case, and without the trailing dots they don't store ("Draft." is "draft")."""
+    return "/".join(p.rstrip(".").lower() for p in path.split("/"))
 
 
 def prune(latest, files, dirs):

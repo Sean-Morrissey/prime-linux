@@ -212,6 +212,13 @@ def walk(widget):
         yield from walk(child)
         child = child.get_next_sibling()
 
+def focused_row_title(win):
+    """The title of the settings row holding keyboard focus (focus may sit on a switch inside it)."""
+    w = win.get_focus()
+    while w is not None and not isinstance(w, Adw.PreferencesRow):
+        w = w.get_parent()
+    return html.unescape(w.get_title()) if w is not None else None
+
 def wait(until, seconds=10):
     ctx = GLib.MainContext.default()
     deadline = time.monotonic() + seconds
@@ -474,7 +481,8 @@ def audit(win):
         win.search.emit("activate")
         target = win.search_target
         assert target is not None and html.unescape(target.get_title()) == title, query
-        wait(lambda: win.get_focus() and (win.get_focus() == target or win.get_focus().is_ancestor(target)))
+        # by title: a slow computer may rebuild the page (a fresh scan) after the row got focus
+        wait(lambda: focused_row_title(win) == title)
         assert dialog() is None
         passed("search focuses " + title + " without opening anything")
     win.search.set_text("")

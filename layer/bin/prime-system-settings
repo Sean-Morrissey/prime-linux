@@ -1898,12 +1898,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     up.set_expanded(True)
                 up = up.get_parent()
 
+            waited = [0]
+
             def focus(*_args):
-                if self.search_target == row and self.content_view.get_content() == page:
-                    # Focusing lets GTK scroll the row into view. Never activate a switch or button.
-                    target = (row.get_activatable_widget() if isinstance(row, Adw.ActionRow) else None) or row
-                    if not target.grab_focus():
-                        row.child_focus(Gtk.DirectionType.TAB_FORWARD)
+                if self.search_target != row:
+                    return False                    # another search took over
+                if self.content_view.get_content() != page:
+                    # a slow computer may not show the page yet: look again for up to 5 seconds
+                    waited[0] += 1
+                    if waited[0] <= 100:
+                        GLib.timeout_add(50, focus)
+                    return False
+                # Focusing lets GTK scroll the row into view. Never activate a switch or button.
+                target = (row.get_activatable_widget() if isinstance(row, Adw.ActionRow) else None) or row
+                if not target.grab_focus():
+                    row.child_focus(Gtk.DirectionType.TAB_FORWARD)
                 return False
 
             if row.get_mapped():

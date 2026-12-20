@@ -34,8 +34,60 @@ slow.mkdir()
                            'exec /usr/bin/sync "$@"\n')
 for t in ("findmnt", "sync"):
     (slow / t).chmod(0o755)
+# rsync also renames a file just after staging when $root/rename-after-stage holds "old\tnew"
+(slow / "rsync").write_text('#!/bin/sh\n/usr/bin/rsync --bwlimit=3000 "$@"; rc=$?\n'
+                            'r="$HOME/.."\n'
+                            'case " $* " in *" --compare-dest "*) if [ -e "$r/rename-after-stage" ]; then '
+                            'IFS="$(printf \'\\t\')" read -r a b < "$r/rename-after-stage"; mv "$HOME/$a" "$HOME/$b"; '
+                            'rm "$r/rename-after-stage"; fi ;; esac\nexit $rc\n')
+# Faults inside prime-backup itself, each once, armed by a file in $root:
+#   fail-listdir   (an absolute path)  os.listdir of it fails
+#   fail-scandir   (a path suffix)     reading that staged folder fails
+#   fail-replace   (N)                 the Nth file moved into Latest fails
+#   fail-unlink    (a file name)       deleting that file from Latest fails
+faults = root / "faults"
+faults.mkdir()
+(faults / "sitecustomize.py").write_text(r'''
+import errno, os
+_r = os.path.join(os.environ.get("HOME", "/"), "..")
+def _armed(name):
+    p = os.path.join(_r, name)
+    try:
+        with open(p) as f:
+            return p, f.read().strip()
+    except OSError:
+        return None, None
+def _fire(p):
+    os.unlink(p)
+    raise OSError(errno.EIO, "Input/output error (injected)")
+_listdir, _scandir, _replace, _unlink = os.listdir, os.scandir, os.replace, os.unlink
+def listdir(path="."):
+    p, v = _armed("fail-listdir")
+    if p and os.fspath(path) == v:
+        _fire(p)
+    return _listdir(path)
+def scandir(path="."):
+    p, v = _armed("fail-scandir")
+    if p and isinstance(path, (str, bytes)) and "/.in-progress/" in os.fsdecode(path) + "/" and os.fsdecode(path).endswith(v):
+        _fire(p)
+    return _scandir(path)
+_moves = [0]
+def replace(src, dst, *a, **k):
+    p, v = _armed("fail-replace")
+    if p and "/Latest/" in os.fsdecode(dst):
+        _moves[0] += 1
+        if _moves[0] == int(v):
+            _fire(p)
+    return _replace(src, dst, *a, **k)
+def unlink(path, *a, **k):
+    p, v = _armed("fail-unlink")
+    if p and not k.get("dir_fd") and "/Latest/" in os.fsdecode(path) and os.fsdecode(path).endswith("/" + v):
+        _fire(p)
+    return _unlink(path, *a, **k)
+os.listdir, os.scandir, os.replace, os.unlink = listdir, scandir, replace, unlink
+''')
 env = dict(os.environ, HOME=str(home), USER="tester", PRIME_BACKUP_MEDIA=str(media),
-           PATH=f"{slow}:{os.environ['PATH']}")
+           PATH=f"{slow}:{os.environ['PATH']}", PYTHONPATH=str(faults))
 count = 0
 
 def passed(label):
@@ -368,8 +420,107 @@ passed("exFAT single copy: an error while saving the moved copy means it isn't o
 pb("now", check_rc=0)
 assert [i["name"] for i in pb("list", check_rc=0)[1]] == ["Latest"] and "version four" in (latest / "Documents/letter.txt").read_text()
 passed("exFAT single copy: the next backup completes it and it counts again")
+def offered():
+    return [i["name"] for i in pb("list", check_rc=0)[1]]
+def arm(name, value):
+    (root / name).write_text(value)
+def disarm():
+    for n in ("fail-listdir", "fail-scandir", "fail-replace", "fail-unlink", "sync-fail-at", "rename-after-stage"):
+        (root / n).unlink(missing_ok=True)
+
+# C1: a file renamed while the backup runs, after its folder was staged: the old or new name survives
+(home / "Docs2").mkdir()
+(home / "Docs2/only-copy.txt").write_text("precious")
+pb("now", check_rc=0)
+for i in range(40):
+    (home / f"Docs2/fresh{i}.txt").write_text(f"fresh {i}")
+arm("rename-after-stage", "Docs2/only-copy.txt\tDocs2/renamed.txt")
+rc, out = pb("now")
+disarm()
+assert not (root / "rename-after-stage").exists(), "the rename never happened"
+survived = [n for n in ("only-copy.txt", "renamed.txt") if (latest / "Docs2" / n).exists()]
+assert survived or "Latest" not in offered(), (rc, out, offered())
+assert all((latest / "Docs2" / n).read_text() == "precious" for n in survived)
+passed("exFAT single copy: a file renamed mid-backup keeps a saved version under its old or new name")
+pb("now", check_rc=0)
+assert (latest / "Docs2/renamed.txt").read_text() == "precious"
+
+# C2: a staged folder that can't be read: the backup isn't offered, and the next one completes it
+(home / "Docs3/deep").mkdir(parents=True)
+(home / "Docs3/deep/new-thing.txt").write_text("must be saved")
+arm("fail-scandir", "/Docs3/deep")
+rc, out = pb("now")
+disarm()
+assert rc == 1 and out["result"] != "ok" and "Latest" not in offered(), (rc, out, offered())
+passed("exFAT single copy: a folder that can't be read while saving means the backup isn't offered")
+pb("now", check_rc=0)
+assert offered() == ["Latest"] and (latest / "Docs3/deep/new-thing.txt").read_text() == "must be saved"
+passed("exFAT single copy: the next backup completes it and it counts again")
+
+# C3: a move fails halfway, then the next run's first save fails: still not offered
+for i in range(6):
+    (home / f"Docs3/m{i}.txt").write_text(f"move {i}")
+arm("fail-replace", "3")
+rc, out = pb("now")
+disarm()
+assert rc == 1 and "Latest" not in offered(), (rc, out, offered())
+(root / "sync-count").write_text("0")
+arm("sync-fail-at", "1")
+(home / "Docs3/m0.txt").write_text("changed again")
+rc, out = pb("now")
+disarm()
+assert rc == 1 and "Latest" not in offered(), (rc, out, offered())
+rc, st = pb("status", check_rc=0)
+assert st["count"] == 0, st
+passed("exFAT single copy: a half-moved copy stays unoffered when the next attempt fails before moving anything")
+pb("now", check_rc=0)
+assert offered() == ["Latest"] and (latest / "Docs3/m0.txt").read_text() == "changed again"
+# the save after it's written down as complete fails: not offered
+(home / "Docs3/m1.txt").write_text("changed too")
+(root / "sync-count").write_text("0")
+arm("sync-fail-at", "3")
+rc, out = pb("now")
+disarm()
+assert rc == 1 and out["result"] == "failed" and "Latest" not in offered(), (rc, out, offered())
+passed("exFAT single copy: an error saving the list that makes it count leaves it unoffered")
+pb("now", check_rc=0)
+# clearing a file you deleted fails: not offered
+(home / "Docs3/m2.txt").unlink()
+arm("fail-unlink", "m2.txt")
+rc, out = pb("now")
+disarm()
+assert rc == 1 and out["result"] == "failed" and "Latest" not in offered(), (rc, out, offered())
+passed("exFAT single copy: when a deleted file can't be cleared from the copy, it isn't offered")
+pb("now", check_rc=0)
+assert offered() == ["Latest"] and not (latest / "Docs3/m2.txt").exists()
 subprocess.run(["umount", str(stick)], check=True)
 pb("choose", str(media / "Disk2"), check_rc=0)
+
+# C4: a drive from before the list whose folder can't be read once: no history is lost
+dated = complete("Disk2")
+assert len(dated) >= 2, dated
+(backups_dir("Disk2") / ".prime-complete").unlink()
+arm("fail-listdir", str(backups_dir("Disk2")))
+time.sleep(1.1)
+rc, out = pb("now")
+disarm()
+assert all(d.exists() for d in dated), (rc, out)
+time.sleep(1.1)
+pb("now", check_rc=0)
+assert all(d.exists() for d in dated), [d for d in dated if not d.exists()]
+passed("a read error while reading an older drive's backups keeps every dated backup")
+# a damaged list: nothing unfinished is offered, and nothing is cleared
+unfinished = backups_dir("Disk2") / "2026-01-02 000000"
+unfinished.mkdir()
+(backups_dir("Disk2") / ".prime-complete").write_text("{not json")
+assert unfinished.name not in offered()
+time.sleep(1.1)
+rc, out = pb("now")
+assert rc == 1 and out["result"] == "failed" and all(d.exists() for d in dated), (rc, out)
+assert unfinished.name not in offered()
+passed("a damaged list of finished backups: nothing unfinished is offered and nothing is let go")
+unfinished.rmdir()
+(backups_dir("Disk2") / ".prime-complete").write_text(json.dumps(sorted(d.name for d in complete("Disk2"))))
 
 rc, out = pb("forget", check_rc=0)
 rc, st = pb("status", check_rc=0)

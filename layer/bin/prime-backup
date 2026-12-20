@@ -150,16 +150,21 @@ DONE = ".prime-complete"
 
 
 def complete_list(f):
-    """The backups written down as complete in folder f, or None on a drive from
-    before the list existed (then every finished-looking folder counts)."""
+    """(how, names): the backups written down as complete in folder f.
+    ("absent", None) on a drive from before the list existed (then every
+    finished-looking folder counts), ("ok", names), or ("bad", None) when the list
+    can't be read or makes no sense — then nothing on the drive can be trusted or
+    let go."""
     try:
         with open(os.path.join(f, DONE), encoding="utf-8") as fh:
             v = json.load(fh)
     except FileNotFoundError:
-        return None
+        return "absent", None
     except (OSError, ValueError):
-        return None
-    return set(v) if isinstance(v, list) and all(isinstance(n, str) for n in v) else None
+        return "bad", None
+    if isinstance(v, list) and all(isinstance(n, str) for n in v):
+        return "ok", set(v)
+    return "bad", None
 
 
 def write_complete(f, names):
@@ -170,10 +175,11 @@ def write_complete(f, names):
 
 
 def candidates(f):
-    """Folders in f that look like finished backups, listed or not."""
+    """Folders in f that look like finished backups, listed or not. None at all when f
+    isn't there; OSError when it can't be read (never an empty answer)."""
     try:
         names = os.listdir(f)
-    except OSError:
+    except FileNotFoundError:
         return []
     out = []
     for n in names:
@@ -191,8 +197,14 @@ def candidates(f):
 def backups(drive):
     """Complete backups, newest first: [(name, datetime, path)]."""
     f = folder(drive)
-    done = complete_list(f)
-    return [b for b in candidates(f) if done is None or b[0] in done]
+    how, done = complete_list(f)
+    if how == "bad":                   # can't say which are whole: offer none
+        return []
+    try:
+        found = candidates(f)
+    except OSError:
+        return []
+    return [b for b in found if how == "absent" or b[0] in done]
 
 
 def thin(items, now=None):
@@ -219,6 +231,61 @@ def remove_tree(path):
     subprocess.run(["find", path, "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"],
                    capture_output=True)
     shutil.rmtree(path, ignore_errors=True)
+
+
+def remove_strict(path):
+    """remove_tree that says when something couldn't be deleted (OSError)."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        os.unlink(path)
+        return
+    subprocess.run(["find", path, "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"],
+                   capture_output=True)
+    shutil.rmtree(path)
+
+
+def _walk_error(e):
+    raise e
+
+
+def inventory(ex):
+    """What a single-copy backup of HOME holds right now, after the exclusions:
+    (files, folders) as paths relative to HOME. Taken once, before copying, so the
+    copy is cleared only of what was gone then — never of a file that is merely
+    renamed while the backup runs. OSError when HOME can't be read in full."""
+    r = subprocess.run(["rsync", "-r", "--no-links", "--list-only", "-8", "--no-human-readable"] + ex +
+                       [HOME.rstrip("/") + "/"], capture_output=True)
+    if r.returncode not in (0, 24):
+        raise OSError(0, (r.stderr.decode(errors="replace").strip().splitlines() or
+                          ["your home folder couldn't be read"])[-1][:160])
+    files, dirs = set(), set()
+    for line in r.stdout.split(b"\n"):
+        m = re.match(rb"([-d])\S{9}\s+[\d,]+ \d{4}/\d\d/\d\d \d\d:\d\d:\d\d (.+)$", line)
+        if not m or m.group(2) == b".":
+            continue
+        name = os.fsdecode(re.sub(rb"\\#([0-7]{3})", lambda o: bytes([int(o.group(1), 8)]), m.group(2)))
+        (dirs if m.group(1) == b"d" else files).add(name)
+    return files, dirs
+
+
+def prune(latest, files, dirs):
+    """Clear from the single copy what wasn't in HOME's inventory. OSError if any
+    of it can't be deleted."""
+    for top, sub, names in os.walk(latest, onerror=_walk_error):
+        rel = os.path.relpath(top, latest)
+        at = (lambda n: n) if rel == "." else (lambda n: os.path.join(rel, n))
+        for d in list(sub):
+            if at(d) not in dirs:
+                sub.remove(d)
+                remove_strict(os.path.join(top, d))
+        for n in names:
+            if at(n) not in files:
+                os.unlink(os.path.join(top, n))
+
+
+def missing(latest, files):
+    """Files from the inventory that are still in HOME but not in the copy."""
+    return sorted(r for r in files if not os.path.isfile(os.path.join(latest, r)) and
+                  os.path.lexists(os.path.join(HOME, r)))
 
 
 def flush(drive) -> bool:
@@ -263,12 +330,22 @@ def run_backup(drive, conf):
     work = os.path.join(f, ".in-progress")
     if os.path.exists(work):                       # left by an unplugged drive or a crash
         remove_tree(work)
-    done = complete_list(f)
-    if done is None:                               # a drive from before the list: what's there is complete
-        done = {n for n, _w, _p in candidates(f)}
+    unsure = ("failed", "The drive's list of finished backups couldn't be read, so nothing on it was changed. "
+                        "Try again, or use another drive")
+    how, done = complete_list(f)
+    if how == "bad":                               # never migrate or let go of anything on a guess
+        return unsure
+    try:
+        found = candidates(f)
+    except OSError:
+        if not os.path.isdir(f):
+            raise
+        return unsure
+    if how == "absent":                            # a drive from before the list: what's there is complete
+        done = {n for n, _w, _p in found}
         write_complete(f, done)
     else:                                          # folders whose saving failed never count; clear them
-        for n, _w, p in candidates(f):
+        for n, _w, p in found:
             if n not in done and n != "Latest":
                 remove_tree(p)
     single = fstype(drive) in SINGLE_COPY_FS
@@ -276,7 +353,12 @@ def run_backup(drive, conf):
     if f.startswith(HOME.rstrip("/") + "/"):
         ex += ["--exclude", "/" + os.path.relpath(drive, HOME) + "/"]
     latest = os.path.join(f, "Latest")
+    was_listed = "Latest" in done
     if single:
+        try:
+            have, have_dirs = inventory(ex)
+        except OSError as e:
+            return "failed", f"The backup didn't start: {e.strerror}. The backup on the drive is untouched"
         # One copy, so only what changed is copied — into the hidden folder, never
         # into the copy itself. It is moved into place once all of it is there.
         cmd = ["rsync", "-rt", "--modify-window=2", "--no-links", "--prune-empty-dirs"] + ex
@@ -376,14 +458,17 @@ def run_backup(drive, conf):
     if not flush(drive):
         if not os.path.isdir(f):
             return gone
-        done.add("Latest")
-        write_complete(f, done)
+        if was_listed:                             # only what was there before: a half-moved copy stays out
+            done.add("Latest")
+            write_complete(f, done)
         drop_work()
         return ("failed", "The drive reported an error while saving. The backup on it wasn't changed — "
                           "try again, or use another drive")
+    unfinished = ("failed", "Part of the backup couldn't be saved, so it isn't offered for getting files back "
+                            "until the next backup completes it")
     try:
         os.makedirs(latest, exist_ok=True)
-        for top, dirs, files in os.walk(work):
+        for top, dirs, files in os.walk(work, onerror=_walk_error):   # a folder it can't read stops it
             rel = os.path.relpath(top, work)
             dst_dir = latest if rel == "." else os.path.join(latest, rel)
             if os.path.lexists(dst_dir) and not os.path.isdir(dst_dir):
@@ -395,27 +480,39 @@ def run_backup(drive, conf):
                     remove_tree(dst)
                 os.replace(os.path.join(top, n), dst)
         drop_work()
-        # files deleted on the computer go from the copy too (nothing is copied here)
-        r = subprocess.run(["rsync", "-rt", "--modify-window=2", "--no-links", "--existing", "--ignore-existing",
-                            "--delete", "--delete-excluded"] + ex + [HOME.rstrip("/") + "/", latest + "/"],
-                           capture_output=True, text=True)
+        # files deleted on the computer go from the copy too — only those already gone
+        # before copying began, so a file renamed meanwhile keeps its saved version
+        try:
+            prune(latest, have, have_dirs)
+        except OSError as e:
+            if not os.path.isdir(f):
+                return half
+            return "failed", f"The backup copied, but files you deleted couldn't be cleared from it ({e.strerror}), " \
+                             "so it isn't offered for getting files back until the next backup completes it"
+        if missing(latest, have):
+            return unfinished
         os.utime(latest)
     except OSError:
         if not os.path.isdir(f):
             return half
-        raise
+        return unfinished                          # .in-progress stays; the next backup redoes it
     if not flush(drive):
         return half if not os.path.isdir(f) else (
             "failed", "The drive reported an error while saving, so the backup on it can't be trusted. "
                       "Try again, or use another drive")
-    done.add("Latest")
+    done.add("Latest")                             # last: only a whole, saved copy is offered
     write_complete(f, done)
     if not flush(drive):
-        return half if not os.path.isdir(f) else (
-            "failed", "The drive reported an error while saving. Try again, or use another drive")
-    if r.returncode not in (0, 24):
-        return "failed", "The backup copied, but files you deleted couldn't be cleared from it: " + \
-            (r.stderr.strip().splitlines() or ["rsync failed"])[-1][:160]
+        if not os.path.isdir(f):
+            return half
+        done.discard("Latest")
+        try:
+            write_complete(f, done)
+            flush(drive)
+        except OSError:
+            pass
+        return "failed", "The drive reported an error while saving, so the backup on it can't be trusted. " \
+                         "Try again, or use another drive"
     return "ok", "Backed up"
 
 

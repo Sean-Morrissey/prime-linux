@@ -1568,6 +1568,10 @@ def search_text(text):
     return " ".join(re.findall(r"[\w]+", text))
 
 
+# a setting that can't exist on this computer is replaced by a row saying why; search lands there
+ROW_STANDINS = {"Get a file back": "File History isn't available on this disk"}
+
+
 def row_target(pid, query):
     if not query:
         return None
@@ -1856,6 +1860,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return None
 
             row = find(page)
+            if row is None and requested in ROW_STANDINS:   # the row that says why it isn't there
+                requested = ROW_STANDINS[requested]
+                row = find(page)
             if row is None:
                 self.toast("This setting is unavailable right now.")
                 return
@@ -5361,14 +5368,17 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         st = backup_tool("status") or {}
         drive = Adw.ActionRow(title="Backup drive")
         drive.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
-        pick = Gtk.Button(label="Choose…" if not st.get("chosen") else "Change…", valign=Gtk.Align.CENTER)
+        pick = Gtk.Button(label="Choose a drive…" if not st.get("chosen") else "Change…", valign=Gtk.Align.CENTER)
+        if not st.get("chosen"):
+            pick.add_css_class("suggested-action")       # the one thing to do first
         pick.update_property([Gtk.AccessibleProperty.LABEL], ["Choose the backup drive"])
         pick.connect("clicked", lambda *_: drive_picker(win, lambda: win.show("storage")))
         drive.add_suffix(pick)
         gb_.add(drive)
         now_row = Adw.ActionRow(title="Back up now")
         go = Gtk.Button(label="Back up now", valign=Gtk.Align.CENTER)
-        go.add_css_class("suggested-action")
+        if st.get("chosen"):
+            go.add_css_class("suggested-action")
         stop = Gtk.Button(label="Stop", valign=Gtk.Align.CENTER)
         bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=False)
         bar.set_size_request(160, -1)
@@ -5464,8 +5474,12 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                    "Snapshots on this same disk — a quick undo for a deleted or changed file, but not a backup: "
                    "if the disk fails they go with it")
         fh = sh("prime-file-history", "status", "--tsv").split("\t")
-        info(g3, "Snapshots of your files", fh[1] if len(fh) > 1 else "—")
-        opener(g3, "Get a file back", "Your files as they were an hour, a day or a week ago", ["prime-file-history"], "Open")
+        if fh[0] == "info":                              # not possible on this disk: say so once, offer nothing dead
+            info(g3, "File History isn't available on this disk",
+                 "Back up to a drive above instead. (It needs the btrfs disk format, which CachyOS installs by default.)")
+        else:
+            info(g3, "Snapshots of your files", fh[1] if len(fh) > 1 else "—")
+            opener(g3, "Get a file back", "Your files as they were an hour, a day or a week ago", ["prime-file-history"], "Open")
         r = Adw.ActionRow(title="System snapshots", subtitle="Undo an update to the system — not your files. "
                                                              "They're on the Updates page")
         b = Gtk.Button(label="Show", valign=Gtk.Align.CENTER)

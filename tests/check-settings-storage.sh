@@ -15,6 +15,9 @@ mkdir -p "$tmp/home/.config/hypr" "$tmp/home/Documents" "$tmp/run" "$tmp/media/U
 : > "$tmp/home/.config/hypr/hyprland.conf"
 # rsync at a steady 300 kB/s, so Stop always lands while a backup is still copying
 mkdir -p "$tmp/bin" && printf '#!/bin/sh\nexec /usr/bin/rsync --bwlimit=300 "$@"\n' > "$tmp/bin/rsync" && chmod +x "$tmp/bin/rsync"
+# a disk that can't keep File History (not btrfs): the same answer on any machine running this
+printf '#!/bin/sh\n[ "$1" = status ] && printf "info\\tFile History isn'"'"'t possible on this disk\\t\\n"\nexit 0\n' > "$tmp/bin/prime-file-history"
+chmod +x "$tmp/bin/prime-file-history"
 printf 'Dear Sam,\nversion one\n' > "$tmp/home/Documents/letter.txt"
 unshare -rm env -i PATH="$tmp/bin:$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp/home" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
     PRIME_BACKUP_MEDIA="$tmp/media" GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none \
@@ -121,7 +124,11 @@ def audit(win):
     fh = html.unescape(next(g for g in walk(page()) if isinstance(g, Adw.PreferencesGroup)
                             and g.get_title() == "File History").get_description())
     assert "not a backup" in fh and "System snapshots" in r and "not your files" in sub("System snapshots")
-    passed("File History says it is not a backup, and system snapshots say they undo the system, not files")
+    assert "File History isn't available on this disk" in [html.unescape(w.get_title()) for w in walk(page())
+                                                             if isinstance(w, Adw.ActionRow)]
+    assert not [w for w in walk(page()) if isinstance(w, Adw.ActionRow) and w.get_title() == "Get a file back"]
+    passed("File History says it is not a backup, and system snapshots say they undo the system, not files; "
+           "on a disk that can't keep it, one row says so and there's no dead Get a file back")
     capture(win, "storage-page")
 
     # ── choosing a drive ─────────────────────────────────────────────────
@@ -212,7 +219,7 @@ def audit(win):
     assert win.content.get_title() == "Updates", win.content.get_title()
     passed("System snapshots › Show goes to the Updates page")
     for query, title in (("time machine", "Back up now"), ("restore", "Open a backup"),
-                         ("usb backup", "Backup drive"), ("deleted file", "Get a file back")):
+                         ("usb backup", "Backup drive"), ("deleted file", "File History isn't available on this disk")):
         win.search.set_text(query)
         win.search.emit("activate")
         target = win.search_target

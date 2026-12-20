@@ -5459,7 +5459,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         def stop_now(*_a):
             res = backup_tool("stop", timeout=20) or {}
             fill(backup_tool("status") or {})
-            if not res.get("ok"):
+            if not res.get("ok") or res.get("result") == "ok":   # it may have finished before it could stop
                 win.toast(res.get("message") or "Couldn't stop it")
 
         go.connect("clicked", start)

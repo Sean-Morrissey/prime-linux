@@ -7,7 +7,7 @@
   prime-backup forget            stop using it (the backups on it stay)
   prime-backup status            where, when, and how the last one went (JSON)
   prime-backup now               back up now, in the foreground
-  prime-backup stop              stop a backup that is running; nothing is lost
+  prime-backup stop              stop a backup that is running; what's on the drive is kept
   prime-backup auto              what the hourly timer runs: back up if the drive is
                                  plugged in, automatic backups are on and it's been an hour
   prime-backup set-auto on|off   back up every hour while the drive is plugged in
@@ -20,7 +20,15 @@ it is complete: stopping it, unplugging the drive or the drive filling up never
 touches the backups already there, and a backup counts as done only once it has
 reached the drive (not just the computer's memory). When the drive is full the oldest backups go
 first, as on a Mac; the newest is always kept. Drives formatted FAT or exFAT
-can't hold hard links, so they keep a single copy, brought up to date each time.
+can't hold hard links, so they keep a single copy, brought up to date each time:
+what changed is copied to a hidden folder first, so a Stop, a full drive or a
+copy error leaves that copy as it was; only then is it moved into place, which
+can't be stopped. A backup interrupted while moving into place (the drive
+unplugged) stops counting until the next backup completes it.
+
+Which backups are complete is written down on the drive (.prime-complete), only
+once each has reached the drive. A folder that isn't listed there — one whose
+saving failed — is never offered for getting files back, and is cleared away.
 
 Nothing here needs a password. The drive is recognised by an id in its
 "Prime Backups" folder, wherever it is mounted.
@@ -138,14 +146,36 @@ def destination():
     return conf, None
 
 
-def backups(drive):
-    """Complete backups, newest first: [(name, datetime, path)]."""
-    out = []
-    f = folder(drive)
+DONE = ".prime-complete"
+
+
+def complete_list(f):
+    """The backups written down as complete in folder f, or None on a drive from
+    before the list existed (then every finished-looking folder counts)."""
+    try:
+        with open(os.path.join(f, DONE), encoding="utf-8") as fh:
+            v = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return None
+    return set(v) if isinstance(v, list) and all(isinstance(n, str) for n in v) else None
+
+
+def write_complete(f, names):
+    tmp = os.path.join(f, DONE + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(sorted(names), fh)
+    os.replace(tmp, os.path.join(f, DONE))
+
+
+def candidates(f):
+    """Folders in f that look like finished backups, listed or not."""
     try:
         names = os.listdir(f)
     except OSError:
-        return out
+        return []
+    out = []
     for n in names:
         try:
             when = dt.datetime.strptime(n, STAMP)
@@ -156,6 +186,13 @@ def backups(drive):
                 continue
         out.append((n, when, os.path.join(f, n)))
     return sorted(out, key=lambda b: b[1], reverse=True)
+
+
+def backups(drive):
+    """Complete backups, newest first: [(name, datetime, path)]."""
+    f = folder(drive)
+    done = complete_list(f)
+    return [b for b in candidates(f) if done is None or b[0] in done]
 
 
 def thin(items, now=None):
@@ -226,24 +263,31 @@ def run_backup(drive, conf):
     work = os.path.join(f, ".in-progress")
     if os.path.exists(work):                       # left by an unplugged drive or a crash
         remove_tree(work)
+    done = complete_list(f)
+    if done is None:                               # a drive from before the list: what's there is complete
+        done = {n for n, _w, _p in candidates(f)}
+        write_complete(f, done)
+    else:                                          # folders whose saving failed never count; clear them
+        for n, _w, p in candidates(f):
+            if n not in done and n != "Latest":
+                remove_tree(p)
     single = fstype(drive) in SINGLE_COPY_FS
     ex = sum((["--exclude", e] for e in EXCLUDE), [])
     if f.startswith(HOME.rstrip("/") + "/"):
         ex += ["--exclude", "/" + os.path.relpath(drive, HOME) + "/"]
+    latest = os.path.join(f, "Latest")
     if single:
-        # One copy, so it is brought up to date in place, but never half-way: changed
-        # files wait in rsync's hidden folders until everything has copied, and
-        # nothing is deleted until then either. A Stop before that leaves it as it was.
-        target = os.path.join(f, "Latest")
-        cmd = ["rsync", "-rt", "--modify-window=2", "--no-links", "--delay-updates",
-               "--delete-after", "--delete-excluded"] + ex
+        # One copy, so only what changed is copied — into the hidden folder, never
+        # into the copy itself. It is moved into place once all of it is there.
+        cmd = ["rsync", "-rt", "--modify-window=2", "--no-links", "--prune-empty-dirs"] + ex
+        if os.path.isdir(latest):
+            cmd += ["--compare-dest", latest]
     else:
-        target = work
         prev = backups(drive)
         cmd = ["rsync", "-aH", "--delete", "--delete-excluded"] + ex
         if prev:
             cmd += ["--link-dest", prev[0][2]]
-    cmd += ["--info=progress2", "--no-human-readable", HOME.rstrip("/") + "/", target + "/"]
+    cmd += ["--info=progress2", "--no-human-readable", HOME.rstrip("/") + "/", work + "/"]
     proc = None
     stopped = []
 
@@ -255,11 +299,9 @@ def run_backup(drive, conf):
     signal.signal(signal.SIGINT, stop)
 
     def drop_work():
-        if not single and os.path.exists(work):
+        if os.path.exists(work):
             remove_tree(work)
-        if single and os.path.isdir(target):       # copies that never got moved into place
-            subprocess.run(["find", target, "-depth", "-type", "d", "-name", ".~tmp~", "-exec", "rm", "-rf", "{}", "+"],
-                           capture_output=True)
+    kept = "The backups already on the drive are untouched" if not single else "The backup on the drive is untouched"
     while True:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         for line in proc.stdout:
@@ -270,43 +312,110 @@ def run_backup(drive, conf):
         rc = proc.wait()
         if stopped:
             drop_work()
-            return "cancelled", "Stopped. The backups already on the drive are untouched"
+            return "cancelled", "Stopped. " + kept
         if not os.path.isdir(f):
-            return "unplugged", "The drive was unplugged. The backups on it are untouched — plug it back in to finish"
+            return "unplugged", f"The drive was unplugged. {kept} — plug it back in to finish"
         if rc in (0, 24):                          # 24: a file vanished while copying, which is fine
             break
         if no_space(err):
             old = backups(drive)
             drop_work()
             if not single and len(old) > 1:        # make room the Mac way: the oldest backup goes
+                done.discard(old[-1][0])
+                write_complete(f, done)
                 remove_tree(old[-1][2])
                 continue
-            return "full", "The drive is full. The last backup on it is untouched — use a bigger drive or free some space"
+            return "full", ("The drive is full. The last backup on it is untouched" if not single else
+                            "The drive is full. The backup on it is untouched") + \
+                " — use a bigger drive or free some space"
         drop_work()
         return "failed", "The backup didn't finish: " + (err.strip().splitlines() or ["rsync failed"])[-1][:160]
     signal.signal(signal.SIGTERM, signal.SIG_IGN)  # finishing now; a late Stop changes nothing
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     state(finishing=True)
     bad_drive = ("failed", "The drive reported an error while saving, so this backup can't be trusted. "
                            "The earlier backups weren't changed — try again, or use another drive")
+    gone = ("unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish")
     if not single:
         if not flush(drive):                       # the copy must be on the drive before it counts as a backup
             if not os.path.isdir(f):
-                return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
+                return gone
             drop_work()
             return bad_drive
         name = dt.datetime.now().strftime(STAMP)
-        os.rename(work, os.path.join(f, name))
-        for name_, _w, p in thin(backups(drive)):
-            remove_tree(p)
-    else:
-        os.utime(target)
-    if not flush(drive):                           # "done" means it is on the drive
+        dest = os.path.join(f, name)
+        os.rename(work, dest)
+        if not flush(drive):
+            if not os.path.isdir(f):
+                return gone
+            remove_tree(dest)
+            return bad_drive
+        done.add(name)
+        write_complete(f, done)                    # only now is it a backup
+        if not flush(drive):
+            if not os.path.isdir(f):
+                return gone
+            done.discard(name)
+            write_complete(f, done)
+            remove_tree(dest)
+            return bad_drive
+        old = thin(backups(drive))
+        if old:                                    # let go of old ones only once the new one is safe
+            done.difference_update(n for n, _w, _p in old)
+            write_complete(f, done)
+            for _n, _w, p in old:
+                remove_tree(p)
+            flush(drive)
+        return "ok", "Backed up"
+    # single copy: move what changed into place. From here the copy is being changed,
+    # so it stops counting as a backup until it's whole again.
+    half = ("unplugged", "The drive was unplugged while the backup was being saved, so it isn't complete. "
+                         "Plug it back in and back up again")
+    done.discard("Latest")
+    write_complete(f, done)
+    if not flush(drive):
         if not os.path.isdir(f):
-            return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
-        return bad_drive if not single else (
+            return gone
+        done.add("Latest")
+        write_complete(f, done)
+        drop_work()
+        return ("failed", "The drive reported an error while saving. The backup on it wasn't changed — "
+                          "try again, or use another drive")
+    try:
+        os.makedirs(latest, exist_ok=True)
+        for top, dirs, files in os.walk(work):
+            rel = os.path.relpath(top, work)
+            dst_dir = latest if rel == "." else os.path.join(latest, rel)
+            if os.path.lexists(dst_dir) and not os.path.isdir(dst_dir):
+                os.unlink(dst_dir)
+            os.makedirs(dst_dir, exist_ok=True)
+            for n in files:
+                dst = os.path.join(dst_dir, n)
+                if os.path.isdir(dst) and not os.path.islink(dst):
+                    remove_tree(dst)
+                os.replace(os.path.join(top, n), dst)
+        drop_work()
+        # files deleted on the computer go from the copy too (nothing is copied here)
+        r = subprocess.run(["rsync", "-rt", "--modify-window=2", "--no-links", "--existing", "--ignore-existing",
+                            "--delete", "--delete-excluded"] + ex + [HOME.rstrip("/") + "/", latest + "/"],
+                           capture_output=True, text=True)
+        os.utime(latest)
+    except OSError:
+        if not os.path.isdir(f):
+            return half
+        raise
+    if not flush(drive):
+        return half if not os.path.isdir(f) else (
+            "failed", "The drive reported an error while saving, so the backup on it can't be trusted. "
+                      "Try again, or use another drive")
+    done.add("Latest")
+    write_complete(f, done)
+    if not flush(drive):
+        return half if not os.path.isdir(f) else (
             "failed", "The drive reported an error while saving. Try again, or use another drive")
-    if not os.path.isdir(f):
-        return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
+    if r.returncode not in (0, 24):
+        return "failed", "The backup copied, but files you deleted couldn't be cleared from it: " + \
+            (r.stderr.strip().splitlines() or ["rsync failed"])[-1][:160]
     return "ok", "Backed up"
 
 
@@ -330,8 +439,8 @@ def cmd_now(auto=False):
     old = load(STATE, {})
     if old.get("drive", conf["id"]) != conf["id"]:  # history belongs to the drive it was made on
         state(drive=conf["id"], last=0, result="", message="")
-    elif "drive" not in old:                       # from before drives were told apart: it was this one
-        state(drive=conf["id"])
+    elif "drive" not in old:                       # from before drives were told apart: can't say whose it was
+        state(drive=conf["id"], last=0)
     state(running=os.getpid(), started=time.time(), percent=0, result="", message="", finishing=False)
     try:
         result, message = run_backup(drive, conf)
@@ -347,8 +456,8 @@ def cmd_now(auto=False):
 def cmd_status():
     conf, drive = destination()
     s = load(STATE, {})
-    if s.get("drive", conf.get("id")) != conf.get("id"):   # another drive's history says nothing about this one
-        s = {k: v for k, v in s.items() if k in ("running", "percent", "started")}
+    if s.get("drive") != conf.get("id"):   # another drive's history (or one from before drives were told apart)
+        s = {k: v for k, v in s.items() if k in ("running", "percent", "started")}   # says nothing about this one
     items = backups(drive) if drive else []
     say({"chosen": bool(conf.get("id")), "label": conf.get("label", ""), "connected": bool(drive),
          "path": drive or "", "auto": bool(conf.get("auto", True)), "versions": conf.get("versions", True),
@@ -382,9 +491,13 @@ def main(argv):
             os.makedirs(folder(p), exist_ok=True)
             with open(os.path.join(p, TOP, ".prime-backup-id"), "w", encoding="utf-8") as f:
                 f.write(ident + "\n")
-            flush(p)
+            saved = flush(p) and read_id(p) == ident
         except OSError as e:
             say({"ok": False, "message": f"Couldn't set up {d['label']}: {e.strerror}"})
+            return 1
+        if not saved:                              # it must be findable on the drive next time it's plugged in
+            say({"ok": False, "message": f"Couldn't set up {d['label']}: the drive reported an error while saving. "
+                                         "Try again, or use another drive"})
             return 1
         conf = load(CONF, {})
         if conf.get("id") != ident and not running_pid():
@@ -411,7 +524,7 @@ def main(argv):
     if cmd == "auto":
         conf, drive = destination()
         s = load(STATE, {})
-        last = (s.get("last") or 0) if s.get("drive", conf.get("id")) == conf.get("id") else 0
+        last = (s.get("last") or 0) if s.get("drive") == conf.get("id") else 0
         if not (conf.get("id") and conf.get("auto", True) and drive) or time.time() - last < HOUR - 60:
             return 0
         return cmd_now(auto=True)
@@ -425,6 +538,17 @@ def main(argv):
             if not running_pid():
                 break
             time.sleep(.1)
+        if not running_pid():                      # it ended: say how, it may have finished first
+            s = load(STATE, {})
+            if s.get("result") == "ok":
+                say({"ok": True, "result": "ok",
+                     "message": "It finished before it could stop — this backup is complete"})
+                return 0
+            if s.get("result") not in ("cancelled", "", None):
+                say({"ok": False, "result": s.get("result"), "message": s.get("message") or "The backup didn't finish"})
+                return 1
+            say({"ok": True, "result": "cancelled", "message": "Stopped"})
+            return 0
         if running_pid():
             say({"ok": False, "message": "It's saving the last of this backup to the drive and will finish in a moment. "
                                          "Don't unplug the drive yet"

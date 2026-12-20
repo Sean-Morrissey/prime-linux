@@ -25,7 +25,13 @@ slow.mkdir()
 (slow / "rsync").chmod(0o755)
 (slow / "findmnt").write_text('#!/bin/sh\nfor a; do last="$a"; done\n'
                               'case "$last" in *"/Stick"*) echo exfat ;; *) exec /usr/bin/findmnt "$@" ;; esac\n')
-(slow / "sync").write_text('#!/bin/sh\n[ -e "$HOME/../sync-fails" ] && { echo "sync: I/O error" >&2; exit 1; }\nexec /usr/bin/sync "$@"\n')
+# sync fails always (sync-fails), only on its Nth call from now (sync-fail-at holds N), or is slow (sync-slow)
+(slow / "sync").write_text('#!/bin/sh\nr="$HOME/.."\n'
+                           '[ -e "$r/sync-fails" ] && { echo "sync: I/O error" >&2; exit 1; }\n'
+                           'if [ -e "$r/sync-fail-at" ]; then n=$(( $(cat "$r/sync-count" 2>/dev/null || echo 0) + 1 )); '
+                           'echo $n > "$r/sync-count"; [ "$n" = "$(cat "$r/sync-fail-at")" ] && { echo "sync: I/O error" >&2; exit 1; }; fi\n'
+                           '[ -e "$r/sync-slow" ] && sleep 3\n'
+                           'exec /usr/bin/sync "$@"\n')
 for t in ("findmnt", "sync"):
     (slow / t).chmod(0o755)
 env = dict(os.environ, HOME=str(home), USER="tester", PRIME_BACKUP_MEDIA=str(media),
@@ -232,6 +238,65 @@ assert len(complete("Disk2")) == n and not (backups_dir("Disk2") / ".in-progress
 assert json.loads(state.read_text()).get("last") == last
 passed("the drive reports an error while saving: not called backed up, no new backup counted, last time unchanged")
 
+for at, when in ((2, "after it was renamed"), (3, "after it was written down as complete")):
+    (root / "sync-count").write_text("0")
+    (root / "sync-fail-at").write_text(str(at))
+    time.sleep(1.1)
+    rc, out = pb("now")
+    (root / "sync-fail-at").unlink()
+    assert rc == 1 and out["result"] == "failed" and "error while saving" in out["message"], (at, out)
+    assert len(complete("Disk2")) == n and len(pb("list", check_rc=0)[1]) == n, at
+    assert json.loads(state.read_text()).get("last") == last
+    passed(f"an error while saving {when}: it doesn't appear as a backup, and older ones weren't let go")
+bogus = backups_dir("Disk2") / "2026-01-01 000000"         # a folder whose saving failed, left by an older Prime
+bogus.mkdir()
+assert len(pb("list", check_rc=0)[1]) == n
+time.sleep(1.1)
+pb("now", check_rc=0)
+assert not bogus.exists() and len(complete("Disk2")) == n + 1
+passed("a backup folder that was never written down as complete isn't offered, and is cleared by the next backup")
+(backups_dir("Disk2") / ".prime-complete").unlink()        # a drive from before the list
+assert len(pb("list", check_rc=0)[1]) == n + 1
+time.sleep(1.1)
+pb("now", check_rc=0)
+assert len(pb("list", check_rc=0)[1]) == n + 2 == len(complete("Disk2"))
+passed("a drive from before the list: its backups all still count, and are kept")
+n = len(complete("Disk2"))
+(root / "sync-slow").touch()
+(home / "Documents/another.txt").write_text("another")
+time.sleep(1.1)
+p = subprocess.Popen([tool, "now"], env=env, stdout=subprocess.PIPE, text=True)
+for _ in range(1000):
+    if json.loads(state.read_text() or "{}").get("finishing"):
+        break
+    time.sleep(.01)
+else:
+    raise AssertionError("never reached finishing")
+rc, out = pb("stop")
+res = json.loads(p.communicate(timeout=60)[0])
+(root / "sync-slow").unlink()
+assert res["result"] == "ok" and rc == 0 and out["ok"] and out["result"] == "ok" and "complete" in out["message"], (out, res)
+assert len(complete("Disk2")) == n + 1
+passed("Stop while it's saving the last of a backup: it finishes, and Stop says the backup is complete, not stopped")
+s = json.loads(state.read_text())                          # history from before drives were told apart
+s.pop("drive", None)
+s["last"] = time.time()
+state.write_text(json.dumps(s))
+rc, st = pb("status", check_rc=0)
+assert st["last"] != s["last"] and st["result"] == "", st      # the drive's own newest backup, not the old record
+n = len(complete("Disk2"))
+time.sleep(1.1)
+pb("set-auto", "on", check_rc=0)
+pb("auto", check_rc=0)
+assert len(complete("Disk2")) == n + 1
+passed("history from before drives were told apart isn't trusted: the timer backs up instead of waiting an hour")
+(root / "sync-fails").touch()
+rc, out = pb("choose", str(media / "USB"))
+(root / "sync-fails").unlink()
+assert rc == 1 and not out["ok"] and "error while saving" in out["message"], out
+assert pb("status", check_rc=0)[1]["label"] == "Disk2"
+passed("choosing a drive that reports an error while saving fails, and the drive in use stays chosen")
+
 # ── a FAT/exFAT stick keeps one copy; Stop leaves it exactly as it was ────
 stick = media / "Stick"
 stick.mkdir()
@@ -252,18 +317,57 @@ for i in range(3000):
 time.sleep(1.1)
 p = subprocess.Popen([tool, "now"], env=env, stdout=subprocess.PIPE, text=True)
 for _ in range(400):
-    if any(latest.rglob(".~tmp~")):
+    if (backups_dir("Stick") / ".in-progress").exists():
         break
     time.sleep(.01)
 rc, out = pb("stop")
 res = json.loads(p.communicate(timeout=60)[0])
-assert res["result"] == "cancelled", res
-assert tree(latest) == was and not any(latest.rglob(".~tmp~"))
+assert res["result"] == "cancelled" and "untouched" in res["message"], res
+assert tree(latest) == was and not (backups_dir("Stick") / ".in-progress").exists()
+assert [i["name"] for i in pb("list", check_rc=0)[1]] == ["Latest"]
 passed("exFAT single copy: Stop mid-backup leaves it exactly as it was — the deleted file and the old letter still there")
+# a full stick: the copy that's there stays exactly as it was too
+(home / "big.iso").write_bytes(os.urandom(30 * 1024 * 1024))
+rc, out = pb("now")
+(home / "big.iso").unlink()
+assert rc == 1 and out["result"] == "full" and "untouched" in out["message"], out
+assert tree(latest) == was and not (backups_dir("Stick") / ".in-progress").exists()
+passed("exFAT single copy: a full drive leaves it exactly as it was")
 shutil.rmtree(bulk)
+(home / "App/.~tmp~").mkdir(parents=True)                  # a folder some app made, with rsync's old name
+(home / "App/.~tmp~/keep.txt").write_text("mine")
+(home / "Documents/Became a folder").write_text("was a file")
 pb("now", check_rc=0)
 assert not (latest / "Documents/new.txt").exists() and "version three" in (latest / "Documents/letter.txt").read_text()
 passed("exFAT single copy: a finished backup brings it up to date")
+(home / "Documents/Became a folder").unlink()
+(home / "Documents/Became a folder").mkdir()
+(home / "Documents/Became a folder/inside.txt").write_text("now a folder")
+p = subprocess.Popen([tool, "now"], env=env, stdout=subprocess.PIPE, text=True)
+for _ in range(400):
+    if (backups_dir("Stick") / ".in-progress").exists():
+        break
+    time.sleep(.01)
+pb("stop")
+p.communicate(timeout=60)
+pb("now", check_rc=0)
+assert (latest / "App/.~tmp~/keep.txt").read_text() == "mine"
+assert (latest / "Documents/Became a folder/inside.txt").read_text() == "now a folder"
+assert not (backups_dir("Stick") / ".in-progress").exists()
+passed("exFAT single copy: a folder of yours named like rsync's hidden ones survives a Stop; a file that became a folder is copied")
+(home / "Documents/letter.txt").write_text("Dear Sam,\nversion four\n")
+time.sleep(1.1)
+(root / "sync-count").write_text("0")
+(root / "sync-fail-at").write_text("2")             # fine while marking it unfinished, fails once it's moved into place
+rc, out = pb("now")
+(root / "sync-fail-at").unlink()
+assert rc == 1 and out["result"] == "failed" and "can't be trusted" in out["message"], out
+rc, st = pb("status", check_rc=0)
+assert st["count"] == 0 and pb("list", check_rc=0)[1] == [], st
+passed("exFAT single copy: an error while saving the moved copy means it isn't offered as a backup")
+pb("now", check_rc=0)
+assert [i["name"] for i in pb("list", check_rc=0)[1]] == ["Latest"] and "version four" in (latest / "Documents/letter.txt").read_text()
+passed("exFAT single copy: the next backup completes it and it counts again")
 subprocess.run(["umount", str(stick)], check=True)
 pb("choose", str(media / "Disk2"), check_rc=0)
 

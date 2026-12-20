@@ -257,8 +257,20 @@ def audit(win):
     settle(.4)
     assert "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0" in log(home / "audio.log") and "The microphone is off" not in rows()
     passed("a muted microphone: a row says nobody can hear you; Switch on unmutes it and the row goes")
+    toasts.clear()
+    recs = log(home / "audio.log").count("pw-record ")
+    rec_btn = next(w for w in walk(row("Test the microphone")) if isinstance(w, Gtk.Button))
     press("Test the microphone", "Record")
+    settle(.3)
+    # the prompt to speak comes first, while it records; Record can't start a second one
+    assert toasts and "say something" in toasts[0] and not any("Working on it" in t for t in toasts), toasts
+    assert rec_btn.get_label() == "Recording…" and not rec_btn.get_sensitive(), (rec_btn.get_label(), rec_btn.get_sensitive())
+    rec_btn.emit("clicked")
+    settle(.3)
+    assert log(home / "audio.log").count("pw-record ") == recs + 1
     until_toast("That's how you sound", 20)
+    assert rec_btn.get_label() == "Record" and rec_btn.get_sensitive()
+    passed("Test the microphone: 'say something' shows as it starts recording; Record waits, saying Recording…, until it's done")
     a = log(home / "audio.log")
     assert "pw-record " in a and "pw-play " in a and a.index("pw-record") < a.index("pw-play")
     assert not list(Path(os.environ["XDG_RUNTIME_DIR"]).glob("prime-mic-test*"))

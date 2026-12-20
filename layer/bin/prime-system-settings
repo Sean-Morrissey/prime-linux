@@ -2046,15 +2046,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             if style:
                 b.add_css_class(f"{style}-action")
             b.update_property([Gtk.AccessibleProperty.LABEL], [f"{label}: {title}"])
-            b.connect("clicked", lambda _b, cb=cb: cb())
+            b.connect("clicked", lambda b_, cb=cb: cb(b_) if getattr(cb, "takes_button", False) else cb())
             r.add_suffix(b)
         g.add(r)
         return r
 
-    def background(win, work, yes, no="That didn't work", refresh=True, on_complete=None):
+    def background(win, work, yes, no="That didn't work", refresh=True, on_complete=None, start="Working on it…"):
         """Run a slow change (connecting, adding a printer) without freezing the window;
-        say how it went, then show the page again."""
-        win.toast("Working on it…")
+        say how it went, then show the page again. start: what to say as it begins."""
+        win.toast(start)
 
         def run():
             try:
@@ -4685,7 +4685,26 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                         [("Switch on", mic_on, "suggested")], "microphone-disabled-symbolic")
         clip = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "prime-mic-test.wav")
 
-        def mic_test():
+        mic_busy = []
+
+        def mic_test(btn=None):
+            if mic_busy:                            # one test at a time
+                return
+            mic_busy.append(1)
+
+            def say(label):
+                if btn is not None:
+                    GLib.idle_add(lambda: (btn.set_label(label), False)[1])
+
+            def done(_good):
+                mic_busy.clear()
+                if btn is not None:
+                    btn.set_label("Record")
+                    btn.set_sensitive(True)
+            if btn is not None:                     # one test at a time, and what it's doing now
+                btn.set_label("Recording…")
+                btn.set_sensitive(False)
+
             def work():
                 # five seconds, then stopped the way Ctrl+C would, so the recorder finishes the
                 # file. It counts only if it was still recording when stopped (it never ends by
@@ -4712,6 +4731,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     size = os.path.getsize(clip) if os.path.exists(clip) else 0
                     if size <= 44:                      # 44: a WAV header with no sound after it
                         return False, "nothing was recorded — check the microphone in Sound"
+                    say("Playing…")
                     rc, _o, _e = _run(["pw-play", clip], 20)
                     return rc == 0, "" if rc == 0 else "it recorded, but couldn't play it back"
                 except (OSError, subprocess.TimeoutExpired):
@@ -4721,8 +4741,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                         os.unlink(clip)
                     except OSError:
                         pass
-            background(win, work, "That's how you sound", "The microphone test didn't work", refresh=False)
-            win.toast("Recording for 5 seconds — say something…")
+            # the prompt to speak is the first thing shown, while it records
+            background(win, work, "That's how you sound", "The microphone test didn't work", refresh=False,
+                       on_complete=done, start="Recording for 5 seconds — say something…")
+        mic_test.takes_button = True
         if has("pw-record") and ins:
             buttons_row(gm, "Test the microphone", "Records 5 seconds, then plays it back",
                         [("Record", mic_test, "")], "audio-input-microphone-symbolic")

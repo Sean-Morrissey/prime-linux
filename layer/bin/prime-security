@@ -92,16 +92,18 @@ port22() { # <port> <proto>
 }
 plural() { [ "$1" = 1 ] && echo "$1 $2" || echo "$1 ${3:-${2}s}"; }
 ufw_tuples() { # "<action> <port> <proto> <source>" for every incoming rule, in the order ufw applies
-  # them, each file starting with "file" (user.rules is readable without root). A rule for one
-  # connection only ("in on tailscale0") has the source "vpn:<name>" for a private network
-  # (Tailscale, WireGuard, ZeroTier) and "iface:<name>" for any other connection.
+  # them, each file starting with "file" (user.rules is readable without root). A rule written
+  # with logging on is saved as allow_log, deny_log-all…: the same action. A rule for one
+  # connection only ("in on tailscale0") that lets in anyone on it has the source "vpn:<name>"
+  # for a private network (Tailscale, WireGuard, ZeroTier), "iface:<name>" for any other one.
   local f
   while read -r f; do
     echo file
     awk '/^### tuple ### / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) {   # app rules: "… OpenSSH - in"
-           src = $9
-           if ($i ~ /^in_/) { n = substr($i, 4); sub(/!.*/, "", n); src = (n ~ /^(tailscale|wg|zt)/ ? "vpn:" : "iface:") n }
-           print $4, $6, $5, src; break } }' "$f" 2>/dev/null
+           act = $4; sub(/_log(-all)?$/, "", act); src = $9
+           if ($i ~ /^in_/ && (src == "0.0.0.0/0" || src == "::/0" || src == "any")) {
+             n = substr($i, 4); sub(/!.*/, "", n); src = (n ~ /^(tailscale|wg|zt)/ ? "vpn:" : "iface:") n }
+           print act, $6, $5, src; break } }' "$f" 2>/dev/null
   done < <(ufw_files)
 }
 ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule
@@ -109,6 +111,10 @@ ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule
 }
 is_vpn() { case "$1" in vpn:*) return 0 ;; esac; return 1; }   # reachable only over a private network
 is_iface() { case "$1" in iface:*) return 0 ;; esac; return 1; }  # one connection: who's on it isn't known
+one_names() { printf '%s\n' "$@" | sort -u | paste -sd, - | sed 's/,/, /g'; }
+# the connections whose own rules let anyone on them reach port 22
+ssh_ifaces() { local act port proto src; while read -r act port proto src; do
+  case "$act" in allow|limit) is_iface "$src" && port22 "$port" "$proto" && echo "${src#iface:}" ;; esac; done < <(ufw_tuples); }
 is_lan() { case "$1" in 10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*|fe80:*|fd*|127.*|::1*) return 0 ;; esac; return 1; }
 reaches_lan() { is_lan "$1" || is_iface "$1" || [ "$1" = 0.0.0.0/0 ] || [ "$1" = ::/0 ] || [ "$1" = any ]; }
 
@@ -133,13 +139,16 @@ firewall_status() {
       "If you don’t recognize changes to the firewall, ask for help reviewing them."; return
   fi
   row ok "Firewall is on — nothing can connect in unless you allow it"
-  local port proto src open=() lan=0 vpn=0
+  local port proto src open=() lan=0 vpn=0 one=()
   while read -r port proto src; do
     [ -n "$port" ] || continue
-    if is_lan "$src"; then lan=$((lan+1)); elif is_vpn "$src"; then vpn=$((vpn+1)); else open+=("$port/$proto"); fi
+    if is_lan "$src"; then lan=$((lan+1)); elif is_vpn "$src"; then vpn=$((vpn+1))
+    elif is_iface "$src"; then one+=("${src#iface:}"); else open+=("$port/$proto"); fi
   done < <(ufw_rules)
   [ "$lan" -gt 0 ] && row info "$(plural "$lan" "firewall rule") $([ "$lan" = 1 ] && echo lets || echo let) devices on your home network in (printers, casting, Steam…)"
   [ "$vpn" -gt 0 ] && row info "$(plural "$vpn" "firewall rule") $([ "$vpn" = 1 ] && echo lets || echo let) in devices on your private network (VPN), such as Tailscale"
+  [ ${#one[@]} -gt 0 ] && row info "$(plural "${#one[@]}" "firewall rule") $([ "${#one[@]}" = 1 ] && echo lets || echo let) in everything on one connection only ($(one_names "${one[@]}"))" \
+    "If you don’t recognize it, ask for help reviewing the firewall rules."
   if [ ${#open[@]} -gt 0 ]; then
     row warn "Open to every network, not just yours: $(printf '%s\n' "${open[@]}" | sort -u | tr '\n' ' ')" \
       "If you don’t recognize these network exceptions, ask for help reviewing them."
@@ -182,7 +191,9 @@ firewall_apply() {
   fi
   if ufw --force enable >/dev/null; then
     systemctl enable --now ufw.service >/dev/null 2>&1 || return 1
-    [ $lan_ok = 0 ] || ! ssh_on || [ "$(ssh_reach)" = lan ] || lan_ok=0
+    local reach=lan; ssh_on && reach="$(ssh_reach)"
+    case "$reach" in lan) ;; one) ;; *) lan_ok=0 ;; esac
+    [ "$reach" = one ] && echo "  ! remote login (SSH): a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces))) — check it's one you trust"
     echo "  firewall on: nothing gets in, except discovery from your own network ($(plural "${#rules[@]}" rule))"
     if [ $lan_ok = 0 ]; then          # the firewall is still better on; but don't call this done
       echo "@bad Remote sign-in (SSH) may still be reachable from every network: a firewall rule didn’t go in, or one lets every network reach it. Switch remote sign-in off, or ask for help with the firewall rules."
@@ -245,17 +256,19 @@ ssh_reach() {
   systemctl is-active --quiet firewalld.service 2>/dev/null && { echo lan; return; }   # firewalld: its zones decide; not ours to judge
   ufw_shut || { echo everyone; return; }
   { ufw_running && ufw_readable; } || { echo unsure; return; }
-  local act port proto src stop=0 everyone=0 unsure=0
+  local act port proto src stop=0 everyone=0 unsure=0 one=0
   while read -r act port proto src; do
     [ "$act" = file ] && { stop=0; continue; }
     port22 "$port" "$proto" || continue
     case "$act" in
       deny|reject) reaches_lan "$src" && stop=1 ;;
-      limit) if is_vpn "$src"; then :; elif is_iface "$src"; then unsure=1; elif is_lan "$src"; then stop=1; else everyone=1; fi ;;
-      allow) if is_vpn "$src"; then :; elif is_iface "$src"; then unsure=1; elif ! is_lan "$src"; then everyone=1; elif [ $stop = 1 ]; then unsure=1; fi ;;
+      limit) if is_vpn "$src"; then :; elif is_iface "$src"; then one=1; elif is_lan "$src"; then stop=1; else everyone=1; fi ;;
+      allow) if is_vpn "$src"; then :; elif is_iface "$src"; then one=1; elif ! is_lan "$src"; then everyone=1; elif [ $stop = 1 ]; then unsure=1; fi ;;
     esac
   done < <(ufw_tuples)
-  if [ $everyone = 1 ]; then echo everyone; elif [ $unsure = 1 ]; then echo unsure; else echo lan; fi
+  # "one": the home network, plus everything on one connection (a virtual-machine or
+  # container bridge…) — named, not called home-only, and not a reason to stop an update
+  if [ $everyone = 1 ]; then echo everyone; elif [ $unsure = 1 ]; then echo unsure; elif [ $one = 1 ]; then echo one; else echo lan; fi
 }
 ssh_everyone() { [ "$(ssh_reach)" = everyone ]; }
 ssh_status() {
@@ -263,10 +276,12 @@ ssh_status() {
     off) row ok "Remote login (SSH) is off"; return ;;
     unknown) row warn "Can't tell whether remote login (SSH) is on — the system didn't answer" "Check again in a moment."; return ;;
   esac
-  if [ "$(ssh_reach)" = unsure ]; then
-    row warn "Remote login (SSH) is on, but the firewall doesn't make clear who can reach it" "Switch remote sign-in off" ssh-off
-    return
-  fi
+  case "$(ssh_reach)" in
+    unsure) row warn "Remote login (SSH) is on, but the firewall doesn't make clear who can reach it" "Switch remote sign-in off" ssh-off
+            return ;;
+    one)    row warn "Remote login (SSH) is on for your home network, and a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces)))" "Switch remote sign-in off" ssh-off
+            return ;;
+  esac
   local everyone=0 pw; ssh_everyone && everyone=1; pw="$(ssh_passwords)"
   if [ $everyone = 1 ] && [ "$pw" = yes ]; then
     row bad "Remote login (SSH) is on, open to every network, and accepts passwords" "Switch remote sign-in off" ssh-off
@@ -282,7 +297,7 @@ ssh_status() {
 ssh_open_rules() {
   local port proto src
   while read -r port proto src; do
-    port22 "$port" "$proto" && ! is_lan "$src" && ! is_vpn "$src" && echo "$port $proto"
+    port22 "$port" "$proto" && ! is_lan "$src" && ! is_vpn "$src" && ! is_iface "$src" && echo "$port $proto"
   done < <(ufw_rules) | sort -u
 }
 # the home networks remote sign-in must be allowed from (IPv6 ones only when ufw does IPv6)
@@ -331,6 +346,7 @@ ssh_set() {
          ssh_limit_to_lan || { echo "@bad Couldn’t keep remote sign-in to your home network: a firewall rule didn’t go in, or one lets every network reach it."; return 1; }
          case "$(ssh_reach)" in
            lan) ;;
+           one) echo "Note: a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces))) — check it's one you trust." ;;
            unsure) echo "@bad Couldn’t make sure remote sign-in reaches your home network: an earlier firewall rule blocks or limits it, or the rules can’t be read. Ask for help with the firewall rules."; return 1 ;;
            *) echo "@bad Couldn’t limit remote sign-in to your home network."; return 1 ;;
          esac

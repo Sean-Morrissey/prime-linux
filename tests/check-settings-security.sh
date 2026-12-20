@@ -370,7 +370,7 @@ def audit(win):
     (sysd / "sshd.service.active").touch()
     assert "ssh=lan" not in sec("state")[1]
     reset_ssh()
-    # D58: a rule for one connection only. Tailscale's "everything in on tailscale0" lets in
+    # D59: a rule for one connection only. Tailscale's "everything in on tailscale0" lets in
     # the people on that private network, not every network; it must not fail the update
     vpn = "### tuple ### allow any any 0.0.0.0/0 any 0.0.0.0/0 in_tailscale0 comment=5461696c7363616c65\n"
     rules.write_text(base + vpn)
@@ -385,13 +385,47 @@ def audit(win):
     assert vpn in rules.read_text(), rules.read_text()
     reset_ssh()
     passed("a rule for a VPN connection only (Tailscale) isn't 'every network': remote sign-in and firewall on still work")
-    rules.write_text(base + vpn.replace("in_tailscale0", "in_eth0"))
+    # one ordinary connection (a virtual-machine bridge): not "every network", and the update's
+    # firewall check warns instead of stopping
+    rules.write_text(base + vpn.replace("in_tailscale0", "in_virbr0"))
     (sysd / "sshd.service.active").touch()
     rc, st = sec("state")
-    assert "ssh=unknown" in st, st
-    assert "doesn't make clear who can reach it" in sec("status")[1]
+    assert "ssh=unknown" in st and "ssh=lan" not in st, st
+    st = sec("status")[1]
+    assert "one connection only (virbr0)" in st and "Open to every network" not in st, st
+    rc, out = sec("firewall", "on")
+    assert rc == 0 and fw_on() and "one connection only (virbr0)" in out, (rc, out)
+    assert vpn.replace("in_tailscale0", "in_virbr0") in rules.read_text()
     reset_ssh()
-    passed("a rule for one ordinary connection: Settings can't tell who it lets in, and says so")
+    rc, out = sec("ssh", "on")
+    assert rc == 0 and ssh_live() and "one connection only (virbr0)" in out, (rc, out)
+    reset_ssh()
+    passed("a rule for one ordinary connection: named as that, not 'every network'; firewall on and remote sign-in warn, don't stop")
+    # the same kind of rule already limited to the home network is a home-network rule
+    rules.write_text(base + "### tuple ### allow tcp 22 0.0.0.0/0 any 192.168.1.0/24 in_eth0\n")
+    (sysd / "sshd.service.active").touch()
+    assert "ssh=lan" in sec("state")[1]
+    st = sec("status")[1]
+    assert "Open to every network" not in st and "one connection only" not in st, st
+    rc, out = sec("firewall", "on")
+    assert rc == 0, (rc, out)
+    reset_ssh()
+    passed("a home-network rule for one connection stays a home-network rule: the update's firewall check passes")
+    # rules written with logging on: ufw saves the action as allow_log, deny_log, limit_log
+    rules.write_text(base + "### tuple ### allow_log tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n")
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=everyone" in st, st
+    assert "open to every network" in sec("status")[1]
+    reset_ssh()
+    rules.write_text(base + "### tuple ### allow_log-all any any 0.0.0.0/0 any 0.0.0.0/0 in\n")
+    rc, out = sec("ssh", "on")
+    assert rc != 0 and not ssh_live(), (rc, out)
+    rules.write_text("### tuple ### deny_log tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n" + base)
+    (sysd / "sshd.service.active").touch()
+    assert "ssh=unknown" in sec("state")[1]
+    reset_ssh()
+    passed("rules with logging on count like any other: open to all is open, an earlier logged deny means can't tell")
     rules.write_text(base)
     (sysd / "ufw.service.active").unlink()                 # the firewall is set up, but not running
     (sysd / "sshd.service.active").touch()

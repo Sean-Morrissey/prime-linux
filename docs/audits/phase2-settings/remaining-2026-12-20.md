@@ -108,7 +108,7 @@ Two earlier runs found the three test-suite bugs in "Found and fixed" § 6.
 
 The system copy of `prime-security` (`/usr/local/lib/prime-linux/`) gets `state`, `discovery` and
 the remote-sign-in fix only with a signed update. Until then, on installed machines (this desktop,
-the ProBook), Switch on for printer finding and Remote sign-in Off fail with "Couldn't…". The VM
+the laptop), Switch on for printer finding and Remote sign-in Off fail with "Couldn't…". The VM
 proofs installed the new copy into the disposable guest only.
 
 ## Not done here, on purpose

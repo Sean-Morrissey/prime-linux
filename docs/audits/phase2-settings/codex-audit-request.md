@@ -12,7 +12,7 @@
 **Test logs:** the phase2-gate run passed 42/42 suites, plus 14 rc5-supplement suites (56 in all, every exit 0). The only skip was the optional author scan. Suites are listed in `tests.tsv`, with the HANDOFF gate set at `expected=42`.
 
 **Signed-build results:** `docs/audits/phase2-settings/gate-2026-12-20.md`:
-- the ProBook upgraded from rc.2;
+- the laptop upgraded from rc.2;
 - a clean install in a VM;
 - the desktop upgraded from rc.3;
 - Sean's at-the-screen checks.

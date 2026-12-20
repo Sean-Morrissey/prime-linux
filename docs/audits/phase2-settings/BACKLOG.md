@@ -71,8 +71,8 @@ sunset/location scheduling.
 | D55 | Title bars appear during Welcome | On a first login the title-bar plugin finishes about a minute in, so Welcome gains a title bar mid-flow. Its notices are now silent during Welcome and on success. A fixed decoration policy for Welcome is part of D52 | Low impact; a proper fix needs the window-rule work |
 | D56 | Welcome assistant permission (final visual audit MUST 6) | Keep the step; three selectable rows with a one-line scope each, default Always ask, note it applies once an assistant is set up | Cheaper than moving it into assistant setup; Sean can choose the move |
 | D57 | Published history (withdrawn desktop screenshot in `d889a32`, under signed rc.6/rc.7) | Rewrite the branch to drop it right before signing rc.8; rc.6/rc.7 tags stay local | Sean's call: accept, rewrite, or squash the PR |
-| D58 | rc.6/rc.7 copies can't reach rc.8 (found in the rc.8 VM upgrade) | After the D57 rewrite, rc.8 shares history with rc.7 up to rc.3, so rc.7's updater never takes its "history restarted" path. It wrongly says the computer "has changes to Prime that GitHub hasn't been sent" and stays put. No rc.6/rc.7 copy was ever published. The only ones are Sean's ProBook and desktop, plus throwaway VMs. Fix: a one-time move on each (verify rc.8's signature, `git reset --keep` to it, then Update everything), done in the VM and proven | Sean's OK per machine. Teaching the updater to recognise a rewritten signed release is optional future work |
-| D59 | Tailscale rule read as "every network" (found on the real machines after rc.8) | rc.7's rule reader ignored "in on tailscale0", so Settings warned and the update's firewall check failed, stopping Update everything before the system step. Fixed in `71e4fc8`: a rule for a VPN connection (Tailscale, WireGuard, ZeroTier) counts as a private network; any other one-connection rule counts as "can't tell". Test fails on rc.8, passes now; real-ufw VM check done | Ships in rc.9 |
+| D58 | rc.6/rc.7 copies can't reach rc.8 (found in the rc.8 VM upgrade) | After the D57 rewrite, rc.8 shares history with rc.7 up to rc.3, so rc.7's updater never takes its "history restarted" path. It wrongly says the computer "has changes to Prime that GitHub hasn't been sent" and stays put. No rc.6/rc.7 copy was ever published. The only ones are Sean's laptop and desktop, plus throwaway VMs. Fix: a one-time move on each (verify rc.8's signature, `git reset --keep` to it, then Update everything), done in the VM and proven | Sean's OK per machine. Teaching the updater to recognise a rewritten signed release is optional future work |
+| D59 | A VPN-only firewall rule read as "every network" (found on real machines after rc.8) | rc.7's rule reader ignored a rule's connection ("in on tailscale0"), so Settings warned and the update's firewall check failed, stopping Update everything before the system step. Fixed in `71e4fc8`: a rule for a VPN connection (Tailscale, WireGuard, ZeroTier) counts as a private network; any other one-connection rule counts as "can't tell". Test fails on rc.8, passes now; real-ufw VM check done | Ships in rc.9 |
 
 ## Clean-up
 
@@ -93,7 +93,7 @@ sunset/location scheduling.
   openssh ships no `sshd.socket`); until then Settings' Switch on for printer finding and Remote
   sign-in Off fail on installed machines with "Couldn't…". Plus prime-backup, prime-lid and
   prime-locale-gen from earlier tasks.
-- **Existing installs have no avahi/nss-mdns** (this desktop and the ProBook included). The signed
+- **Existing installs have no avahi/nss-mdns** (this desktop and the laptop included). The signed
   update's `apply` sets it up; until then Printers › Look finds nothing on them.
 - **`tests/check-settings-bar.sh` flaked once** ("the preview doesn't tick") during a busy run; it
   passed on rerun. Watch it.
@@ -149,7 +149,7 @@ The existing paired device stays untouched throughout.
 - [ ] **Send a test notification**: it pops up in Prime's own style.
 - [ ] Focus on, one app set to **Even in Focus**: only that app pops up.
 
-### F. ProBook Wi-Fi (when unpacked, 10 min) — `--page network`, on the home network
+### F. Laptop Wi-Fi (when unpacked, 10 min) — `--page network`, on the home network
 - [x] Nearby networks listed, home network first once connected.
 - [x] Forget home, join with a wrong password: "didn't accept" within about 5 s, dialog stays open.
 - [x] Right password: connects; the page shows the network and an address.
@@ -175,7 +175,7 @@ The existing paired device stays untouched throughout.
 ### J. Sleep, wake and the lid on real hardware (10 min) — `--page power`
 - [ ] Desktop: power menu › Sleep. Wake it with the keyboard: the lock screen is up, the password unlocks, Wi-Fi/Ethernet is back by itself.
 - [ ] Keep awake on, then Sleep again: it still wakes to the lock screen. Switch Keep awake off.
-- [x] ProBook (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.
+- [x] Laptop (when unpacked): close the lid on battery — it sleeps; open it — locked. Set "When plugged in" › Keep running (asks your password), plug in, close the lid: it keeps running. Put it back to Sleep.
 
 ### K. Shortcuts on the real desktop (5 min) — `--page keyboard`
 - [ ] Keyboard shortcuts › Change… › Files: press Super+Y, Set. Press Super+Y — Files opens; Super+E does nothing.
@@ -203,7 +203,7 @@ The existing paired device stays untouched throughout.
 - [x] `--page about`: the card and the names read right for this computer (graphics, processor, memory).
 - [x] Super+I opens Settings; Spotlight "bluetooth" ↵ lands on Bluetooth; the dock's Settings icon opens it.
 
-Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.6 upgrade on 2026-12-20: "all works". N was run on the ProBook, not the desktop.
+Sean ran F, the laptop lid line of J, and N on the laptop after the signed rc.6 upgrade on 2026-12-20: "all works". N was run on the laptop, not the desktop.
 
 ## Gate finish (task 17)
 
@@ -211,7 +211,7 @@ Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.
 - [x] Codex: independent final audit (gate open: 12 findings, all fixed; see above).
 - [x] Codex re-audit of the fixes (gate open: 7 partial, 2 open, 14 new). All addressed except #12, #13 and the N9 ordering note — see [reaudit-fixes](reaudit-fixes-2026-12-20.md).
 - [x] Astra: overall visual and UI audit (6/10; MUST items fixed; see above). Re-run both audits on rc.7.
-- [ ] Sean signs rc.7; ProBook and desktop upgrade rc.6 → rc.7; VM: rc.5 → rc.7 upgrade and a clean rc.7 install.
+- [ ] Sean signs rc.7; laptop and desktop upgrade rc.6 → rc.7; VM: rc.5 → rc.7 upgrade and a clean rc.7 install.
 
 The re-audit ([report](audit-code-reaudit-2026-12-20.md), [what was done](reaudit-fixes-2026-12-20.md)) found the first fixes partial in 7 places and 14 new problems, mostly failure windows: backups interrupted while saving, an unanswered systemd, a firewall rule wider than port 22, an old privileged helper after a partial update, and the new login screen's keyboard and multi-account gaps. Each fix has a test that fails on the code before it.
 

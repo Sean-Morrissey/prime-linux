@@ -13,6 +13,6 @@ C1–C6 and C8–C11 are fixed, each with a test that proves its effect. C7 is p
 5. NICE — a listing line the inventory regex can't parse is treated as deleted and pruned silently.
 6. NICE — an interrupted install followed by a release that changes that file can overwrite the kept original.
 7. SHOULD (D58) — the handling is sound, and rc.8→rc.9+ fast-forwards. Hazard: the local rc.6/rc.7 tags and the `foundation/phase-1` branch still reach the withdrawn image, so `git push --tags` or pushing that branch would publish it.
-8. NICE — the gate doc names the laptop model and says both real machines run Tailscale with SSH on; consider generic wording before the PR. `71e4fc8` and its test comment say D58 where D59 is meant.
+8. NICE — the gate doc names the laptop model and details of the real machines' network setup; consider generic wording before the PR. `71e4fc8` and its test comment say D58 where D59 is meant.
 
 No problems found in privilege use, quoting or exit-status handling.

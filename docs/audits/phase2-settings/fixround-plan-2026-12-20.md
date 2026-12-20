@@ -44,7 +44,7 @@ Security controls disabled during an unfinished update. "Get a file back" only w
 1. Full gate run (`HANDOFF-PHASE2.md` test record) plus the new tests. Visual check of every changed row in VM screenshots.
 2. **Sean decides history first** (see below), then signs rc.8.
 3. VM: rc.7 → rc.8 upgrade, plus a fresh rc.8 install with a full first run (V5).
-4. ProBook and desktop rc.8 upgrades, only with Sean's OK.
+4. Laptop and desktop rc.8 upgrades, only with Sean's OK.
 5. Codex audit (Sean runs it in his terminal from a committed request), then Fable 5.2 for the final gate only if Sean agrees.
 6. Report to Sean and ask for /cost.
 

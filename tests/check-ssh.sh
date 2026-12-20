@@ -32,6 +32,7 @@ cat > "$FB/ufw" <<EOF
 echo "ufw \$*" >> "$T/calls"
 R="$T/ufw/user.rules"
 case "\$*" in
+  status) grep -q '^ENABLED=yes' "$T/ufw/ufw.conf" && echo "Status: active" || echo "Status: inactive" ;;
   "allow from "*" port 22 "*) net="\$3"; echo "### tuple ### allow tcp 22 0.0.0.0/0 any \$net in" >> "\$R" ;;
   "--force delete allow 22"|"--force delete allow 22/tcp"|"--force delete allow OpenSSH")
      grep -vE '^### tuple ### allow (any|tcp) 22 [^ ]+ any (0\.0\.0\.0/0|::/0) ' "\$R" > "\$R.n"; mv "\$R.n" "\$R" ;;
@@ -42,6 +43,7 @@ printf '#!/usr/bin/env bash\necho "pacman $*" >> "%s/calls"\nexit 0\n' "$T" > "$
 chmod +x "$FB"/*
 mkdir -p "$T/ufw" "$T/ssh/sshd_config.d" "$T/home"
 echo ENABLED=yes > "$T/ufw/ufw.conf"
+: > "$T/ufw/user6.rules"                   # ufw always has both rule files
 echo 'DEFAULT_INPUT_POLICY="DROP"' > "$T/ufw/defaults"
 SEC=(env PATH="$FB:$PATH" HOME="$T/home" PRIME_UFW_DIR="$T/ufw" PRIME_UFW_DEFAULTS="$T/ufw/defaults" PRIME_SEC_LOCK="$T/sec.lock" PRIME_SSHD_CONFIG="$T/ssh/sshd_config" "$L/bin/prime-security")
 status() { "${SEC[@]}" status --tsv 2>/dev/null; }

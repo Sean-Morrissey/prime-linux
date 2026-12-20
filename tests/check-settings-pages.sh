@@ -227,14 +227,19 @@ def audit(win):
 
     # ── AI Assistant ────────────────────────────────────────────────────────
     show("assistant")
-    assert picked("Permission") == "Ask me first", picked("Permission")
-    pick("Permission", "Change my own settings by itself")
+    # the levels have the names Welcome gives them, so it's plainly the same choice
+    import re
+    welcome_names = re.findall(r'\("(?:suggest|auto-user|auto-all)", "([^"]+)"', Path("layer/bin/prime-welcome").read_text())
+    assert [n for n, _ in settings["AUTONOMY"]] == welcome_names == ["Always ask", "Everyday changes", "Everything I ask"], \
+        (settings["AUTONOMY"], welcome_names)
+    assert picked("Permission") == "Always ask", picked("Permission")
+    pick("Permission", "Everyday changes")
     settle(.4)
     import subprocess
     now = subprocess.run([str(Path("layer/bin/prime-settings").resolve()), "autonomy"], capture_output=True, text=True).stdout
     assert now.startswith("auto-user:"), now
     show("assistant")
-    assert picked("Permission") == "Change my own settings by itself"
+    assert picked("Permission") == "Everyday changes"
     button("What Prime changed").emit("clicked")
     assert launched[-1][:3] == ["prime-panel", "--title", "What Prime changed"]
     row("AI assistant").set_active(True)

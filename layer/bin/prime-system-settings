@@ -55,8 +55,8 @@ UPDATE_STATE = Path("/var/lib/prime-linux/updates")
 POLICIES = [("Automatic", "automatic"), ("Ask me first", "ask"),
             ("When security fixes are due", "security"), ("Never by itself", "off")]
 POWER = [("Battery saver", "power-saver"), ("Balanced", "balanced"), ("Performance", "performance")]
-AUTONOMY = [("Ask me first", "suggest"), ("Change my own settings by itself", "auto-user"),
-            ("Also look after the system by itself", "auto-all")]
+# the names Welcome gives them (prime-welcome AUTONOMY), so it's plainly the same choice
+AUTONOMY = [("Always ask", "suggest"), ("Everyday changes", "auto-user"), ("Everything I ask", "auto-all")]
 
 
 # ── talking to the computer (all of it safe to call when something is missing) ──
@@ -5630,7 +5630,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         ])
 
         g2 = group(page, "What Prime may do on its own")
-        # nothing written yet means Prime's default, "Ask me first"; a slow answer must not show "Choose…"
+        # nothing written yet means Prime's default, "Always ask"; a slow answer must not show "Choose…"
         cur = (sh("prime-settings", "autonomy", timeout=15).split(":")[0].split(" ")[0] if has("prime-settings") else "") or "suggest"
         choice(win, g2, "Permission", "Destructive changes and passwords always ask, whatever this says",
                AUTONOMY, cur, lambda lv: done(ok("prime-settings", "autonomy", lv), "Saved"))

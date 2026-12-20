@@ -62,3 +62,14 @@ The first gate run caught two fixtures (test-system-update §18, check-ssh) and 
 - V5 on a real first login (needs the signed rc.8 VM run). The Lua effect key `hyprbars:no_bar` comes from the hyprbars README.
 - Camera Record against real PipeWire with a real microphone (stopping by SIGINT, file contents).
 - C7's deny-before-allow case on real ufw (VM security-drive).
+
+## D57: history rewritten (Sean's option b)
+
+`docs/audits/phase1-rc2/rc3-desktop-review.png` (added in the old `d889a32`) was removed from every commit of `settings/phase-2` from that commit on (`git filter-branch --index-filter`, 85 commits, no merges, none signed). The final tree is unchanged, all 416 commits and their messages are kept, and the image is reachable from nowhere on the branch. Commit hashes from `d889a32` on are new, so the hashes quoted in earlier reports name the old history.
+
+| Signed tag (stays local, unchanged) | Its commit | The same commit on the rewritten branch |
+|---|---|---|
+| `v2026.12.2-rc.6` | `c86c31f` | `c2c0098` (differs only by the image) |
+| `v2026.12.2-rc.7` | `94eb754` | `674f647` (differs only by the image) |
+
+The old history is kept outside the repository in a local bundle, under the owner's config backups. The local `foundation/phase-1` branch still holds the old commit; it is not part of the pull request. rc.8 gets signed on the rewritten branch, so nothing is signed twice.

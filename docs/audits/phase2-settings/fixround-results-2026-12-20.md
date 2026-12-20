@@ -73,3 +73,7 @@ The first gate run caught two fixtures (test-system-update §18, check-ssh) and 
 | `v2026.12.2-rc.7` | `94eb754` | `674f647` (differs only by the image) |
 
 The old history is kept outside the repository in a local bundle, under the owner's config backups. The local `foundation/phase-1` branch still holds the old commit; it is not part of the pull request. rc.8 gets signed on the rewritten branch, so nothing is signed twice.
+
+## Spend
+
+Sean's `/cost` for this fix-round session: **$13.60** (Opus 5.5 $13.60, Haiku 4.5 under $0.01; wall clock 8 h 5 m, API 30 m 43 s). Running total **$198.91**, up from $185.31. The round's cap was $60, with a hard stop at $250.

@@ -45,6 +45,7 @@ for t in ("findmnt", "sync"):
 #   fail-scandir   (a path suffix)     reading that staged folder fails
 #   fail-replace   (N)                 the Nth file moved into Latest fails
 #   fail-unlink    (a file name)       deleting that file from Latest fails
+#   fail-readid    (anything)          the drive's id, read back after writing it, is something else
 faults = root / "faults"
 faults.mkdir()
 (faults / "sitecustomize.py").write_text(r'''
@@ -85,6 +86,21 @@ def unlink(path, *a, **k):
         _fire(p)
     return _unlink(path, *a, **k)
 os.listdir, os.scandir, os.replace, os.unlink = listdir, scandir, replace, unlink
+import builtins, io
+_open = builtins.open
+_written = []
+def open_(file, mode="r", *a, **k):
+    p = None
+    if str(file).endswith(".prime-backup-id"):
+        if "w" in mode:
+            _written.append(file)
+        elif _written:                        # reading back what was just written gives something else
+            p, v = _armed("fail-readid")
+    if p:
+        os.unlink(p)
+        return io.StringIO("not-what-was-written\n")
+    return _open(file, mode, *a, **k)
+builtins.open = open_
 ''')
 env = dict(os.environ, HOME=str(home), USER="tester", PRIME_BACKUP_MEDIA=str(media),
            PATH=f"{slow}:{os.environ['PATH']}", PYTHONPATH=str(faults))
@@ -348,6 +364,12 @@ rc, out = pb("choose", str(media / "USB"))
 assert rc == 1 and not out["ok"] and "error while saving" in out["message"], out
 assert pb("status", check_rc=0)[1]["label"] == "Disk2"
 passed("choosing a drive that reports an error while saving fails, and the drive in use stays chosen")
+(root / "fail-readid").write_text("1")
+rc, out = pb("choose", str(media / "USB"))
+(root / "fail-readid").unlink(missing_ok=True)
+assert rc == 1 and not out["ok"], out
+assert pb("status", check_rc=0)[1]["label"] == "Disk2"
+passed("choosing a drive whose id reads back different from what was written fails; the drive in use stays chosen")
 
 # ── a FAT/exFAT stick keeps one copy; Stop leaves it exactly as it was ────
 stick = media / "Stick"

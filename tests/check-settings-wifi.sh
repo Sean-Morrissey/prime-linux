@@ -462,8 +462,8 @@ def audit(win):
     r = rows()
     assert "no Wi-Fi card" in html.unescape(r["Wi-Fi"][0].get_subtitle())
     assert "Choose a network" not in r and "Join a hidden network" not in r
-    assert "Cable (Ethernet)" in r and "Needs a working Wi-Fi card" in html.unescape(r["Hotspot"][0].get_subtitle())
-    passed("no Wi-Fi card: explained, cable still shown, no Wi-Fi actions offered")
+    assert "Cable (Ethernet)" in r and "Hotspot" not in r and "Example Home" in r   # saved ones stay reachable
+    passed("no Wi-Fi card: explained, cable still shown, no Wi-Fi actions or empty hotspot offered; saved networks still listed")
     capture(win, "wifi-no-card")
 
     # ── search and privacy ───────────────────────────────────────────────

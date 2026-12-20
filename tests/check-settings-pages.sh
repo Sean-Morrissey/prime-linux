@@ -148,7 +148,7 @@ def audit(win):
     show("home")
     you = next(w for w in walk(page()) if isinstance(w, Gtk.Button) and w.has_css_class("settings-home-you"))
     texts = [w.get_label() for w in walk(you) if isinstance(w, Gtk.Label)]
-    assert texts == ["AE", "Alex Example", "Your account, password and sign-in · Example Studio PC"], texts   # initials, name, line
+    assert texts == ["AE", "Alex Example", "Your account, password and sign-in"], texts   # initials, name, line
     assert next(w for w in walk(you) if isinstance(w, Adw.Avatar)).get_text() == "Alex Example"
     capture(win, "home")
     you.emit("clicked")

@@ -1608,7 +1608,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Graphene, Gtk, Pango, PangoCairo
 
     CSS = """
+    /* secondary text: readable at a glance (about 4.5:1 on the dark surfaces), not a whisper */
+    row .subtitle, .dim-label { opacity: 0.74; }
     .settings-sidebar row { padding: 2px 0; }
+    .settings-sidebar row:selected image { color: @accent_color; }
     .settings-group-title { margin: 12px 10px 4px; font-weight: bold; }
     .settings-search-target { outline: 2px solid @accent_color; outline-offset: -3px; }
     .settings-tiles flowboxchild, .settings-swatches flowboxchild { padding: 4px; background: none; outline: none; }
@@ -2295,7 +2298,6 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         gr = group(page, "")
         r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
         btn = Gtk.Button(label=title, valign=Gtk.Align.CENTER)
-        btn.add_css_class("destructive-action")
         btn.update_property([Gtk.AccessibleProperty.LABEL], [title])
 
         def confirm(*_a):
@@ -2592,7 +2594,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             ip = sh("ip", "-4", "-brief", "address", "show", "scope", "global")
             info(g2, "This computer's address on the network", " · ".join(l.split()[2].split("/")[0] for l in ip.splitlines() if len(l.split()) > 2) or "none")
             # saved Wi-Fi: connect, disconnect or forget, even when they're out of range
-            gs = group(page, "Saved Wi-Fi networks", "This computer joins these by itself when they're near")
+            gs = (group(page, "Saved Wi-Fi networks", "This computer joins these by itself when they're near")
+                  if has_card or saved_names else Adw.PreferencesGroup())   # no card and none saved: nothing to show
             for n in sorted(saved_names, key=str.casefold):
                 active = live["name"] == n
                 buttons_row(gs, n, "Connected now" if active else "Saved",
@@ -2633,7 +2636,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                         [("Choose file…", lambda: pick_file(win, "Choose the VPN file", add_vpn), "")])
 
             # hotspot: share this computer's internet with a phone or tablet
-            gh = group(page, "Hotspot", "Share this computer's internet with a phone or another computer")
+            gh = (group(page, "Hotspot", "Share this computer's internet with a phone or another computer")
+                  if has_card else Adw.PreferencesGroup())
             hot = hotspot_on
 
             def hotspot(on):
@@ -2723,7 +2727,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         short = name.rsplit(".", 1)[-1]
         return {
             "AuthenticationCanceled": ("cancelled", "pairing was cancelled"),
-            "AuthenticationRejected": ("rejected", "it refused to pair"),
+            "AuthenticationRejected": ("rejected", "it refused to pair. Put it in pairing mode and accept the "
+                                                   "request on its screen, then try again"),
             "AuthenticationFailed": ("failed", "pairing failed — the code may not have matched"),
             "AuthenticationTimeout": ("timeout", "it didn't answer in time — is it in pairing mode and close by?"),
             "ConnectionAttemptFailed": ("timeout", "couldn't reach it — is it switched on and close by?"),
@@ -3073,7 +3078,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                         w.set_visible(False)
                     say(f"Couldn't pair {name}: {words}.")
                     cancel.set_label("Close")
-                    cancel.grab_focus()
+                    if result not in ("exists", "blocked") and not state.get("retry"):
+                        state["retry"] = retry = Gtk.Button(label="Try again", css_classes=["suggested-action"])
+                        retry.connect("clicked", lambda *_: (d.destroy(), bt_pair_dialog(win, bt, dev)))
+                        cancel.get_parent().append(retry)
+                        retry.grab_focus()
+                    else:
+                        cancel.grab_focus()
                 row = win.list.get_selected_row()
                 if row is not None and row.pid == "bluetooth":
                     win.show("bluetooth")
@@ -5800,11 +5811,11 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             hero(page, "security-medium-symbolic", "Couldn't run the safety check",
                  "Try again in a moment — nothing has changed", "warn")
         elif bad:
-            hero(page, "security-low-symbolic", f"{bad} thing{'s' if bad > 1 else ''} need{'' if bad > 1 else 's'} you",
+            hero(page, "security-low-symbolic", f"{bad} issue{'s' if bad > 1 else ''} need{'' if bad > 1 else 's'} attention",
                  "Each one below has its fix next to it", "bad")
         elif warn:
             hero(page, "security-high-symbolic", "This computer is protected",
-                 f"{warn} suggestion{'s' if warn > 1 else ''} below, if you'd like to be safer still", "ok")
+                 f"{warn} recommendation{'s' if warn > 1 else ''} to review below", "ok")
         else:
             hero(page, "security-high-symbolic", "This computer is protected",
                  f"All {len(rows)} checks passed", "ok")
@@ -6988,9 +6999,6 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         title = Gtk.Label(label="Settings", xalign=0, wrap=True)
         title.add_css_class("title-1")
         box.append(title)
-        hint = Gtk.Label(label="Find a setting with Ctrl+F, or pick a place to start.", xalign=0, wrap=True)
-        hint.add_css_class("dim-label")
-        box.append(hint)
 
         # you, first — like the account card at the top of a Mac's settings
         me = os.environ.get("USER") or os.path.basename(HOME)
@@ -7014,7 +7022,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         who = Gtk.Label(label=name, xalign=0, wrap=True)
         who.add_css_class("title-3")
         words.append(who)
-        what = Gtk.Label(label=f"Your account, password and sign-in · {computer_name()}", xalign=0, wrap=True)
+        what = Gtk.Label(label="Your account, password and sign-in", xalign=0, wrap=True)
         what.add_css_class("dim-label")
         words.append(what)
         row.append(words)

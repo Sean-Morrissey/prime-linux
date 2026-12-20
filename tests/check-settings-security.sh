@@ -206,7 +206,7 @@ def audit(win):
     rules = (ufw / "user.rules").read_text()
     assert " tcp 22 0.0.0.0/0 any 192.168.0.0/16 in" in rules and "any 0.0.0.0/0 in" not in rules, rules
     assert picked("Remote sign-in") == "From my home network"
-    assert tone() == "ok" and hero().prime_subtitle == "1 suggestion below, if you'd like to be safer still", hero().prime_subtitle
+    assert tone() == "ok" and hero().prime_subtitle == "1 recommendation to review below", hero().prime_subtitle
     first = checks()[0]
     assert first[0] == "warn" and "home network only, keys only" in first[1], checks()
     passed("home network only: asked for the password, sshd enabled and started, port 22 opened to "
@@ -219,7 +219,7 @@ def audit(win):
     assert not (sysd / "sshd.service.enabled").exists() and not (sysd / "sshd.service.active").exists()
     assert not row("Firewall").get_active() and sub("Firewall").startswith("Off — other computers")
     assert picked("Remote sign-in") == "Off" and options("Remote sign-in") == ["Off", "From my home network"]
-    assert tone() == "bad" and hero().prime_title == "1 thing needs you", hero().prime_title
+    assert tone() == "bad" and hero().prime_title == "1 issue needs attention", hero().prime_title
     lv = [l for l, _, _ in checks()]
     assert lv[0] == "bad" and lv == sorted(lv, key=["bad", "warn", "info", "ok"].index), checks()
     fold = next(w for w in walk(groups()["Safety check"]) if isinstance(w, Adw.ExpanderRow))
@@ -231,7 +231,7 @@ def audit(win):
     btn.emit("clicked")
     assert launched[-1][-1] == "firewall" and launched[-1][0].endswith("prime-fix"), launched[-1]
     passed("firewall off: SSH is stopped first so it is never left open, the switch follows the real ufw.conf, "
-           "red card '1 thing needs you', problems first, each with its fix button, the passed checks folded away")
+           "red card '1 issue needs attention', problems first, each with its fix button, the passed checks folded away")
     capture(win, "security-needs-you")
 
     # ── remote sign-in can't be opened up without the firewall ──────────────

@@ -202,11 +202,12 @@ def audit(win):
         d = pair(name); f = d.prime_rows
         wait(lambda: words in f["status"].get_label())
         assert d.get_visible() and f["cancel"].get_label() == "Close" and not dev(name)["Paired"]
+        assert any(isinstance(w, Gtk.Button) and w.get_label() == "Try again" for w in walk(d)), name
         if name == "Example Phone":
             capture(d, "bluetooth-refused")
         f["cancel"].emit("clicked")
         wait(lambda: not d.get_visible())
-        passed(f"{name.split()[1].lower()}: explained, not paired, Close dismisses")
+        passed(f"{name.split()[1].lower()}: explained, with Try again, not paired, Close dismisses")
     look()
     d = pair("Example Mismatch"); f = d.prime_rows
     wait(lambda: f["no"].get_visible())

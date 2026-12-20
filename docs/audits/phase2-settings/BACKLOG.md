@@ -197,7 +197,7 @@ Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.
 
 ## Gate finish (task 17)
 
-- [ ] Sean's desktop: signed upgrade to rc.6.
+- [x] Sean's desktop: signed upgrade to rc.6 (03:18 UTC, 57 updates, snapshot 283).
 - [ ] Codex: independent final audit.
 - [ ] Astra: overall visual and UI audit of Settings, its pages and the desktop, at the very end (Sean asked for it on 2026-12-20).
 

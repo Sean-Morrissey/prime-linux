@@ -96,13 +96,19 @@ ufw_tuples() { # "<action> <port> <proto> <source>" for every incoming rule, in 
   # with logging on is saved as allow_log, deny_log-all…: the same action. A rule for one
   # connection only ("in on tailscale0") that lets in anyone on it has the source "vpn:<name>"
   # for a private network (Tailscale, WireGuard, ZeroTier), "iface:<name>" for any other one.
-  local f
+  # The connection the internet comes through (where the default route goes) is no "one
+  # connection": a rule for it reaches every network that computer joins.
+  local f up
+  up=" $(uplinks | tr '\n' ' ') "
   while read -r f; do
     echo file
-    awk '/^### tuple ### / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) {   # app rules: "… OpenSSH - in"
+    awk -v up="$up" '/^### tuple ### / { for (i = 10; i <= NF; i++) if ($i == "in" || $i ~ /^in_/) {   # app rules: "… OpenSSH - in"
            act = $4; sub(/_log(-all)?$/, "", act); src = $9
-           if ($i ~ /^in_/ && (src == "0.0.0.0/0" || src == "::/0" || src == "any")) {
-             n = substr($i, 4); sub(/!.*/, "", n); src = (n ~ /^(tailscale|wg|zt)/ ? "vpn:" : "iface:") n }
+           if ($i ~ /^in_/) {
+             n = substr($i, 4); sub(/!.*/, "", n)
+             if (n ~ /^(tailscale|wg|zt)/) src = "vpn:" n                       # only that private network
+             else if (index(up, " " n " ")) { if (src == "any") src = "0.0.0.0/0" } # the way out: as if for every connection
+             else if (src == "0.0.0.0/0" || src == "::/0" || src == "any") src = "iface:" n }
            print act, $6, $5, src; break } }' "$f" 2>/dev/null
   done < <(ufw_files)
 }
@@ -111,6 +117,7 @@ ufw_rules() { # "<port> <proto> <source>" for every allow/limit rule
 }
 is_vpn() { case "$1" in vpn:*) return 0 ;; esac; return 1; }   # reachable only over a private network
 is_iface() { case "$1" in iface:*) return 0 ;; esac; return 1; }  # one connection: who's on it isn't known
+uplinks() { { ip route show default; ip -6 route show default; } 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u; }
 one_names() { printf '%s\n' "$@" | sort -u | paste -sd, - | sed 's/,/, /g'; }
 # the connections whose own rules let anyone on them reach port 22
 ssh_iface_names() { ssh_ifaces | sort -u | paste -sd, - | sed 's/,/, /g'; }
@@ -323,8 +330,10 @@ ssh_limit_to_lan() { # remove "SSH from anywhere" rules, keep it working from yo
         done; done ;;
     esac                                           # a wider rule (a range, every port) is left to you: see below
   done < <(ssh_open_rules)
-  ufw --force delete allow OpenSSH >/dev/null 2>&1 || true
-  ufw --force delete limit OpenSSH >/dev/null 2>&1 || true
+  local a l
+  for a in allow limit; do for l in "" log log-all; do
+    ufw --force delete $a $l OpenSSH >/dev/null 2>&1 || true
+  done; done
   # what's written now is what counts: a rule for every home network, and none open to all
   local have
   have="$(ufw_rules | while read -r port proto src; do port22 "$port" "$proto" && is_lan "$src" && echo "$src"; done)"
@@ -353,7 +362,8 @@ ssh_set() {
            *) echo "@bad Couldn’t limit remote sign-in to your home network."; return 1 ;;
          esac
          systemctl enable --now sshd.service >/dev/null 2>&1 || return 1
-         echo "Remote login (SSH) is on, reachable from your home network only."
+         if [ "$(ssh_reach)" = one ]; then echo "Remote login (SSH) is on, for your home network and that one connection."
+         else echo "Remote login (SSH) is on, reachable from your home network only."; fi
          echo "Safer still: log in with a key instead of a password (ssh-copy-id from the other computer)." ;;
     *)   echo "usage: prime-security ssh off|on" >&2; return 2 ;;
   esac

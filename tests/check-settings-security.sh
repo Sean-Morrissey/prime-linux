@@ -57,9 +57,11 @@ case "$1" in
   allow)   shift; [ "$1" = from ] && src="$2" && port="$6" && proto="$8" || exit 0
            grep -qxF "$src" "$HOME/ufw-refuses" 2>/dev/null && { echo "ERROR: could not add $src" >&2; exit 1; }
            grep -q " $proto $port 0.0.0.0/0 any $src in" "$R" || echo "### tuple ### allow $proto $port 0.0.0.0/0 any $src in" >> "$R" ;;
-  delete)  shift; act="$1"; case "$2" in log|log-all) act="$1_$2" ;; esac   # "allow log 22" is saved as allow_log
-           sed -i -E "/^### tuple ### $act [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 in/d" "$R" ;;   # only that action
+  delete)  shift; act="$1"; case "$2" in log|log-all) act="$1_$2"; shift ;; esac   # "allow log 22" is saved as allow_log
+           [ "$2" = OpenSSH ] && { sed -i -E "/^### tuple ### $act [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 OpenSSH - in/d" "$R"; exit 0; }
+           sed -i -E "/^### tuple ### $act [a-z]+ 22 0.0.0.0\/0 any 0.0.0.0\/0 in( |$)/d" "$R" ;;   # only that action, not one for a single connection
 esac'
+stub ip 'case "$*" in *route*default*) echo "default via 192.168.1.1 dev enp1s0 proto dhcp metric 100" ;; esac'
 stub pacman 'case "$*" in "-Qq openssh") exit 0 ;; -Qmq) exit 0 ;; *) exit 1 ;; esac'
 # a steady machine to report on (no host disk, kernel or update state in the screenshots)
 stub sysctl 'case "$2" in net.ipv4.conf.all.*|dev.tty.legacy_tiocsti) echo 0 ;; -q) exit 0 ;; *) echo 1 ;; esac'
@@ -400,6 +402,13 @@ def audit(win):
     reset_ssh()
     rc, out = sec("ssh", "on")
     assert rc == 0 and ssh_live() and "one connection only (virbr0)" in out, (rc, out)
+    assert "home network only" not in out, out           # not promised: that connection gets in too
+    reset_ssh()
+    show()                                                # …and Settings doesn't promise it either
+    toasts.clear()
+    pick("Remote sign-in", "From my home network")
+    until_toast("Remote sign-in")
+    assert ssh_live() and not any("home network only" in t for t in toasts), toasts
     reset_ssh()
     passed("a rule for one ordinary connection: named as that, not 'every network'; firewall on and remote sign-in warn, don't stop")
     # the same kind of rule already limited to the home network is a home-network rule
@@ -412,6 +421,36 @@ def audit(win):
     assert rc == 0, (rc, out)
     reset_ssh()
     passed("a home-network rule for one connection stays a home-network rule: the update's firewall check passes")
+    # a VPN rule limited to the VPN's own addresses (Tailscale's 100.64.0.0/10) is still a VPN rule
+    rules.write_text(base + "### tuple ### allow tcp 22 0.0.0.0/0 any 100.64.0.0/10 in_tailscale0\n")
+    rc, out = sec("ssh", "on")
+    assert rc == 0 and ssh_live(), (rc, out)
+    assert "ssh=lan" in sec("state")[1] and "Open to every network" not in sec("status")[1]
+    assert sec("firewall", "on")[0] == 0
+    reset_ssh()
+    passed("a VPN rule limited to the VPN's own addresses: still the private network, not every network")
+    # the computer's own connection to the world (where the default route goes) isn't "one connection"
+    rules.write_text(base + "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_enp1s0\n")
+    (sysd / "sshd.service.active").touch()
+    rc, st = sec("state")
+    assert "ssh=everyone" in st, st
+    reset_ssh()
+    rc, out = sec("ssh", "on")
+    assert rc != 0 and not ssh_live() and "home network only" not in out.replace("to your home network", ""), (rc, out)
+    reset_ssh()
+    passed("SSH allowed on the connection the internet comes through: every network, never 'home network only'")
+    # logged app and limit rules: seen, and limited to the home network like the others
+    for logged in ("### tuple ### allow_log any 22 0.0.0.0/0 any 0.0.0.0/0 OpenSSH - in\n",
+                   "### tuple ### limit_log tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n"):
+        rules.write_text(base + logged)
+        (sysd / "sshd.service.active").touch()
+        assert "ssh=everyone" in sec("state")[1], logged
+        reset_ssh()
+        rc, out = sec("ssh", "on")
+        assert rc == 0 and ssh_live() and logged not in rules.read_text(), (logged, rc, out)
+        assert "ssh=lan" in sec("state")[1]
+        reset_ssh()
+    passed("a logged OpenSSH or limit rule open to everyone is removed when remote sign-in goes on")
     # rules written with logging on: ufw saves the action as allow_log, deny_log, limit_log
     rules.write_text(base + "### tuple ### allow_log tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n")
     (sysd / "sshd.service.active").touch()

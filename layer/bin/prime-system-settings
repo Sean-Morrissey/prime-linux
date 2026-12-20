@@ -2063,7 +2063,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             except Exception as e:                  # noqa: BLE001 — say it, don't crash the window
                 good, why = False, str(e)
             def report():
-                win.toast(yes if good else f"{no}{' — ' + str(why)[:120] if why else ''}")
+                said = yes() if callable(yes) else yes      # a message that depends on how it went
+                win.toast(said if good else f"{no}{' — ' + str(why)[:120] if why else ''}")
                 if refresh:
                     win.refresh()
                 if on_complete is not None:
@@ -6003,8 +6004,14 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             if v == "lan" and fw != "on":
                 return False, ("Remote sign-in needs the firewall on, to keep it to your home network" if fw != "firewalld"
                                else "firewalld is in charge here — open SSH in its own settings")
-            background(win, lambda: act("pkexec", sec, "ssh", "on" if v == "lan" else "off", timeout=120),
-                       "Remote sign-in: home network only" if v == "lan" else "Remote sign-in is off",
+            words = ["Remote sign-in: home network only"]
+
+            def change():                          # home-only is said only when it's so
+                good, why = act("pkexec", sec, "ssh", "on" if v == "lan" else "off", timeout=120)
+                if good and v == "lan" and "ssh=lan" not in sh(sec, "state", timeout=15).split():
+                    words[0] = "Remote sign-in is on — see Privacy & Security for who can reach it"
+                return good, why
+            background(win, change, (lambda: words[0]) if v == "lan" else "Remote sign-in is off",
                        "Couldn't change remote sign-in")
             return True, ""
         choice(win, ga, "Remote sign-in", "Use this computer from another one, over SSH",

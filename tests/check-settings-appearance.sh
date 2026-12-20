@@ -398,7 +398,12 @@ def audit(win):
     passed(f"Edit opens the settings file in {ed[0]} (with no editor installed, in whatever opens text files); "
            "Preview starts the screen saver")
 
-    # ── reset ────────────────────────────────────────────────────────────
+    # ── reset, and its undo ──────────────────────────────────────────────
+    subprocess.run(["prime-theme", "--studio-apply", str(Path("layer/wallpapers/prime-ember.jpg").resolve()), "f472b6",
+                    "default", "light", "standard"], check=True, capture_output=True)
+    settle(.3)
+    saved = lambda k: re.search(rf"^{k}=(.*)$", (home / ".config/prime/theme.conf").read_text(), re.M).group(1)
+    assert saved("ACCENT") == "f472b6" and "prime-ember.jpg" in wallpaper() and mode() == "light"
     ok_, msg = settings["toolbox"]("reset_settings", {"section": "appearance"})
     assert ok_, msg
     settle(.5)
@@ -407,6 +412,15 @@ def audit(win):
     show()
     assert sub("Accent colour") == "Sapphire" and chosen(tiles("Window style")) == ["standard"]
     passed("Reset: Sapphire, Tide, dark and the standard windows again — the page reads it so")
+    ok_, msg = settings["toolbox"]("undo_last", {})
+    assert ok_, msg
+    settle(.5)
+    assert saved("ACCENT") == "f472b6" and "prime-ember.jpg" in wallpaper() and mode() == "light", \
+        (saved("ACCENT"), wallpaper()[-60:], mode())
+    passed("Undo after reset brings back what reset replaced: the pink accent, Ember and light mode")
+    ok_, msg = settings["toolbox"]("reset_settings", {"section": "appearance"})
+    assert ok_, msg
+    settle(.5)
 
     # ── changed from elsewhere: the page follows, in place ───────────────
     show()

@@ -1849,6 +1849,8 @@ def do_undo(e):
             st.setdefault("shortcuts", [])
             st.setdefault("window_rules", [])
             warning = apply_state(st)
+        if u.get("theme"):
+            _restore_theme(u["theme"])
     elif op == "pack":
         if _addon(u["verb"], u["name"]) != 0:
             raise Refuse(f"couldn't {u['verb']} the {u['name']} pack")
@@ -1973,6 +1975,33 @@ _SECTION_KEYS = {
 }
 
 
+def _theme_conf() -> dict:
+    """prime-theme's saved choices (~/.config/prime/theme.conf), as written."""
+    out = {}
+    try:
+        with open(os.path.join(CFG, "theme.conf"), encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.rstrip("\n").partition("=")
+                if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION"):
+                    out[k] = shlex.split(v)[0] if v.strip() else ""
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def _restore_theme(t: dict):
+    theme = os.path.join(BIN, "prime-theme")
+    wall = t.get("WALL", "")
+    if not (wall and os.path.exists(wall)):
+        wall = os.path.join(LAYER, "wallpapers/prime-tide.jpg")
+    run([theme, "--studio-apply", wall, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
+         t.get("MODE") or "dark", t.get("DENSITY") or "standard"])
+    run([theme, "--set-motion", "on" if t.get("REDUCE_MOTION") == "1" else "off"])
+    run([theme, "--apply"])
+    if live():
+        run(["hyprctl", "reload"])
+
+
 def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
@@ -1984,6 +2013,9 @@ def t_reset_settings(a):
         with settings_lock():
             st = load_state()
             before = json.loads(json.dumps(st))
+            # wallpaper, accent, text size, mode, density and motion live in theme.conf, not
+            # settings.json: keep them too, or Undo would bring back only half of what reset took
+            theme_before = _theme_conf() if sec in ("all", "appearance", "accessibility") else {}
             looks = []           # the theme is rebuilt from settings.json, so these run after it's saved
             if sec == "all":
                 st["settings"] = {}
@@ -2019,7 +2051,8 @@ def t_reset_settings(a):
                     run(["hyprctl", "reload"])
             if sec == "accessibility" and live():
                 run([os.path.join(BIN, "prime-window"), "zoom", "reset"])
-            return f"Reset {sec} settings to Prime defaults.{warning}", {"op": "state", "value": before}
+            return (f"Reset {sec} settings to Prime defaults.{warning}",
+                    {"op": "state", "value": before, **({"theme": theme_before} if theme_before else {})})
     return Plan(f"reset {sec} settings to defaults", do)
 
 

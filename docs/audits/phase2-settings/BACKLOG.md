@@ -63,6 +63,12 @@ sunset/location scheduling.
 | D48 | Finding network printers | `prime-security discovery` (and `apply`): installs avahi + nss-mdns, adds `mdns_minimal [NOTFOUND=return]` before `resolve` in nsswitch.conf (the Arch wiki way) and starts Avahi. Settings › Printers offers Switch on when it's off. Not systemd-resolved's mDNS (it isn't running on CachyOS) | Without it a fresh install found no printers and couldn't add one it found |
 | D49 | Hardware names | Graphics, processor, computer and memory shown as sold ("NVIDIA GeForce RTX 4060", "Intel Core i7-13700K", "Lenovo ThinkPad T14 Gen 3", "32 GB"), not as lspci/cpuinfo/DMI spell them; a virtual machine says so | Mac-like About; the raw strings meant nothing to people |
 | D50 | Window title | The Settings window is titled with the page ("Bluetooth"), "Settings" at Home | The window switcher and Overview say where it is |
+| D47b | Firewall off (supersedes part of D47) | Off = `prime-security firewall off`: remote sign-in is switched off first, and the firewall stays on if that fails. Remote sign-in also needs an incoming policy that isn't ACCEPT | Codex audit: switching the firewall off left SSH open to any network |
+| D51 | Login screen | Prime ships its own SDDM theme, set through `/etc/sddm.conf.d/prime-theme.conf`. That file sorts after KDE's `kde_settings.conf`, so on a CachyOS KDE install Prime's login wins over Breeze. Uninstall removes it and Breeze comes back | The login screen is the first thing seen; the audit scored the stock one 3/10 |
+| D52 | Prime identity, Phase 3 (Sean, 20 Dec) | Sean's direction: "premium, sleek, efficient, luxury, power users, prestigious, highly customizable, as much original Prime as it can be". Recommended: one opinionated, polished default, with depth for power users underneath (advanced panels, themes, a config file), not dozens of visible knobs. First deliverable is a short brand and design spec for Sean to approve: tone, type scale, colour, one icon family, motion, sounds, terminal look, and a sample of each surface (login, lock, Welcome, bar, dock, Settings, terminal, notifications). Then build to it | Luxury comes from opinionated defaults. Customisation belongs a layer down |
+| D53 | Processor, Graphics, Gaming pages (visual audit #20) | Kept as pages for now. Folding Processor and Graphics into About › Hardware details is part of D52 | A navigation change best made with the identity spec, not as a quick fix |
+| D54 | Sidebar icon family (visual audit #16) | Papirus symbolic icons stay until D52 picks one family. The selected row's icon now takes the accent | One family, chosen once |
+| D55 | Title bars appear during Welcome | On a first login the title-bar plugin finishes about a minute in, so Welcome gains a title bar mid-flow. Its notices are now silent during Welcome and on success. A fixed decoration policy for Welcome is part of D52 | Low impact; a proper fix needs the window-rule work |
 
 ## Clean-up
 
@@ -198,8 +204,11 @@ Sean ran F, the ProBook lid line of J, and N on the ProBook after the signed rc.
 ## Gate finish (task 17)
 
 - [x] Sean's desktop: signed upgrade to rc.6 (03:18 UTC, 57 updates, snapshot 283).
-- [ ] Codex: independent final audit.
-- [ ] Astra: overall visual and UI audit of Settings, its pages and the desktop, at the very end (Sean asked for it on 2026-12-20).
+- [x] Codex: independent final audit (gate open: 12 findings, all fixed; see above).
+- [x] Astra: overall visual and UI audit (6/10; MUST items fixed; see above). Re-run both audits on rc.7.
+- [ ] Sean signs rc.7; ProBook and desktop upgrade rc.6 → rc.7; VM: rc.5 → rc.7 upgrade and a clean rc.7 install.
+
+Both audits ran on 2026-12-20 as Codex (gpt-6.3-astra), read-only, because Fable was refused by the AWS account. Reports: [code](audit-code-2026-12-20.md), [visual](audit-visual-2026-12-20.md). All 12 code findings and the 8 MUST visual items are fixed with tests, except #12 (evidence: done with rc.7) and #13 (the HANDOFF hardware line, Sean's own document; not blocking). Visual SHOULD/NICE fixed: #9, #10, #11, #14, #15, #17, #18, #19, #21, #22, #23. Deferred to D52–D55: #16, #20, and the Welcome title-bar timing.
 
 Notes for the visual audit, from the clean-install VM:
 - The login screen is SDDM's stock theme, not Prime-styled.

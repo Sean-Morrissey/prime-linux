@@ -544,6 +544,39 @@ passed("a damaged list of finished backups: nothing unfinished is offered and no
 unfinished.rmdir()
 (backups_dir("Disk2") / ".prime-complete").write_text(json.dumps(sorted(d.name for d in complete("Disk2"))))
 
+# FAT and exFAT store some names differently from how HOME has them: no case (Docs = docs) and
+# no trailing dot ("draft." is saved as "draft"). The single copy must not be cleared of them,
+# nor called incomplete because of them. And a listing line Prime can't read stops the run.
+import importlib.machinery, importlib.util, types
+spec = importlib.util.spec_from_loader("pbmod", importlib.machinery.SourceFileLoader("pbmod", tool))
+pbm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pbm)
+fh, fl = root / "fat-home", root / "fat-latest"
+for d in (fh / "Docs", fl / "docs"):
+    d.mkdir(parents=True)
+(fh / "Docs/plan.txt").write_text("p"); (fl / "docs/plan.txt").write_text("p")
+(fh / "draft.").write_text("d"); (fl / "draft").write_text("d")
+(fl / "gone.txt").write_text("deleted at home")
+pbm.HOME = str(fh)
+pbm.prune(str(fl), {"Docs/plan.txt", "draft."}, {"Docs"})
+assert (fl / "docs/plan.txt").exists() and (fl / "draft").exists() and not (fl / "gone.txt").exists(), \
+    sorted(str(x.relative_to(fl)) for x in fl.rglob("*"))
+assert pbm.missing(str(fl), {"Docs/plan.txt", "draft."}) == []
+(fh / "Docs/new.txt").write_text("n")
+assert pbm.missing(str(fl), {"Docs/plan.txt", "draft.", "Docs/new.txt"}) == ["Docs/new.txt"]
+passed("FAT/exFAT single copy: a folder renamed only in case, or a name ending in a dot, isn't cleared or called missing")
+real_run = pbm.subprocess.run
+pbm.subprocess.run = lambda *a, **k: types.SimpleNamespace(
+    returncode=0, stderr=b"", stdout=b"drwxr-xr-x  0 2026/12/20 10:00:00 .\n-rw-r--r--  5 10000/01/01 00:00:00 far-future.txt\n")
+try:
+    pbm.inventory([])
+    raised = False
+except OSError:
+    raised = True
+pbm.subprocess.run = real_run
+assert raised
+passed("a line in the home folder's listing that can't be read stops the backup, instead of the file being cleared")
+
 rc, out = pb("forget", check_rc=0)
 rc, st = pb("status", check_rc=0)
 assert not st["chosen"] and complete("Disk2")

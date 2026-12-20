@@ -260,6 +260,9 @@ def inventory(ex):
     files, dirs = set(), set()
     for line in r.stdout.split(b"\n"):
         m = re.match(rb"([-d])\S{9}\s+[\d,]+ \d{4}/\d\d/\d\d \d\d:\d\d:\d\d (.+)$", line)
+        if not m and re.match(rb"[-d][-rwxsStT]{9}\s", line):
+            # a file or folder this can't read: left out, it would be cleared from the copy
+            raise OSError(0, "your home folder's list of files couldn't be read")
         if not m or m.group(2) == b".":
             continue
         name = os.fsdecode(re.sub(rb"\\#([0-7]{3})", lambda o: bytes([int(o.group(1), 8)]), m.group(2)))
@@ -267,25 +270,35 @@ def inventory(ex):
     return files, dirs
 
 
+def fat_name(path):
+    """A path as FAT and exFAT tell names apart: without case, and without the
+    trailing dots and spaces they don't store ("Draft." is saved as "draft")."""
+    return "/".join(p.rstrip(" .").casefold() for p in path.split("/"))
+
+
 def prune(latest, files, dirs):
     """Clear from the single copy what wasn't in HOME's inventory. OSError if any
-    of it can't be deleted."""
+    of it can't be deleted. Names are compared the way the drive stores them."""
+    files, dirs = {fat_name(f) for f in files}, {fat_name(d) for d in dirs}
     for top, sub, names in os.walk(latest, onerror=_walk_error):
         rel = os.path.relpath(top, latest)
         at = (lambda n: n) if rel == "." else (lambda n: os.path.join(rel, n))
         for d in list(sub):
-            if at(d) not in dirs:
+            if fat_name(at(d)) not in dirs:
                 sub.remove(d)
                 remove_strict(os.path.join(top, d))
         for n in names:
-            if at(n) not in files:
+            if fat_name(at(n)) not in files:
                 os.unlink(os.path.join(top, n))
 
 
 def missing(latest, files):
     """Files from the inventory that are still in HOME but not in the copy."""
-    return sorted(r for r in files if not os.path.isfile(os.path.join(latest, r)) and
-                  os.path.lexists(os.path.join(HOME, r)))
+    have = set()
+    for top, _sub, names in os.walk(latest, onerror=_walk_error):
+        rel = os.path.relpath(top, latest)
+        have.update(fat_name(n if rel == "." else os.path.join(rel, n)) for n in names)
+    return sorted(r for r in files if fat_name(r) not in have and os.path.lexists(os.path.join(HOME, r)))
 
 
 def flush(drive) -> bool:

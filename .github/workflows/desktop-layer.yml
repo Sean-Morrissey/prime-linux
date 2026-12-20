@@ -41,6 +41,8 @@ jobs:
             printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\nIcon=utilities-terminal\n' "$a" \
               > "$HOME/.local/share/applications/test-$a.desktop"
           done
+      - name: Arch test image (the GTK and libadwaita Prime ships with, for the Settings GUI suites)
+        run: bash tests/ci-in-arch.sh --prepare
       - name: Distribution exclusions and desktop review
         run: |
           python3 tools/check-distribution.py . HEAD
@@ -101,55 +103,53 @@ jobs:
       - name: Daily checkup (disk, failed services, version jumps, no repeated nagging)
         run: bash tests/check-checkup.sh
       - name: Settings app (every page, mouse/keyboard toolbox, password change)
-        run: bash tests/check-settings-app.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-app.sh'
       - name: Settings Wi-Fi (scan, join, wrong password, hidden, cancel, forget, hotspot, VPN, no card)
-        run: bash tests/check-settings-wifi.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-wifi.sh'
       - name: Settings Bluetooth (look, pair with code/PIN/passkey, refuse, timeout, cancel, forget, radio, no adapter)
-        run: bash tests/check-settings-bluetooth.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-bluetooth.sh'
       - name: Settings Sound (output test, level meters, mute, capture stops on exit, no source)
-        run: bash tests/check-settings-sound.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-sound.sh'
       - name: Settings Displays (arrangement, rotation, mode, scale, Keep/undo/timeout, unplug, night light schedule)
-        run: bash tests/check-settings-display.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-display.sh'
       - name: Settings Notifications (real swaync on a headless output — do not disturb, Focus, per app, quiet hours)
-        run: |
-          sudo apt-get install -y sway sway-notification-center grim >/dev/null 2>&1 || true
-          bash tests/check-settings-notifications.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-notifications.sh'
       - name: Settings Users & Accounts (add, roles, passwords, remove, last administrator, refused and closed prompts)
-        run: bash tests/check-settings-accounts.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-accounts.sh'
       - name: Settings Apps (default apps by file type, login items through systemd's autostart, missing apps)
-        run: bash tests/check-settings-apps.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-apps.sh'
       - name: Settings Date & Time (zone, automatic and manual time, refused prompts, 24-hour bar and lock clock)
-        run: bash tests/check-settings-datetime.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-datetime.sh'
       - name: Lock screen clock follows 24-hour time (real hyprlock in headless sway; skips without hyprlock)
-        run: bash tests/check-lock-clock.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-lock-clock.sh'
       - name: Settings Language & Region (language and formats per person, adding a language, sign-in result)
-        run: bash tests/check-settings-region.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-region.sh'
       - name: Backups (prime-backup on real small filesystems — versions, hard links, stop, unplug, full drive, exFAT)
-        run: bash tests/check-backup.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-backup.sh'
       - name: Settings Storage & Backup (disks, choosing a drive, back up, stop, unplugged, open a backup, file history)
-        run: bash tests/check-settings-storage.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-storage.sh'
       - name: Settings Power & Battery (power modes, keep awake as an idle inhibitor, idle timers, lid on battery and plugged in, desktop vs laptop)
-        run: bash tests/check-settings-power.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-power.sh'
       - name: Settings Keyboard (layouts, key repeat, every shortcut — record, conflict, replace, turn off, reset, your own)
-        run: bash tests/check-settings-keyboard.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-keyboard.sh'
       - name: Settings Accessibility (text, pointer, contrast, motion, zoom, screen reader and reset; names over AT-SPI on every page; Tab order)
-        run: bash tests/check-settings-accessibility.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-accessibility.sh'
       - name: Settings Top Bar (clock weekday, date, seconds, 24-hour; items hidden and shown in place; essentials stay; reset; bar not running)
-        run: bash tests/check-settings-bar.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-bar.sh'
       - name: Settings Mouse & Touchpad (speed, acceleration, left-handed, wheel and touchpad scrolling, tap, while typing, gestures, reset)
-        run: bash tests/check-settings-mouse.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-mouse.sh'
       - name: Settings Appearance (mode, accent, wallpaper applied at once with Undo; layout, style, fine-tune, effects, rules for one app, reset)
-        run: bash tests/check-settings-appearance.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-appearance.sh'
       - name: Settings Privacy & Security (status card, firewall and remote sign-in from prime-security state, password cancelled, firewalld, no firewall, helper missing)
-        run: bash tests/check-settings-security.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-security.sh'
       - name: Settings Home, About, Graphics, Processor, Gaming, AI Assistant and Dock (names as sold, every help tool, dock tiles to dock arguments)
-        run: bash tests/check-settings-pages.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-pages.sh'
       - name: Settings Printers and Camera & Microphone (stand-in CUPS, printer finding, camera in use, microphone test, empty states)
-        run: bash tests/check-settings-devices.sh
+        run: bash tests/ci-in-arch.sh 'bash tests/check-settings-devices.sh'
       - name: Settings row text (apostrophes and ampersands show as written on every page)
-        run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
+        run: bash tests/ci-in-arch.sh 'GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py'
       - name: Welcome navigation
-        run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py
+        run: bash tests/ci-in-arch.sh 'GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-welcome.py'
       - name: Desktop text scaling
         run: |
           xvfb-run -a python3 tests/check-text-size.py prime-control

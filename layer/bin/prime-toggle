@@ -21,6 +21,7 @@ NL_TEMP="${PRIME_NIGHTLIGHT_TEMP:-$(jq -r '.settings.night_light_temp // empty' 
 USER_IDLE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hypridle.conf"
 IDLE_CONF="$BIN/../default/hypr/hypridle.conf"
 [ -f "$USER_IDLE_CONF" ] && IDLE_CONF="$USER_IDLE_CONF"
+AWAKE_UNIT=prime-keep-awake.service
 
 note()   { notify-send -a Prime -t 2500 -h string:x-canonical-private-synchronous:prime-toggle "$1" "${2:-}" >/dev/null 2>&1 || true; }
 bar()    { pkill -RTMIN+10 -x waybar 2>/dev/null || true; }
@@ -29,8 +30,8 @@ detach() { setsid -f "$@" >/dev/null 2>&1 </dev/null; }
 is_on() {
     case "$1" in
         nightlight) pgrep -x hyprsunset >/dev/null 2>&1 ;;
-        dnd)        [ "$(swaync-client -D 2>/dev/null)" = true ] ;;
-        idle)       ! pgrep -x hypridle >/dev/null 2>&1 ;;   # keep-awake is on when hypridle isn't running
+        dnd)        [ "$(timeout 3 swaync-client -D 2>/dev/null)" = true ] ;;
+        idle)       systemctl --user is-active --quiet "$AWAKE_UNIT" ;;
         *)          return 2 ;;
     esac
 }
@@ -55,15 +56,23 @@ set_state() {   # set_state <name> on|off
         dnd:on)
             note "Do not disturb on" "Notifications wait quietly in the notification centre"
             sleep 0.05
-            swaync-client -dn >/dev/null 2>&1 || true ;;
+            timeout 3 swaync-client -dn >/dev/null 2>&1 || true ;;
         dnd:off)
-            swaync-client -df >/dev/null 2>&1 || true
+            timeout 3 swaync-client -df >/dev/null 2>&1 || true
             note "Do not disturb off" ;;
         idle:on)
-            pkill -x hypridle 2>/dev/null || true
+            # An idle inhibitor, not stopping hypridle: the idle timers pause, but closing
+            # the lid or choosing Sleep still locks the screen first. Ends with the session.
+            is_on idle || systemd-run --user --quiet --collect --unit="$AWAKE_UNIT" \
+                -p PartOf=graphical-session.target -p Description="Prime: keep awake" \
+                systemd-inhibit --what=idle --who=Prime --why="Keep awake is on" --mode=block \
+                sleep infinity >/dev/null 2>&1
+            is_on idle || { note "Keep awake didn't switch on"; bar; exit 1; }
             note "Keep awake on" "The screen won't dim, lock or turn off until you switch this off" ;;
         idle:off)
-            is_on idle && detach hypridle -c "$IDLE_CONF"
+            systemctl --user stop "$AWAKE_UNIT" 2>/dev/null || true
+            # keep-awake used to stop hypridle itself; bring it back if that is how it was left
+            pgrep -x hypridle >/dev/null 2>&1 || { mkdir -p "$STATE"; setsid -f hypridle -c "$IDLE_CONF" >"$STATE/hypridle.log" 2>&1 </dev/null; }
             note "Keep awake off" "The screen locks after idle minutes again" ;;
     esac
     bar

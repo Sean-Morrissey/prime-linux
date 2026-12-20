@@ -1,0 +1,13 @@
+[Unit]
+Description=Finish Prime firewall setup after a kernel replacement
+ConditionPathExists=/var/lib/prime-linux/security-pending
+After=ufw.service firewalld.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/unlink /var/lib/prime-linux/security-pending
+ExecStart=/usr/local/lib/prime-linux/prime-security apply
+
+[Install]
+WantedBy=multi-user.target

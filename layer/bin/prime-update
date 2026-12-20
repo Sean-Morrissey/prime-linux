@@ -64,12 +64,12 @@ TOTAL=5; n=0
 if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     case "${1:-}" in
         --undo)  exec "$BIN/prime-panel" --title "Undo an update" -- "$0" "$@" ;;
-        --check) exec "$BIN/prime-panel" --title "What's waiting to update" -- "$0" "$@" ;;
+        --check) exec "$BIN/prime-updates-count" --list ;;
         *)
-            # Restarting prime-session.target stops Waybar's entire control group.
+            # A session refresh stops the entire dock and bar control groups.
             # Keep the update window alive to finish and show the restart notice.
             panel=("$BIN/prime-panel")
-            if grep -qE '/prime-bar@[^/]+\.service(/|$)' /proc/self/cgroup 2>/dev/null; then
+            if grep -qE '/prime-(bar@[^/]+|dock)\.service(/|$)' /proc/self/cgroup 2>/dev/null; then
                 panel=(systemd-run --user --scope --quiet -- "${panel[@]}")
             fi
             exec "${panel[@]}" --title "Update everything" \
@@ -82,7 +82,7 @@ if [ -n "${PRIME_PANEL:-}" ]; then
     step() { n=$((n+1)); echo "@step $*"; }
     ok()   { echo "@ok $*"; }
     note() { echo "@note $*"; }
-    warn() { echo "@bad $*"; }
+    warn() { has_warning=1; echo "@bad $*"; }
     stop() { echo "@bad $1"; shift; for l in "$@"; do echo "@note $l"; done; echo "@summary Stopped — $(sed 's/[.]$//' <<<"${1:-see above}")."; exit 1; }
     sudo() { command sudo -A "$@"; }
     export PRIME_ASKPASS_REASON="Prime needs your password to install the system updates."
@@ -131,14 +131,23 @@ set_aside_and_update() {
 confirm() {   # confirm <question> <default y|n> — a Prime picker in the window, a prompt in a terminal
     local a
     if [ -n "${PRIME_PANEL:-}" ]; then
-        a="$(printf 'Yes\nNo\n' | "$BIN/prime-rofi" -dmenu -i -no-custom -p "$1" -theme spotlight 2>/dev/null)" || a=""
-        # Closing the picker or failing to open it never grants permission.
-        [ "$a" = Yes ]; return
+        a="$("$BIN/prime-panel" --title "Community updates" \
+            --subtitle "Only update community packages you trust. Review the list in the update window first." \
+            --choose "Update community apps")" || return 1
+        [ "$a" = 0 ]; return
     fi
     read -rp "    $1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " a
     a="${a:-$2}"; [[ "${a,,}" =~ ^y ]]
 }
 trap 'printf "\n  Stopped. The system part (if it had started) finishes by itself — nothing is left half-installed.\n"; exit 130' INT
+
+case "${1:-}" in
+  --prime|--set-aside|"")
+    if [ -e "$STATE/recovery-trial" ]; then
+      warn "Updates paused. Finish recovery in Settings → Updates → Undo."
+      exit 2
+    fi ;;
+esac
 
 case "${1:-}" in
   --check) exec "$ENGINE" check ;;
@@ -149,6 +158,9 @@ case "${1:-}" in
         warn "Do not restart. The last update needs repair."
         note "Try Settings → Updates → Update everything once. If it fails, ask for help before restarting."
         exit 0
+      fi
+      if [ -e "$state/recovery-trial" ]; then
+        exec "$BIN/prime-snapshots" --pending
       fi
       mount_info="$(findmnt -no FSTYPE,OPTIONS / 2>/dev/null)"
       case "$mount_info" in
@@ -247,11 +259,16 @@ else
               exec env PRIME_UPDATE_PHASE2=1 "$0" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
           fi
       fi
-  elif grep -qiE 'username|authentication|could not read|403|repository not found|permission denied' <<<"$pull_err"; then
+  elif grep -qiE 'could not read username|authentication failed|returned error: 403|repository not found|permission denied \(publickey' <<<"$pull_err"; then
       warn "couldn't update Prime Linux itself: GitHub didn't let this computer in (the repository is private)."
-      warn "Sign in once in a terminal with:  gh auth login   — then run Update everything again. Carrying on."
+      warn "Check that you have access. For help, open Settings → About & Help → Get help."
+      action "Get help" "$BIN/prime-system-settings --page about"
+      if [ -z "${PRIME_PANEL:-}" ]; then
+          note "If you have repository access, sign in with gh auth login and retry."
+      fi
   else
-      warn "couldn't update Prime Linux itself (offline, or files in $REPO were edited) — carrying on"
+      warn "Prime couldn’t reach its update source. Check your connection and try again."
+      action "Get help" "$BIN/prime-system-settings --page about"
   fi
 fi
 
@@ -279,12 +296,14 @@ if [ "$ONLY_PRIME" = 0 ]; then
   ok "${free} GB free on the disk"
   note "Prime needs your password once, to change the system."
   sudo -v || stop "The password wasn't accepted." "Nothing was changed. Try again, or ask whoever set up this computer."
-  # keep sudo's permission alive for the AUR step after a long system update
-  ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) & KEEPALIVE=$!
+  # Keep the refresher off the panel output pipe. Its sleep can outlive this script.
+  ( while sleep 50; do sudo -n -v 2>/dev/null || exit; done ) </dev/null >/dev/null 2>&1 & KEEPALIVE=$!
   if ! bash "$LAYER/system/install-system.sh" needs-update >/dev/null 2>&1; then
     note "updating Prime's update service and safety settings…"
-    sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /' \
-      && ENGINE=/usr/local/lib/prime-linux/prime-system-update
+    sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" 2>&1 | sed 's/^    /      /'
+    [ "${PIPESTATUS[0]}" = 0 ] || stop "Could not set up the updater." "Open Check and fix before trying again."
+    ENGINE=/usr/local/lib/prime-linux/prime-system-update
+    [ ! -e /var/lib/prime-linux/security-pending ] || warn "Firewall setup is pending. Use a trusted network and run Check and fix after restarting."
   fi
 
   # ── 3. the system ──────────────────────────────────────────────────────────
@@ -318,8 +337,17 @@ if [ "$ONLY_PRIME" = 0 ]; then
 
   # ── 4. AUR (never unattended) ──────────────────────────────────────────────
   step "Community apps"
-  if command -v paru >/dev/null && aur="$(paru -Qua 2>/dev/null)" && [ -n "$aur" ]; then
-    printf '%s\n' "$aur" | sed 's/^/      · /'
+  if command -v paru >/dev/null && ! aur="$(timeout 120 "$LAYER/system/updates/prime-aur-query" -Qua 2>/dev/null)"; then
+    community_note="Couldn’t check community apps. Try again when connected."
+    warn "$community_note"
+  elif [ -n "${aur:-}" ]; then
+    if [ -n "${PRIME_PANEL:-}" ]; then
+      while read -r name versions; do
+        [ -z "$name" ] || printf '@row %s\t%s\n' "$name" "$versions"
+      done <<<"$aur"
+    else
+      printf '%s\n' "$aur" | sed 's/^/      · /'
+    fi
     note "These come from the community collection: made by volunteers and not checked by CachyOS."
     if confirm "Update them too?" y; then
       # The Prime window (the bar's click) runs this with no keyboard attached:
@@ -374,27 +402,39 @@ systemctl --user daemon-reload 2>/dev/null
 "$BIN/prime-addon" --relink >/dev/null 2>&1
 "$BIN/prime-theme" --apply >/dev/null 2>&1
 # Invalidate the old count before the new bar reads it.
-rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"
+rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"{,.stale}
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    "$BIN/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "window title bars rebuilt for this version" \
-        || warn "window title bars couldn't be rebuilt now (the next login retries)"
-fi
-if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    hyprctl reload >/dev/null
+    note "Checking window title bars. If they need rebuilding, this can take about a minute."
+    "$BIN/prime-titlebars" >/dev/null 2>&1 && ok "window title bars are ready" \
+        || warn "window title bars aren't ready yet (the next login retries)"
+    hyprctl reload >/dev/null || warn "Could not reload the desktop."
     systemctl --user stop prime-bar@side 2>/dev/null     # the dock replaced the side bar
     systemctl --user daemon-reload 2>/dev/null
-    systemctl --user restart prime-session.target 2>/dev/null
+    systemctl --user restart prime-session.target 2>/dev/null || warn "Could not refresh the desktop. Open Check and fix."
 fi
 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 jq -r '.seq // empty' "$STATE/last-run.json" 2>/dev/null > "${XDG_STATE_HOME:-$HOME/.local/state}/prime/updates-seen"
 
-case "$(jq -r '.restart // "no"' "$STATE/last-run.json" 2>/dev/null)" in
+restart="$(jq -r '.restart // "no"' "$STATE/last-run.json" 2>/dev/null)"
+last_time="$(jq -r '.time // 0' "$STATE/last-run.json" 2>/dev/null)"
+if [ -e "$STATE/recovery-required" ]; then
+    restart=blocked
+elif [ "${last_time:-0}" -gt 0 ] && [ "$last_time" -le "$(awk '/^btime /{print $2}' /proc/stat)" ]; then
+    restart=no
+fi
+case "$restart" in
+  blocked) after="Do not restart. Open Settings → Updates → Undo the last update." ;;
   yes)  after="Restart the computer when convenient — a new system core is installed." ;;
   soon) after="Restarting when convenient makes every part use the new versions." ;;
   *)    after="No restart needed." ;;
 esac
 if [ -n "${PRIME_PANEL:-}" ]; then
-    echo "@summary ${community_note:-All done.} $after"
+    summary="${community_note:-All done.}"
+    if [ "${has_warning:-0}" = 1 ] && [ -z "$community_note" ]; then
+        summary="Some steps need attention. Review the messages above."
+    fi
+    [ "$restart" != blocked ] || summary="Recovery required."
+    echo "@summary $summary $after"
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
     printf '\n%sDone.%s %s\n' "$B" "$R" "$after"

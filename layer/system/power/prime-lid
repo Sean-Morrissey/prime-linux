@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# prime-lid — what closing a laptop's lid does (run as root). Settings › Power &
+# Battery runs it through pkexec, so polkit asks for an administrator's password.
+# Installed root-owned to /usr/local/lib/prime-linux by install-system.sh.
+#
+#   prime-lid set ON_BATTERY PLUGGED_IN   each one of: sleep, lock, nothing
+#   prime-lid default                     back to sleeping in both cases
+#
+# It writes systemd-logind's own setting (HandleLidSwitch, HandleLidSwitchExternalPower)
+# in /etc/systemd/logind.conf.d/60-prime-lid.conf and has logind reread it, so it
+# applies at once, before anyone signs in, and after a restart. With a second
+# screen connected logind's own rule still applies: the lid can close and the
+# computer keeps running (HandleLidSwitchDocked, left alone).
+# Exit codes: 0 done, 2 not a valid choice, 4 not run as root.
+set -euo pipefail
+ROOT="${PRIME_LID_ROOT:-}"               # tests only: a fake / to work in
+[ "$(id -u)" != 0 ] || ROOT=""           # never as root: root always works on the real /
+CONF="$ROOT/etc/systemd/logind.conf.d/60-prime-lid.conf"
+value() { case "$1" in sleep) echo suspend ;; lock) echo lock ;; nothing) echo ignore ;; *) return 1 ;; esac; }
+
+[ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || { echo "run this as root" >&2; exit 4; }
+case "${1:-}" in
+  set)
+    if ! bat="$(value "${2:-}")" || ! ac="$(value "${3:-}")"; then echo "each choice is sleep, lock or nothing" >&2; exit 2; fi
+    mkdir -p "${CONF%/*}"
+    printf '# Written by Settings › Power & Battery (prime-lid) — change it there.\n[Login]\nHandleLidSwitch=%s\nHandleLidSwitchExternalPower=%s\n' \
+        "$bat" "$ac" > "$CONF.tmp"
+    mv "$CONF.tmp" "$CONF" ;;
+  default) rm -f "$CONF" ;;
+  *) echo "usage: prime-lid set sleep|lock|nothing sleep|lock|nothing  |  prime-lid default" >&2; exit 2 ;;
+esac
+# logind rereads its settings on SIGHUP; the lid works the new way straight away
+[ -n "$ROOT" ] || systemctl kill -s HUP --kill-whom=main systemd-logind.service

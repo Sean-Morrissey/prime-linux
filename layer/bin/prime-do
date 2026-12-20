@@ -203,7 +203,7 @@ PAGE_WORDS = {
 PAGE_TITLES = {"network": "Wi-Fi & Network", "bluetooth": "Bluetooth", "sound": "Sound", "display": "Displays",
                "appearance": "Appearance", "notifications": "Notifications", "power": "Power & Battery",
                "mouse": "Mouse & Touchpad", "keyboard": "Keyboard", "processor": "Processor",
-               "graphics": "Graphics", "storage": "Storage", "gaming": "Gaming", "assistant": "AI Assistant",
+               "graphics": "Graphics", "storage": "Storage & Backup", "gaming": "Gaming", "assistant": "AI Assistant",
                "apps": "Apps", "updates": "Updates", "security": "Privacy & Security", "datetime": "Date & Time",
                "region": "Language & Region", "accounts": "Users & Accounts", "accessibility": "Accessibility",
                "about": "About & Help"}

@@ -17,9 +17,12 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 LOG="$STATE_DIR/hyprpm.log"; mkdir -p "$STATE_DIR"
 LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
 REPO_URL="https://github.com/hyprwm/hyprland-plugins"
-note() { notify-send -a Prime -t "${3:-5000}" "$1" "${2:-}" >/dev/null 2>&1 || true; }
+# Quiet while Welcome is still open on a first login: the desktop shouldn't be seen
+# assembling itself. A failure still says so (prime-notify below).
+note() { [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/prime/welcome-done" ] || return 0
+         notify-send -a Prime -t "${3:-5000}" "$1" "${2:-}" >/dev/null 2>&1 || true; }
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || { echo "run this inside Hyprland" >&2; exit 1; }
-command -v hyprpm >/dev/null || exit 0
+command -v hyprpm >/dev/null || { notify-send -a Prime "Title bars unavailable" "Open Check and fix to restore the plugin manager." >/dev/null 2>&1; exit 1; }
 
 enabled() { hyprpm list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -A3 -i 'hyprbars' | grep -qi 'enabled: *\(true\|yes\)'; }
 loaded()  { hyprctl plugin list 2>/dev/null | grep -qi hyprbars; }
@@ -70,7 +73,7 @@ fi
 
 again=0
 if [ "${1:-}" != --rebuild ] && enabled; then
-    hyprpm reload -n >/dev/null 2>&1
+    hyprpm reload >/dev/null 2>&1
     for _ in 1 2 3; do loaded && { stamp_healthy; exit 0; }; sleep 1; done
     again=1      # built for the Hyprland before an update: build again, quietly
 fi
@@ -96,7 +99,7 @@ fi
 
     yes | hyprpm update &&
     { hyprpm list 2>/dev/null | grep -qi hyprbars || yes | hyprpm add "$REPO_URL"; } &&
-    hyprpm enable hyprbars && hyprpm reload -n
+    hyprpm enable hyprbars && hyprpm reload
 
     if ! loaded; then
         tag="$(matching_plugin_tag || true)"
@@ -106,7 +109,7 @@ fi
             # Refresh headers state on its own so hyprpm add accepts the new ABI
             yes | hyprpm update &&
             yes | hyprpm add "$REPO_URL" "$tag" &&
-            hyprpm enable hyprbars && hyprpm reload -n
+            hyprpm enable hyprbars && hyprpm reload
         fi
     fi
 } >>"$LOG" 2>&1 </dev/null
@@ -114,7 +117,6 @@ fi
 if loaded; then
     hyprctl reload >/dev/null 2>&1 || true
     stamp_healthy
-    note "Window title bars are ready"
 else
     "$BIN/prime-notify" -T 8000 -t "Couldn't set up title bars" -b "Prime will try again at your next login. Open the log to see what failed." -a "xdg-open $(printf '%q' "$LOG")"
     exit 1

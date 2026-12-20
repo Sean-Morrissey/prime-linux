@@ -98,7 +98,13 @@ NAMED_KEYS = {"space": "space", "enter": "Return", "return": "Return", "tab": "T
               "down": "down", "slash": "slash", "/": "slash", "comma": "comma", ",": "comma",
               "period": "period", ".": "period", "minus": "minus", "-": "minus",
               "equal": "equal", "=": "equal", "backspace": "backspace", "insert": "Insert",
-              "pageup": "Prior", "pagedown": "Next", "escape": "Escape", "esc": "Escape"}
+              "pageup": "Prior", "pagedown": "Next", "escape": "Escape", "esc": "Escape",
+              "menu": "Menu", "bracketleft": "bracketleft", "[": "bracketleft",
+              "bracketright": "bracketright", "]": "bracketright", "semicolon": "semicolon",
+              ";": "semicolon", "apostrophe": "apostrophe", "'": "apostrophe", "grave": "grave",
+              "`": "grave", "backslash": "backslash", "\\": "backslash"}
+# Keys that work on their own, with no modifier: nobody types with them
+LONE_KEYS = {"Print", "Menu"} | {f"F{n}" for n in range(13, 25)}
 PRIME_ACTIONS = {   # target -> (description, dispatcher+args)
     "spotlight": ("Spotlight search", "exec, $bin/prime-spotlight"),
     "menu": ("Prime menu", "exec, $bin/prime-menu"),
@@ -455,10 +461,14 @@ def render_block(state):
         "# this block win over it."]
     inp = []
     tb = []                                           # the touchpad's own section
+    # The mouse wheel and the touchpad each have their own direction. Before
+    # mouse_natural_scroll existed, natural_scroll set both, so it still does
+    # for the mouse until the wheel has a setting of its own.
+    wheel = s.get("mouse_natural_scroll", s.get("natural_scroll"))
+    if wheel is not None:
+        inp.append(f"    natural_scroll = {'true' if wheel == 'on' else 'false'}")
     if "natural_scroll" in s:
-        v = "true" if s["natural_scroll"] == "on" else "false"
-        inp.append(f"    natural_scroll = {v}")
-        tb.append(f"        natural_scroll = {v}")
+        tb.append(f"        natural_scroll = {'true' if s['natural_scroll'] == 'on' else 'false'}")
     if "mouse_speed" in s:
         inp.append(f"    sensitivity = {float(s['mouse_speed']):.2f}")
     if "mouse_acceleration" in s:
@@ -527,15 +537,27 @@ def render_block(state):
     if "vrr" in s:
         out += ["misc {", f"    vrr = {int(s['vrr'])}", "}"]
 
-    nl = s.get("night_light", "off")
-    if nl != "off":
-        temp = int(s.get("night_light_temp", nl if str(nl).isdigit() else 4500))
-        out.append(f"exec-once = hyprsunset -t {temp}")
+    # On a schedule this only decides how the session starts; the timer takes
+    # over from there, so logging in at noon does not come up warm.
+    nl_warm = night_light_warm(s)
+    if nl_warm is not None:
+        out.append(f"exec-once = hyprsunset -t {nl_warm}")
 
+    # Shortcuts: every unbind first, then every bind, so two shortcuts can swap keys
+    unbinds, binds = [], []
+    defaults = {b["id"]: b for b in default_binds()} if state.get("shortcut_changes") else {}
+    for c in state.get("shortcut_changes", []):
+        b = defaults.get(c.get("id"))
+        if not b:
+            continue
+        unbinds.append(f"unbind = {b['mods']}, {b['key']}")
+        if not c.get("off"):                        # (a built-in on the new keys was turned off, so unbound above)
+            binds.append(f"bind{b['flags']}d = {c['mods']}, {c['key']}, {b['description']}, {b['dispatch']}")
     for sc in state["shortcuts"]:
-        if sc.get("replace"):
-            out.append(f"unbind = {sc['mods']}, {sc['key']}")
-        out.append(f"bindd = {sc['mods']}, {sc['key']}, {sc['description']}, {sc['dispatch']}")
+        if sc.get("replace"):                       # written before shortcut_changes existed
+            unbinds.append(f"unbind = {sc['mods']}, {sc['key']}")
+        binds.append(f"bindd = {sc['mods']}, {sc['key']}, {sc['description']}, {sc['dispatch']}")
+    out += list(dict.fromkeys(unbinds)) + binds
 
     for wr in state.get("window_rules", []):
         mc = wr.get("match_class", "").strip()
@@ -673,19 +695,24 @@ def _write_hypridle_conf(s):
     lock = int(s.get("idle_lock", 600))
     off = int(s.get("idle_screen_off", 1200))
     susp = int(s.get("idle_suspend", 0))
+    if lock > 0 and dim >= lock:        # dim is the warning before the lock, never after it
+        dim = max(lock - 60, lock // 2)
     prime_bin = os.path.join(LAYER, "bin")
     lines = [
         "# Prime Linux — idle timers managed from Settings → Power.",
         "general {",
         f"    lock_cmd = pidof hyprlock || {prime_bin}/prime-lock",
+        f"    on_lock_cmd = {prime_bin}/prime-session-hint locked true",
+        f"    on_unlock_cmd = {prime_bin}/prime-session-hint locked false",
         f"    before_sleep_cmd = {prime_bin}/prime-lock --now",
-        f"    after_sleep_cmd = {prime_bin}/prime-hypr dispatch dpms on",
+        "    inhibit_sleep = 3",
+        f"    after_sleep_cmd = {prime_bin}/prime-wake",
         "    ignore_dbus_inhibit = false",
         "}",
         "listener {",
         "    timeout = 300",
-        "    on-timeout = loginctl set-idle-hint true",
-        "    on-resume  = loginctl set-idle-hint false",
+        f"    on-timeout = {prime_bin}/prime-session-hint idle true",
+        f"    on-resume  = {prime_bin}/prime-session-hint idle false",
         "}",
     ]
     if dim > 0:
@@ -721,28 +748,111 @@ def _write_hypridle_conf(s):
     _atomic_write_text(conf, "\n".join(lines) + "\n")
     if live() and shutil.which("hypridle"):
         run(["pkill", "-x", "hypridle"])
-        subprocess.Popen(["hypridle", "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        # start the new one only once the old one has gone (it holds D-Bus names)
+        for _ in range(30):
+            if run(["pgrep", "-x", "hypridle"]).returncode != 0:
+                break
+            time.sleep(0.1)
+        # its output in a log, so a lock that doesn't happen can be looked into
+        log_dir = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "prime")
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, "hypridle.log"), "w") as log:
+            subprocess.Popen(["hypridle", "-c", conf], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             start_new_session=True)
 
 
-def apply_night_light(value, temp=None):
+NOTIFY_KEYS = ("focus", "dnd_schedule", "dnd_from", "dnd_to")
+
+
+def _apply_notifications(previous, s):
+    """Focus is a rule in the notification daemon's config, so rebuild it; quiet
+    hours are acted on now rather than at the next tick of the timer."""
+    tool = os.path.join(BIN, "prime-notifications")
+    if not os.access(tool, os.X_OK):
+        return
+    if previous.get("focus", "off") != s.get("focus", "off"):
+        run([tool, "--write-config"], timeout=30)
+    if any(previous.get(k) != s.get(k) for k in ("dnd_schedule", "dnd_from", "dnd_to")):
+        run([tool, "--quiet-hours-tick"])
+
+
+BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items")
+
+
+def bar_catalogue():
+    try:
+        with open(os.path.join(LAYER, "default/bar-items.json"), encoding="utf-8") as f:
+            return {i["id"]: i for i in json.load(f).get("items", []) if isinstance(i, dict) and "id" in i}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def _apply_clock():
+    """The time format shows on the bar and the lock screen: rebuild the lock
+    screen's theme file always, and reload the bar only in the real session."""
+    try:
+        sys.path.insert(0, os.path.join(LAYER, "lib"))
+        import prime_tokens
+        prime_tokens.generate_all(home=HOME, layer=LAYER)
+    except Exception:  # the theme files are rebuilt again at the next sign-in
+        pass
+    if live():
+        run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
+
+
+NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO = 20, 7
+
+
+def night_light_due(settings, hour=None):
+    """Is a scheduled night light meant to be warm at this hour?
+
+    The window may run past midnight: from 20 to 7 means 20:00 this evening
+    until 07:00 tomorrow. Equal hours mean the whole day, so the schedule
+    behaves like 'always on' rather than silently never coming on.
+    """
+    try:
+        start = int(settings.get("night_light_from", NIGHT_LIGHT_FROM)) % 24
+        end = int(settings.get("night_light_to", NIGHT_LIGHT_TO)) % 24
+    except (TypeError, ValueError):
+        start, end = NIGHT_LIGHT_FROM, NIGHT_LIGHT_TO
+    h = _dt.datetime.now().hour if hour is None else int(hour) % 24
+    if start == end:
+        return True
+    return start <= h < end if start < end else (h >= start or h < end)
+
+
+def night_light_warm(settings):
+    """What night light should be doing right now: a temperature, or None for off."""
+    value = settings.get("night_light", "off")
+    if value == "off":
+        return None
+    if value == "schedule" and not night_light_due(settings):
+        return None
+    temp = settings.get("night_light_temp")
+    return int(temp if temp is not None else (value if str(value).isdigit() else 4500))
+
+
+def apply_night_light(value, temp=None, settings=None):
+    s = dict(settings or {})
+    s.setdefault("night_light", value)
+    if temp is not None:
+        s.setdefault("night_light_temp", temp)
+    warm = night_light_warm(s)
     nl_dir = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "prime")
     nl_file = os.path.join(nl_dir, "nightlight")
-    if value == "off":
+    if warm is None:
         try:
             if os.path.exists(nl_file):
                 os.unlink(nl_file)
         except OSError:
             pass
     else:
-        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
-        _atomic_write_text(nl_file, f"{t}\n")
+        _atomic_write_text(nl_file, f"{warm}\n")
     if not live():
         return
     run(["pkill", "-x", "hyprsunset"])
-    if value != "off":
-        t = int(temp if temp is not None else (value if str(value).isdigit() else 4500))
-        subprocess.Popen(["hyprsunset", "-t", str(t)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    if warm is not None:
+        subprocess.Popen(["hyprsunset", "-t", str(warm)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
@@ -791,7 +901,13 @@ def apply_state(state):
     if "keyboard_layout" in s:
         _write_keyboard_conf(s["keyboard_layout"])
     _write_hypridle_conf(s)
-    apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"))
+    apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"), s)
+    if any(previous.get(k) != s.get(k) for k in NOTIFY_KEYS):
+        _apply_notifications(previous, s)
+    if previous.get("clock_24h", "off") != s.get("clock_24h", "off"):
+        _apply_clock()
+    elif any(previous.get(k) != s.get(k) for k in BAR_KEYS) and live():
+        run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
     sync_layout(state)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
@@ -818,13 +934,13 @@ def parse_keys(keys):
         key = k.upper()
     elif re.fullmatch(r"[0-9]", k):
         key = k
-    elif re.fullmatch(r"f([1-9]|1[0-2])", k):
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", k):
         key = k.upper()
     elif k in NAMED_KEYS:
         key = NAMED_KEYS[k]
     else:
-        raise Refuse(f"'{key}' isn't a key Prime can bind — use a letter, a number, F1–F12, or Space/Enter/Tab/Print/arrows")
-    if not mods:
+        raise Refuse(f"'{key}' isn't a key Prime can bind — use a letter, a number, F1–F24, or Space/Enter/Tab/Print/arrows")
+    if not mods and key not in LONE_KEYS:
         raise Refuse("a shortcut needs Super, Ctrl or Alt — a single key would stop you typing it")
     order = ["SUPER", "CTRL", "ALT", "SHIFT"]
     mods.sort(key=order.index)
@@ -835,29 +951,128 @@ def keys_label(mods, key):
     names = {"SUPER": "Super", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
     k = {"space": "Space", "return": "Enter", "slash": "/", "comma": ",", "period": ".", "minus": "-",
          "equal": "=", "left": "Left", "right": "Right", "up": "Up", "down": "Down", "tab": "Tab",
-         "print": "Print", "backspace": "Backspace"}.get(key.lower(), key if len(key) > 1 else key.upper())
+         "print": "Print", "backspace": "Backspace", "escape": "Esc", "menu": "Menu",
+         "bracketleft": "[", "bracketright": "]", "semicolon": ";", "apostrophe": "'", "grave": "`",
+         "backslash": "\\", "delete": "Delete", "home": "Home", "end": "End", "prior": "PageUp",
+         "next": "PageDown", "insert": "Insert"}.get(key.lower(), key if len(key) > 1 else key.upper())
     return "+".join([names[m] for m in mods.split()] + [k])
 
 
-def existing_binds():
-    """(mods, key) -> description for Prime's defaults and enabled add-ons."""
+MOD_ORDER = ["SUPER", "CTRL", "ALT", "SHIFT"]
+# Shortcuts a person must always have: they can move to other keys, but can't be
+# turned off, and their keys can't be given to anything else.
+ESSENTIAL = {"SUPER|space", "SUPER|x", "SUPER|i", "SUPER|l", "SUPER|q", "SUPER|slash"}
+# Keys that are the app's, not the desktop's: Ctrl+C, Ctrl+Shift+T and so on
+APP_KEYS_NOTE = "Ctrl+… and Ctrl+Shift+… belong to the app you're using (copy, paste, new tab…) — add Super or Alt"
+
+
+def _norm_mods(text):
+    ms = [m for m in str(text).upper().split() if m in MOD_ORDER]
+    return " ".join(sorted(set(ms), key=MOD_ORDER.index))
+
+
+def shortcut_id(mods, key):
+    return f"{_norm_mods(mods)}|{str(key).strip().lower()}"
+
+
+def default_binds():
+    """Prime's own keyboard shortcuts and those of enabled add-ons, in file order:
+    [{id, mods, key, flags, description, dispatch, section}]. Mouse buttons, the
+    lock screen's own submap and hardware keys (volume, brightness) are left out:
+    they aren't anyone's to re-key."""
     files = [os.path.join(LAYER, "default/hypr/bindings.conf")] + [
         os.path.join(LAYER, "addons", a, "hypr.conf") for a in enabled_addons()]
-    binds = {}
+    out, seen = [], set()
     for f in files:
+        section, submap = "Add-ons" if "/addons/" in f else "Other", None
         try:
-            for line in open(f):
-                m = re.match(r"^bind([a-z]*)\s*=\s*([^,]*),\s*([^,]+),\s*(.*)$", line.strip())
-                if not m:
-                    continue
-                mods = " ".join(sorted(m.group(2).upper().split(), key=lambda x: ["SUPER", "CTRL", "ALT", "SHIFT"].index(x)
-                                       if x in ("SUPER", "CTRL", "ALT", "SHIFT") else 9))
-                rest = m.group(4)
-                desc = rest.split(",")[0].strip() if "d" in m.group(1) else rest.strip()
-                binds[(mods, m.group(3).strip().lower())] = desc
+            lines = open(f, encoding="utf-8").read().splitlines()
         except OSError:
-            pass
-    return binds
+            continue
+        for line in lines:
+            t = line.strip()
+            h = re.match(r"^#\s*──\s*(.+?)\s*─", t)
+            if h:
+                section = h.group(1).split("(")[0].strip()
+                continue
+            sm = re.match(r"^submap\s*=\s*(\S+)", t)
+            if sm:
+                submap = None if sm.group(1) == "reset" else sm.group(1)
+                continue
+            m = re.match(r"^bind([a-z]*)\s*=\s*([^,]*),\s*([^,]+),\s*(.*)$", t)
+            if not m or submap:
+                continue
+            flags, mods, key, rest = m.group(1), _norm_mods(m.group(2)), m.group(3).strip(), m.group(4)
+            if "m" in flags or key.lower().startswith(("mouse", "xf86")):
+                continue
+            if "d" in flags:
+                desc, _, dispatch = rest.partition(",")
+            else:
+                desc, dispatch = rest, rest
+            sid = shortcut_id(mods, key)
+            if sid in seen:
+                continue
+            seen.add(sid)
+            out.append({"id": sid, "mods": mods, "key": key, "flags": flags.replace("d", ""),
+                        "description": desc.strip(), "dispatch": dispatch.strip(), "section": section})
+    return out
+
+
+def effective_binds(st=None):
+    """What each set of keys does now: {(mods, key.lower()): row}. A row is a built-in
+    shortcut (moved or not), or one added through Prime. Built-ins turned off are absent."""
+    st = load_state() if st is None else st
+    changes = {c.get("id"): c for c in st.get("shortcut_changes", [])}
+    out = {}
+    for b in default_binds():
+        c = changes.get(b["id"])
+        if c and c.get("off"):
+            continue
+        mods, key = (c["mods"], c["key"]) if c else (b["mods"], b["key"])
+        out[(mods, key.lower())] = dict(b, mods=mods, key=key, changed=bool(c), custom=False,
+                                        essential=b["id"] in ESSENTIAL)
+    for sc in st.get("shortcuts", []):
+        out[(sc["mods"], sc["key"].lower())] = {"id": "custom|" + shortcut_id(sc["mods"], sc["key"]),
+                                                 "mods": sc["mods"], "key": sc["key"], "flags": "",
+                                                 "description": sc["description"], "dispatch": sc["dispatch"],
+                                                 "section": "Added by you", "changed": False, "custom": True,
+                                                 "essential": False}
+    return out
+
+
+def existing_binds():
+    """(mods, key) -> description of what those keys do now."""
+    return {k: v["description"] for k, v in effective_binds().items()}
+
+
+def check_new_keys(mods, key):
+    """Why these keys can't be a desktop shortcut, or None."""
+    ms = set(mods.split())
+    special = re.fullmatch(r"Escape|Print", key)
+    if not ms - {"SHIFT"} and key not in LONE_KEYS:
+        return "a shortcut needs Super, Ctrl or Alt — a single key would stop you typing it"
+    if "SUPER" not in ms and "ALT" not in ms and "CTRL" in ms and not special:
+        return APP_KEYS_NOTE
+    return None
+
+
+def shortcut_rows(st=None):
+    """Every shortcut for Settings: built-ins in file order (with their state), then yours."""
+    st = load_state() if st is None else st
+    changes = {c.get("id"): c for c in st.get("shortcut_changes", [])}
+    rows = []
+    for b in default_binds():
+        c = changes.get(b["id"])
+        mods, key = (c["mods"], c["key"]) if c and not c.get("off") else (b["mods"], b["key"])
+        rows.append({"id": b["id"], "section": b["section"], "description": b["description"],
+                     "keys": "" if c and c.get("off") else keys_label(mods, key),
+                     "default_keys": keys_label(b["mods"], b["key"]), "changed": bool(c),
+                     "off": bool(c and c.get("off")), "essential": b["id"] in ESSENTIAL, "custom": False})
+    for sc in st.get("shortcuts", []):
+        rows.append({"id": "custom|" + shortcut_id(sc["mods"], sc["key"]), "section": "Added by you",
+                     "description": sc["description"], "keys": keys_label(sc["mods"], sc["key"]),
+                     "default_keys": "", "changed": False, "off": False, "essential": False, "custom": True})
+    return rows
 
 
 def desktop_apps(category=None):
@@ -1015,7 +1230,7 @@ def _onoff(v):
 
 def _layout(v):
     v = str(v).strip().lower().replace(" ", "")
-    if not re.fullmatch(r"[a-z]{2,3}(,[a-z]{2,3}){0,3}", v):
+    if not re.fullmatch(r"[a-z]{2,8}(,[a-z]{2,8}){0,3}", v):
         raise Refuse(f"'{v}' isn't a keyboard layout code — use something like us, gb, de, fr")
     known = set()
     try:
@@ -1034,18 +1249,42 @@ def _layout(v):
     return v
 
 
+def tap_guard():
+    """Match the narrow hardware guard used by the Hyprland config reader."""
+    try:
+        with open("/sys/class/dmi/id/product_name") as model:
+            if model.read().strip() != "HP ProBook 450 G3":
+                return False
+        with open("/var/lib/pacman/local/libinput-1.33.1-1.1/desc") as driver:
+            if not driver.read():
+                return False
+        with open("/proc/bus/input/devices", errors="replace") as devices:
+            return 'N: Name="SynPS/2 Synaptics TouchPad"' in devices.read()
+    except OSError:
+        return False
+
+
 def t_change_setting(a):
     name, raw = a.get("setting"), a.get("value", "")
-    ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling",
+    ONOFF = {"animations": "animations", "natural_scroll": "natural (phone-style) scrolling on the touchpad",
+             "mouse_natural_scroll": "natural (phone-style) scrolling for the mouse wheel",
              "mouse_acceleration": "mouse acceleration", "left_handed": "left-handed mouse buttons",
              "tap_to_click": "tap to click on the touchpad",
              "touchpad_while_typing": "the touchpad while you type",
              "blur": "frosted blur",
              "reduce_motion": "reduced motion",
              "allow_tearing": "game frame sync tearing",
-             "focus_follows_mouse": "focus follows mouse"}
+             "focus_follows_mouse": "focus follows mouse",
+             "focus": "Focus (only the apps you chose can interrupt)",
+             "dnd_schedule": "quiet hours",
+             "clock_24h": "24-hour time",
+             "clock_weekday": "the weekday on the top bar",
+             "clock_date": "the date on the top bar",
+             "clock_seconds": "seconds on the top bar clock"}
     if name in ONOFF:
         val = _onoff(raw)
+        if name == "tap_to_click" and val == "on" and tap_guard():
+            raise Refuse("Tap to click can crash this desktop with the installed driver. Use the touchpad buttons.")
         summary = f"turn {ONOFF[name]} {val}"
     elif name == "appearance_mode":
         v = str(raw).strip().lower()
@@ -1115,19 +1354,42 @@ def t_change_setting(a):
             val = "off"
         elif v in ("on", "true", "yes"):
             val = int(load_state()["settings"].get("night_light_temp", 4500))
+        elif v in ("schedule", "scheduled", "evening", "auto"):
+            val = "schedule"
         elif v.rstrip("k").isdigit() and 2500 <= int(v.rstrip("k")) <= 6000:
             val = int(v.rstrip("k"))
         else:
-            raise Refuse("night light is off, on, or a colour temperature from 2500 (warm) to 6000")
+            raise Refuse("night light is off, on, schedule, or a colour temperature from 2500 (warm) to 6000")
         if val != "off" and not shutil.which("hyprsunset"):
             raise Refuse("night light needs the 'hyprsunset' app, which isn't installed yet")
-        summary = "turn night light off" if val == "off" else f"turn night light on (warmth {val}K)"
+        if val == "off":
+            summary = "turn night light off"
+        elif val == "schedule":
+            st_ = load_state()["settings"]
+            summary = (f"put night light on a schedule ({int(st_.get('night_light_from', NIGHT_LIGHT_FROM)):02d}:00 "
+                       f"to {int(st_.get('night_light_to', NIGHT_LIGHT_TO)):02d}:00)")
+        else:
+            summary = f"turn night light on (warmth {val}K)"
     elif name == "night_light_temp":
         v = str(raw).strip().lower().rstrip("k")
         if not v.isdigit() or not 2500 <= int(v) <= 6000:
             raise Refuse("night_light_temp is a warmth number from 2500 to 6000")
         val = int(v)
         summary = f"set night light warmth to {val}K"
+    elif name in ("dnd_from", "dnd_to"):
+        v = str(raw).strip().split(":")[0]
+        if not v.isdigit() or not 0 <= int(v) <= 23:
+            raise Refuse(f"{name} is an hour of the day from 0 to 23")
+        val = int(v)
+        edge = "start" if name.endswith("from") else "end"
+        summary = f"make quiet hours {edge} at {val:02d}:00"
+    elif name in ("night_light_from", "night_light_to"):
+        v = str(raw).strip().split(":")[0]
+        if not v.isdigit() or not 0 <= int(v) <= 23:
+            raise Refuse(f"{name} is an hour of the day from 0 to 23")
+        val = int(v)
+        edge = "starts" if name.endswith("from") else "ends"
+        summary = f"set the night light schedule so it {edge} at {val:02d}:00"
     elif name in ("gaps", "gaps_in", "gaps_out", "rounding", "border_size", "blur_size"):
         bounds = {"gaps": (0, 40), "gaps_in": (0, 24), "gaps_out": (0, 32),
                   "rounding": (0, 30), "border_size": (0, 4), "blur_size": (2, 16)}
@@ -1156,11 +1418,16 @@ def t_change_setting(a):
         raise Refuse("unsupported setting name")
 
     def mutate(st):
+        if name == "natural_scroll" and "natural_scroll" in st["settings"]:
+            # the wheel used to follow this one: it keeps the direction it had
+            st["settings"].setdefault("mouse_natural_scroll", st["settings"]["natural_scroll"])
         st["settings"][name] = val
         if name == "reduce_motion":
             st["settings"]["animations"] = "off" if val == "on" else "on"
             st["settings"]["blur"] = "off" if val == "on" else "on"
-        elif name == "night_light_temp" and st["settings"].get("night_light", "off") != "off":
+        elif name == "night_light_temp" and str(st["settings"].get("night_light", "off")).isdigit():
+            # Night light "on" is stored as its temperature, so changing the
+            # warmth has to move with it. A schedule keeps its own value.
             st["settings"]["night_light"] = val
         elif name == "night_light" and isinstance(val, int):
             st["settings"]["night_light_temp"] = val
@@ -1186,42 +1453,203 @@ def _app_or_action(action, target):
     raise Refuse("action is app, prime or window")
 
 
+def _taken(mods, key, st, ignore_id=None):
+    """The row that has these keys now (not counting ignore_id), or None."""
+    row = effective_binds(st).get((mods, key.lower()))
+    return None if row is None or row["id"] == ignore_id else row
+
+
+def _displace(st, row):
+    """Free a row's keys for something else: a built-in is turned off, one of yours removed."""
+    if row["custom"]:
+        st["shortcuts"] = [x for x in st["shortcuts"] if shortcut_id(x["mods"], x["key"]) != row["id"][7:]]
+    else:
+        st.setdefault("shortcut_changes", [])
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != row["id"]]
+        st["shortcut_changes"].append({"id": row["id"], "off": True})
+
+
 def t_add_shortcut(a):
     mods, key = parse_keys(str(a.get("keys", "")))
     desc, dispatch, action_text = _app_or_action(a.get("action"), a.get("target", ""))
     label = keys_label(mods, key)
-    taken = existing_binds().get((mods, key.lower()))
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    st = load_state()
+    taken = _taken(mods, key, st)
+    if taken and taken["custom"]:
+        taken = None                    # one of yours on the same keys: this replaces it
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
     replace = bool(a.get("replace"))
     if taken and not replace:
-        raise Refuse(f"{label} already does '{taken}'. Ask the user if they want to replace it "
+        raise Refuse(f"{label} already does '{taken['description']}'. Ask the user if they want to replace it "
                      "(then call add_shortcut again with replace=true), or pick other keys.")
 
     def mutate(st):
-        st["shortcuts"] = [s for s in st["shortcuts"] if (s["mods"], s["key"].lower()) != (mods, key.lower())]
-        st["shortcuts"].append({"mods": mods, "key": key, "description": desc, "dispatch": dispatch,
-                                "replace": bool(taken)})
-    summary = f"make {label} {action_text}" + (f" (instead of '{taken}')" if taken else "")
+        st["shortcuts"] = [x for x in st["shortcuts"] if (x["mods"], x["key"].lower()) != (mods, key.lower())]
+        if taken:
+            _displace(st, taken)
+        st["shortcuts"].append({"mods": mods, "key": key, "description": desc, "dispatch": dispatch})
+    summary = f"make {label} {action_text}" + (f" (instead of '{taken['description']}')" if taken else "")
     return _state_change(summary, mutate, f"{label} now does: {desc}.")
 
 
 def t_remove_shortcut(a):
     mods, key = parse_keys(str(a.get("keys", "")))
     st = load_state()
-    if not any((s["mods"], s["key"].lower()) == (mods, key.lower()) for s in st["shortcuts"]):
+    if not any((x["mods"], x["key"].lower()) == (mods, key.lower()) for x in st["shortcuts"]):
         raise Refuse(f"Prime didn't add a shortcut on {keys_label(mods, key)}, so there's nothing of Prime's to remove")
 
     def mutate(st):
-        st["shortcuts"] = [s for s in st["shortcuts"] if (s["mods"], s["key"].lower()) != (mods, key.lower())]
+        st["shortcuts"] = [x for x in st["shortcuts"] if (x["mods"], x["key"].lower()) != (mods, key.lower())]
     label = keys_label(mods, key)
     return _state_change(f"remove the shortcut on {label} that Prime added", mutate,
-                         f"Removed {label} (any built-in shortcut on it is back).")
+                         f"Removed {label}.")
+
+
+def _builtin(ident):
+    """A built-in shortcut named by its usual keys (Super+E) or its id (SUPER|e)."""
+    if "|" in ident:
+        sid = ident.strip()
+    else:
+        mods, key = parse_keys(ident) if re.search(r"[+ ]", ident.strip()) else ("", ident.strip())
+        sid = shortcut_id(mods, key)
+    b = next((x for x in default_binds() if x["id"] == sid), None)
+    if b is None:
+        raise Refuse(f"'{ident}' isn't one of Prime's shortcuts — name it by its usual keys, like Super+E")
+    return b
+
+
+def _set_custom(sc, keys, replace):
+    """Move one of the shortcuts the person added to other keys (or remove it)."""
+    old = keys_label(sc["mods"], sc["key"])
+    if not keys:
+        return t_remove_shortcut({"keys": old})
+    mods, key = parse_keys(keys)
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    label = keys_label(mods, key)
+    st = load_state()
+    taken = _taken(mods, key, st, ignore_id="custom|" + shortcut_id(sc["mods"], sc["key"]))
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
+    if taken and not replace:
+        raise Refuse(f"{label} already does '{taken['description']}'. Replace it (replace=true), or pick other keys.")
+
+    def mutate(st):
+        if taken:
+            _displace(st, taken)
+        for x in st["shortcuts"]:
+            if (x["mods"], x["key"].lower()) == (sc["mods"], sc["key"].lower()):
+                x["mods"], x["key"] = mods, key
+    return _state_change(f"move '{sc['description']}' from {old} to {label}", mutate,
+                         f"{label} now does: {sc['description']}." +
+                         (f" '{taken['description']}' has no shortcut now." if taken else ""))
+
+
+def _mine(ident, st):
+    """One of the person's own shortcuts, named custom|MODS|key or by its keys — unless
+    those keys are the usual keys of a built-in (then the built-in is meant)."""
+    if ident.startswith("custom|"):
+        sid = ident[7:]
+    elif "|" in ident:
+        return None
+    else:
+        try:
+            sid = shortcut_id(*parse_keys(ident))
+        except Refuse:
+            return None
+        if any(x["id"] == sid for x in default_binds()):
+            return None
+    return next((x for x in st["shortcuts"] if shortcut_id(x["mods"], x["key"]) == sid), None)
+
+
+def t_set_shortcut(a):
+    ident = str(a.get("shortcut", "")).strip()
+    keys = str(a.get("keys", "")).strip()
+    st = load_state()
+    mine = _mine(ident, st)
+    if mine:
+        return _set_custom(mine, keys, bool(a.get("replace")))
+    b = _builtin(ident)
+    if not keys:                                   # turn it off
+        if b["id"] in ESSENTIAL:
+            raise Refuse(f"'{b['description']}' can't be turned off — everyone needs it. Give it other keys instead.")
+
+        def off(st):
+            st.setdefault("shortcut_changes", [])
+            st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+            st["shortcut_changes"].append({"id": b["id"], "off": True})
+        return _state_change(f"turn off the shortcut for '{b['description']}'", off,
+                             f"'{b['description']}' has no shortcut now. Reset brings it back.")
+    mods, key = parse_keys(keys)
+    why = check_new_keys(mods, key)
+    if why:
+        raise Refuse(why)
+    label = keys_label(mods, key)
+    taken = _taken(mods, key, st, ignore_id=b["id"])
+    if taken and taken["essential"]:
+        raise Refuse(f"{label} is '{taken['description']}', which everyone needs — pick other keys.")
+    if taken and not a.get("replace"):
+        raise Refuse(f"{label} already does '{taken['description']}'. Replace it (replace=true), or pick other keys.")
+
+    def mutate(st):
+        if taken:
+            _displace(st, taken)
+        st.setdefault("shortcut_changes", [])
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+        if (mods, key.lower()) != (b["mods"], b["key"].lower()):
+            st["shortcut_changes"].append({"id": b["id"], "mods": mods, "key": key})
+    summary = f"make {label} do '{b['description']}'" + (f" (instead of '{taken['description']}')" if taken else "")
+    return _state_change(summary, mutate, f"{label} now does: {b['description']}." +
+                         (f" '{taken['description']}' has no shortcut now." if taken else ""))
+
+
+def t_reset_shortcut(a):
+    ident = str(a.get("shortcut", "")).strip()
+    st = load_state()
+    if ident == "all":
+        mine = {(x["mods"], x["key"].lower()) for x in st["shortcuts"]}
+        usual = {b_["id"]: b_ for b_ in default_binds()}
+        kept = [c for c in st.get("shortcut_changes", []) if c.get("id") in usual and
+                (usual[c["id"]]["mods"], usual[c["id"]]["key"].lower()) in mine]
+
+        def all_(st):
+            st["shortcut_changes"] = kept
+        note = "Every shortcut is back on its usual keys. Yours are kept."
+        if kept:
+            names = ", ".join(f"'{usual[c['id']]['description']}'" for c in kept)
+            note = (f"Every shortcut is back on its usual keys except {names}: "
+                    "you gave those keys to a shortcut of your own.")
+        return _state_change("put every Prime shortcut back on its usual keys", all_, note)
+    b = _builtin(ident)
+    if not any(c.get("id") == b["id"] for c in st.get("shortcut_changes", [])):
+        raise Refuse(f"'{b['description']}' is already on its usual keys")
+    taken = _taken(b["mods"], b["key"], st, ignore_id=b["id"])
+    if taken:
+        raise Refuse(f"{keys_label(b['mods'], b['key'])} is now '{taken['description']}' — change or remove that one first.")
+
+    def mutate(st):
+        st["shortcut_changes"] = [c for c in st["shortcut_changes"] if c.get("id") != b["id"]]
+    return _state_change(f"put '{b['description']}' back on {keys_label(b['mods'], b['key'])}", mutate,
+                         f"'{b['description']}' is back on {keys_label(b['mods'], b['key'])}.")
 
 
 def t_list_shortcuts(a):
     def do():
-        rows = [f"{keys_label(m, k)} — {d}" for (m, k), d in existing_binds().items() if m or not k.startswith("xf86")]
-        rows += [f"{keys_label(s['mods'], s['key'])} — {s['description']} (added by Prime)" for s in load_state()["shortcuts"]]
-        return {"shortcuts": rows}, None
+        items = shortcut_rows()
+        rows = [f"{r['keys'] or 'off'} — {r['description']}" + (" (added by Prime)" if r["custom"] else
+                " (changed)" if r["changed"] else "") for r in items]
+        seen, window = set(), []
+        for t, (d, _c) in WINDOW_ACTIONS.items():
+            if d not in seen:
+                seen.add(d)
+                window.append([t, d])
+        return {"shortcuts": rows, "items": items,
+                "actions": {"prime": [[t, d] for t, (d, _c) in PRIME_ACTIONS.items()], "window": window}}, None
     return Plan("list the keyboard shortcuts", do)
 
 
@@ -1421,6 +1849,10 @@ def do_undo(e):
             st.setdefault("shortcuts", [])
             st.setdefault("window_rules", [])
             warning = apply_state(st)
+        if u.get("theme"):
+            missed = _restore_theme(u["theme"])
+            if missed:
+                warning += " Not everything came back: " + ", ".join(missed) + "."
     elif op == "pack":
         if _addon(u["verb"], u["name"]) != 0:
             raise Refuse(f"couldn't {u['verb']} the {u['name']} pack")
@@ -1502,45 +1934,151 @@ def t_remove_window_rule(a):
     return _state_change(f"remove window rule for {mc}", mutate, f"Removed window rule for {mc}.")
 
 
+def t_set_bar_item(a):
+    cat = bar_catalogue()
+    item = str(a.get("item", "")).strip().lower()
+    if item not in cat:
+        raise Refuse("item is one of: " + ", ".join(cat))
+    shown = _onoff(a.get("shown", "")) == "on"
+    spec = cat[item]
+    if spec.get("essential") and not shown:
+        raise Refuse(f"{spec['label']} always stays on the top bar — it's how the bar and the computer are reached.")
+
+    def mutate(st):
+        items = st["settings"].get("bar_items")
+        items = dict(items) if isinstance(items, dict) else {}
+        if shown == bool(spec.get("default", True)) or spec.get("essential"):
+            items.pop(item, None)
+        else:
+            items[item] = shown
+        if items:
+            st["settings"]["bar_items"] = items
+        else:
+            st["settings"].pop("bar_items", None)
+    verb = "show" if shown else "hide"
+    return _state_change(f"{verb} {spec['label']} on the top bar", mutate,
+                         f"{spec['label']} {'shows' if shown else 'is hidden'} on the top bar.")
+
+
 _SECTION_KEYS = {
     "dock": tuple(DOCK_OPTIONS),
     "appearance": ("appearance_mode", "look", "gaps", "gaps_in", "gaps_out", "rounding", "border_size",
                    "blur", "blur_size", "animations", "reduce_motion", "window_layout", "focus_follows_mouse"),
-    "display": ("night_light", "night_light_temp", "after_screenshot", "vrr", "allow_tearing"),
-    "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll",
+    "display": ("night_light", "night_light_temp", "night_light_from", "night_light_to",
+                "after_screenshot", "vrr", "allow_tearing"),
+    "mouse": ("mouse_speed", "mouse_acceleration", "left_handed", "natural_scroll", "mouse_natural_scroll",
               "tap_to_click", "touchpad_while_typing"),
     "keyboard": ("keyboard_layout", "key_repeat_rate", "key_repeat_delay"),
     "power": ("idle_dim", "idle_lock", "idle_screen_off", "idle_suspend"),
+    "notifications": ("focus", "dnd_schedule", "dnd_from", "dnd_to"),
+    "datetime": ("clock_24h",),
+    "bar": BAR_KEYS,
     "accessibility": ("reduce_motion", "animations", "blur", "cursor_size", "appearance_mode"),
 }
+
+
+def _theme_conf() -> dict:
+    """prime-theme's saved choices (~/.config/prime/theme.conf), as written."""
+    out = {}
+    try:
+        with open(os.path.join(CFG, "theme.conf"), encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.rstrip("\n").partition("=")
+                if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION"):
+                    out[k] = shlex.split(v)[0] if v.strip() else ""
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def _restore_theme(t: dict) -> list:
+    """Put back the look _theme_conf() read. Returns what couldn't be put back, in words
+    (empty: all of it) — never quietly something else in its place."""
+    theme = os.path.join(BIN, "prime-theme")
+    tide = os.path.join(LAYER, "wallpapers/prime-tide.jpg")
+    missed = []
+    # the colours and sizes first, over a wallpaper Studio always accepts; the wallpaper
+    # itself afterwards through --set-wall, which takes any file name the person had
+    if run([theme, "--studio-apply", tide, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
+            t.get("MODE") or "dark", t.get("DENSITY") or "standard"]).returncode != 0:
+        missed.append("the colours and sizes")
+    wall = t.get("WALL", "")
+    if wall and not os.path.isfile(wall):
+        missed.append(f"the wallpaper ({os.path.basename(wall)} isn't there any more — on a drive that's unplugged?)")
+    elif wall and run([theme, "--set-wall", wall]).returncode != 0:
+        missed.append("the wallpaper")
+    if run([theme, "--set-motion", "on" if t.get("REDUCE_MOTION") == "1" else "off"]).returncode != 0:
+        missed.append("reduced motion")
+    # saved is half of it: it must reach the screen too, or Undo says so
+    shown = run([theme, "--apply"]).returncode == 0
+    if live() and run(["hyprctl", "reload"]).returncode != 0:
+        shown = False
+    if not shown:
+        missed.append("showing it on screen now (it's saved, and shows once you sign out and back in)")
+    now = _theme_conf()                    # what was written, not what was asked for
+    for k, what in (("ACCENT", "the accent colour"), ("TEXT", "the text size"), ("MODE", "light or dark"),
+                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion")):
+        if k in t and t[k] != now.get(k, "") and what not in missed and \
+                not (what in ("the accent colour", "the text size", "light or dark", "the window style")
+                     and "the colours and sizes" in missed):
+            missed.append(what)
+    if wall and os.path.isfile(wall) and os.path.realpath(now.get("WALL", "")) != os.path.realpath(wall) \
+            and "the wallpaper" not in missed:
+        missed.append("the wallpaper")
+    return missed
 
 
 def t_reset_settings(a):
     sec = str(a.get("section", "all")).strip().lower() or "all"
     if sec != "all" and sec not in _SECTION_KEYS:
-        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power or accessibility")
+        raise Refuse("section must be all, appearance, dock, display, mouse, keyboard, power, accessibility, "
+                     "notifications, datetime or bar")
 
     def do():
+        theme = os.path.join(BIN, "prime-theme")
         with settings_lock():
             st = load_state()
             before = json.loads(json.dumps(st))
+            # wallpaper, accent, text size, mode, density and motion live in theme.conf, not
+            # settings.json: keep them too, or Undo would bring back only half of what reset took
+            theme_before = _theme_conf() if sec in ("all", "appearance", "accessibility") else {}
+            looks = []           # the theme is rebuilt from settings.json, so these run after it's saved
             if sec == "all":
                 st["settings"] = {}
                 st["shortcuts"] = []
+                st["shortcut_changes"] = []
                 st["window_rules"] = []
-                run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
-                run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
-                run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+                looks = [["--set-mode", "dark"], ["--set-density", "standard"], ["--set-motion", "off"]]
             else:
                 for k in _SECTION_KEYS[sec]:
                     st["settings"].pop(k, None)
                 if sec in ("appearance", "accessibility"):
-                    run([os.path.join(BIN, "prime-theme"), "--set-mode", "dark"])
-                    run([os.path.join(BIN, "prime-theme"), "--set-motion", "off"])
+                    looks = [["--set-mode", "dark"], ["--set-motion", "off"]]
                 if sec == "appearance":
-                    run([os.path.join(BIN, "prime-theme"), "--set-density", "standard"])
+                    looks.append(["--set-density", "standard"])
+                if sec == "accessibility":
+                    # text size and zoom too; the screen reader stays as it is — whoever
+                    # relies on it would lose the way to turn it back on
+                    looks.append(["--set-text", "default"])
             warning = apply_state(st)
-            return f"Reset {sec} settings to Prime defaults.{warning}", {"op": "state", "value": before}
+            if sec in ("all", "appearance"):
+                # Prime's own wallpaper and accent, with the text size left as it is
+                try:
+                    now = json.loads(run([theme, "--studio-state"]).stdout or "{}")
+                except ValueError:
+                    now = {}
+                run([theme, "--studio-apply", os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "60a5fa",
+                     now.get("text", "default") if sec == "appearance" else "default"])
+            for args in looks:
+                run([theme] + args)
+            if looks:
+                run([theme, "--apply"])          # also when the mode was already dark: pointer size, blur
+                if live():
+                    run(["hyprctl", "reload"])
+            if sec == "accessibility" and live():
+                run([os.path.join(BIN, "prime-window"), "zoom", "reset"])
+            return (f"Reset {sec} settings to Prime defaults.{warning}",
+                    {"op": "state", "value": before, **({"theme": theme_before} if theme_before else {})})
     return Plan(f"reset {sec} settings to defaults", do)
 
 
@@ -1688,6 +2226,30 @@ def main(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd = argv[0]
+    if cmd == "--tap-guard":
+        print("blocked" if tap_guard() else "available")
+        return 0
+    if cmd == "--night-light-tick":
+        # prime-night-light.timer, every ten minutes: brings a scheduled night
+        # light on and off without the user having to touch anything.
+        s = load_state()["settings"]
+        if s.get("night_light", "off") != "schedule":
+            return 0
+        want = night_light_warm(s)
+        # Only act on a change. Restarting hyprsunset every ten minutes would
+        # flicker the screen for no reason.
+        nl_file = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
+                               "prime", "nightlight")
+        try:
+            with open(nl_file) as f:
+                now_warm = int(f.read().strip())
+        except (OSError, ValueError):
+            now_warm = None
+        running = run(["pgrep", "-x", "hyprsunset"]).returncode == 0 if live() else now_warm is not None
+        settled = want == now_warm and running == (want is not None)
+        if not settled:
+            apply_night_light("schedule", s.get("night_light_temp"), s)
+        return 0
     if cmd == "list":
         tools = load_tools()
         for n, t in tools.items():

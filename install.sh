@@ -429,10 +429,13 @@ else
     # firewall + safe defaults — root-owned copies in /usr/local/lib/prime-linux
     if run sudo bash "$LAYER/system/install-system.sh" install --user "$(id -un)" --policy "${PRIME_UPDATE_POLICY:-auto}"; then
         note "system install-system.sh"
-        ok "Nightly updates (snapshot first, never reboots), backups before every update, firewall on"
+        if [ -e /var/lib/prime-linux/security-pending ]; then
+            warn "Firewall setup is pending. Stay on a trusted network until you restart and run Check and fix."
+        else
+            ok "System update and security setup finished"
+        fi
     else
-        [ "$GRAPHICAL" = 0 ] || die "Automatic updates and security setup need another attempt."
-        warn "Couldn't set up nightly updates and the firewall — run prime-update later to retry"
+        die "Automatic updates and security setup need another attempt. Keep this session open and retry setup."
     fi
     run "$LAYER/bin/prime-security" fix-permissions >/dev/null 2>&1 || true
     # the login screen's session list says "Prime" (it starts Hyprland through uwsm)
@@ -448,20 +451,57 @@ else
         ok "App Store: Flathub enabled"
     fi
     if [ -z "$dm" ] && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
+        login_service=sddm
+        seed_manager=""
         if ! pacman -Qq sddm >/dev/null 2>&1; then
             info "Installing a login screen (SDDM)"
-            run sudo pacman -S --needed --noconfirm sddm && note "pkg sddm"
+            if run sudo pacman -S --needed --noconfirm sddm; then
+                note "pkg sddm"
+                seed_manager=sddm
+                seed_owner=sddm
+            elif [ ! -e /etc/prime/greeter.toml ] && [ ! -L /etc/prime/greeter.toml ] &&
+                 [ ! -e /etc/systemd/system/greetd.service.d/prime.conf ] && [ ! -L /etc/systemd/system/greetd.service.d/prime.conf ] &&
+                 [ ! -e /etc/greetd/config.toml ] && [ ! -L /etc/greetd/config.toml ] &&
+                 ! pacman -Qq greetd >/dev/null 2>&1 && ! pacman -Qq sddm >/dev/null 2>&1; then
+                # Some repo combinations cannot install SDDM's X server. Use a
+                # separate Wayland greeter config on a machine with no existing DM.
+                info "Trying a Wayland login screen instead (ReGreet)"
+                new_login_pkgs=()
+                for pkg in greetd greetd-regreet cage; do
+                    pacman -Qq "$pkg" >/dev/null 2>&1 || new_login_pkgs+=("$pkg")
+                done
+                run sudo pacman -S --needed --noconfirm greetd greetd-regreet cage \
+                    || die "No login screen was installed. Keep this session open and retry setup when the package issue is resolved."
+                for pkg in "${new_login_pkgs[@]}"; do note "pkg $pkg"; done
+                run sudo install -Dm644 "$LAYER/system/login/prime-greetd.toml" /etc/prime/greeter.toml
+                run sudo install -Dm644 "$LAYER/system/login/prime-greetd.conf" /etc/systemd/system/greetd.service.d/prime.conf
+                run sudo systemctl daemon-reload
+                note "sysfile /etc/prime/greeter.toml"
+                note "sysfile /etc/systemd/system/greetd.service.d/prime.conf"
+                seed_manager=regreet
+                seed_owner=greeter
+                login_service=greetd
+            else
+                die "Login setup needs attention. Your existing login configuration was preserved."
+            fi
         fi
-        run sudo systemctl enable sddm.service && note "service sddm.service"
-        ok "Login screen: SDDM (starts at the next boot)"
+        # New login managers only. Never replace another user's saved session.
+        if [ -n "$seed_manager" ] && ! run sudo -u "$seed_owner" python3 -I - "$seed_manager" "$(id -un)" < "$LAYER/system/login/seed-session.py"; then
+            warn "Select Prime in the session menu the first time you sign in."
+        fi
+        run sudo systemctl enable "$login_service.service" || die "The login screen could not be enabled. Keep this session open and retry setup."
+        note "service $login_service.service"
+        ok "Login screen: $login_service (starts at the next boot)"
     fi
     enable_svc bluetooth.service "Bluetooth"
     enable_svc cups.socket "Printing"
     if pacman -Qq power-profiles-daemon >/dev/null 2>&1; then enable_svc power-profiles-daemon.service "Power modes"; fi
-    if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then
+    if [ "$DRY" = 0 ]; then
         cmp -s "$sess_src" "$sess" && command -v uwsm >/dev/null && command -v Hyprland >/dev/null \
-            && systemctl is-enabled --quiet "${dm:-sddm}.service" \
+            && systemctl is-enabled --quiet "${dm:-${login_service:-sddm}}.service" \
             || die "The Prime login option is not ready. Check the setup log and try again."
+    fi
+    if [ "$GRAPHICAL" = 1 ] && [ "$DRY" = 0 ]; then
         systemctl is-enabled --quiet prime-system-update.timer && systemctl is-active --quiet prime-system-update.timer \
             || die "Automatic update checks could not start. Check the setup log and try again."
     fi

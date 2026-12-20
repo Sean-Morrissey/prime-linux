@@ -39,6 +39,9 @@ case "$1" in
       [ -e "$FAKE/partial" ] && { echo half >> "$FAKE/installed"; rm -f "$FAKE/fail_install"; }
       echo "error: failed to commit transaction"; exit 1
     fi
+    if [ -s "$FAKE/remove" ]; then
+      mv "$PRIME_BOOT_DIR/$(cat "$FAKE/remove")" "$FAKE/removed" || exit 1
+    fi
     if [ -e "$FAKE/lose-initrd" ]; then
       : > "$PRIME_BOOT_DIR/initramfs-linux-cachyos.img"
     fi
@@ -47,7 +50,9 @@ case "$1" in
     : > "$FAKE/pending"; echo upgraded >> "$FAKE/installed"; exit 0 ;;
   -S)   exit 0 ;;
   -Q)   cat "$FAKE/installed"; exit 0 ;;
-  -Qq)  grep -qx "$2" "$FAKE/pkgs" 2>/dev/null; exit ;;
+  -Qq)  if [ "$#" = 1 ]; then cat "$FAKE/installed"; exit; fi
+        grep -qx "$2" "$FAKE/pkgs" 2>/dev/null; exit ;;
+  -Qnq) cat "$FAKE/installed"; exit ;;
   -Qqg) exit 1 ;;
   -Dk)  exit 0 ;;
 esac
@@ -121,6 +126,17 @@ cp -r "$W/modules" "$W/state/test-saved-modules"
 eng verify-recovery 42
 check "unchanged startup files allow review" 0 "$rc"
 has "verified snapshot time" "2026-12-16 10:30" "$W/out"
+mkdir "$W/modules/6.18.68-lts" "$W/state/test-saved-modules/6.18.67-lts"
+echo lts-current > "$W/modules/6.18.68-lts/vmlinuz"
+echo lts-saved > "$W/state/test-saved-modules/6.18.67-lts/vmlinuz"
+eng review-recovery 42
+check "changed secondary kernel still refuses review" 3 "$rc"
+check "review explains secondary kernel mismatch" kernel-mismatch "$(cat "$W/out")"
+eng stage-recovery 42
+check "secondary kernel mismatch blocks staging" 3 "$rc"
+hasnt "stage emits no review token" kernel-mismatch "$W/out"
+mv "$W/modules/6.18.68-lts" "$W/current-lts"
+mv "$W/state/test-saved-modules/6.18.67-lts" "$W/saved-lts"
 echo other > "$W/modules/7.0-cachyos/vmlinuz"
 eng verify-recovery 42
 check "different kernel image blocks restore" 3 "$rc"
@@ -132,6 +148,9 @@ mv "$W/modules/6" "$W/modules/7.0-cachyos"
 mv "$W/modules/7.0-cachyos/vmlinuz" "$W/img"
 eng verify-recovery 42
 check "empty kernel inventory blocks restore" 3 "$rc"
+eng review-recovery 42
+check "missing kernel inventory blocks review" 3 "$rc"
+hasnt "no mismatch diagnosis for missing kernel inventory" kernel-mismatch "$W/out"
 mv "$W/img" "$W/modules/7.0-cachyos/vmlinuz"
 sed -i 's/before update/other/' "$FAKE/saved.json"
 eng verify-recovery 42
@@ -158,6 +177,12 @@ mv "$W/state/snapshot-boot" "$W/previous"
 eng verify-recovery 42
 check "old snapshot without boot checks blocks recovery" 3 "$rc"
 
+world libinput
+echo 'libinput 1.33.0' > "$FAKE/pending"
+eng cycle
+has "running compositor still holds old libinput until a new session" '"restart": "soon"' "$W/state/last-run.json"
+hasnt "input driver refresh never reboots automatically" "systemctl reboot" "$FAKE/calls"
+
 for scenario in unsupported disabled fail_snap bad_snap; do
   world "$scenario"
   case "$scenario" in
@@ -182,10 +207,49 @@ for weak in PackageOptional PackageTrustAll; do
   check "$weak blocks manual installation" 1 "$rc"
 done
 
+world trial-pause
+touch "$W/state/recovery-trial"
+eng status --json
+check "trial pause visible to Settings" true "$(jq -r .paused "$W/out")"
+eng gates
+has "gates explain the trial" "finish recovery" "$W/out"
+eng cycle
+check "the timer waits for a trial decision" 2 "$rc"
+eng apply --manual
+check "manual system updates wait for a trial decision" 2 "$rc"
+check "the trial runs no package transaction" 0 "$(installed)"
+eng stage-recovery 0
+check "zero cannot select a recovery snapshot" 3 "$rc"
+
 section "3. update hours but someone is using the computer → waits"
 world busy; fact away_minutes=2; eng cycle
 check "nothing installed" 0 "$(installed)"
 has "says why" "someone is using the computer" "$W/out"
+
+world locking
+sed -i '/^away_minutes=/d' "$W/facts"
+fact "sessions=1 1000 test"
+fake pgrep 'exit 0'
+fake loginctl 'case "$1:${4:-}" in
+  list-sessions:*) printf "1\n2\n" ;;
+  *:Type) echo wayland ;;
+  *:Active) echo yes ;;
+  *:User) echo 1000 ;;
+  *:Name) echo test ;;
+  *:LockedHint) [ -f "$FAKE/locked-$2" ] && echo yes || echo no ;;
+  *) echo no ;;
+esac'
+eng cycle
+check "a running locker alone never marks a session locked" 0 "$(installed)"
+touch "$FAKE/locked-1"
+eng cycle
+check "a compositor-confirmed lock permits an overnight update" 1 "$(installed)"
+world second-session
+sed -i '/^away_minutes=/d; /^sessions=/d' "$W/facts"
+touch "$FAKE/locked-2"
+eng cycle
+check "a second session's lock leaves the active session alone" 0 "$(installed)"
+rm -f "$FB/pgrep" "$FB/loginctl"
 
 section "4. outside update hours, not overdue → waits"
 world day; HOUR=14; echo $((NOW - 3600)) > "$W/state/installed-at"; eng cycle
@@ -285,6 +349,70 @@ for repair in fail empty; do
   has "automatic updates resume after repair" 'pacman -Sy' "$FAKE/calls"
 done
 
+section "11a. A silent startup failure must never recommend a restart"
+for item in vmlinuz-linux-cachyos EFI/BOOT/BOOTX64.EFI EFI/Linux/cachyos.efi limine.conf; do
+  world "missing-${item##*/}"
+  mkdir -p "$W/boot/EFI/Linux"
+  echo unified > "$W/boot/EFI/Linux/cachyos.efi"
+  echo limine-mkinitcpio-hook >> "$FAKE/pkgs"
+  echo "$item" > "$FAKE/remove"
+  echo empty > "$FAKE/repair"
+  eng cycle
+  check "injected loss of $item" yes "$([ -s "$FAKE/removed" ] && echo yes)"
+  check "$item failure blocks reboot" broken "$(status_of)"
+  check "$item restart advice" no "$(jq -r .restart "$W/state/last-run.json")"
+  check "$item pauses automation" 42 "$(cat "$W/state/recovery-required" 2>/dev/null)"
+  eng apply --manual
+  check "still missing $item after retry" broken "$(status_of)"
+  mv "$FAKE/removed" "$W/boot/$item"
+  eng apply --manual
+  check "restored $item permits recovery" ok "$(status_of)"
+done
+world timeout
+sed -i -E '/^(flatpak_updates|repo_updates|aur_updates)=/d' "$W/facts"
+fake checkupdates 'exit 124'
+fake flatpak 'exit 124'
+echo '7 2 1' > "$W/state/pending"
+eng cycle
+check "no success stamp for timeouts" no "$([ -e "$W/state/last-success" ] && echo yes || echo no)"
+check "last known counts retained" "7 2 1" "$(cat "$W/state/pending")"
+eng check
+has "failed queries are visible" "unavailable" "$W/out"
+fake checkupdates 'exit 2'
+fake flatpak 'exit 0'
+NOW=$((NOW+3601))
+eng cycle
+check "no updates is a valid retry" "$NOW" "$(cat "$W/state/last-success" 2>/dev/null)"
+NOW=$((NOW-3601))
+
+world empty-community
+sed -i '/^aur_updates=/d' "$W/facts"
+echo "MAIN_USER=$(id -un)" >> "$W/updates.conf"
+fake paru 'exit 1'
+eng check
+has "confirmed native-only system has zero community updates" "Community: 0" "$W/out"
+fake paru 'echo failed >&2; exit 1'
+eng check
+has "community diagnostic remains visible even on native-only systems" "Community: unavailable" "$W/out"
+fake paru 'cat "$FAKE/aur" 2>/dev/null'
+
+world app-outage
+echo "3 2 1" > "$W/state/pending"
+sed -i '/^flatpak_updates=/d' "$W/facts"
+fake flatpak 'exit 124'
+eng cycle
+check "official updates still install during app outage" 1 "$(installed)"
+check "stale pre-install counts retired" no "$([ -f "$W/state/pending" ] && echo yes || echo no)"
+check "app outage remains visible" attention "$(status_of)"
+echo 27 > "$W/state/recovery-required"
+eng status --json
+has "status exposes the restore target, not the latest snapshot" '"recovery_snapshot": "27"' "$W/out"
+eng apply --manual
+check "app outage does not trap a healthy boot in repair" no "$([ -e "$W/state/recovery-required" ] && echo yes || echo no)"
+fake flatpak 'exit 0'
+eng apply --manual
+check "successful manual retry clears failed check" no "$([ -e "$W/state/check-failed" ] && echo yes || echo no)"
+
 world manual-broken
 echo fail > "$FAKE/repair"
 : > "$W/boot/initramfs-linux-cachyos.img"
@@ -330,7 +458,8 @@ hasnt "bad reference never tells the user to restart" "1. Restart" "$W/out"
 # The real panel uses administrator privileges. Supply its read-only list here.
 fake sudo '
 [ ! -e "$FAKE/denied" ] || exit 1
-if [ "${3:-}" = verify-recovery ]; then
+if [ "${3:-}" = review-recovery ]; then
+  if [ -e "$FAKE/kernel-changed" ]; then echo kernel-mismatch; exit 3; fi
   [ "$4" = 27 ] && [ ! -e "$FAKE/boot-changed" ] || exit 3
   cat "$FAKE/result"
 else
@@ -360,6 +489,12 @@ check "one authorization for review" 1 "$(grep -c "^sudo " "$FAKE/calls")"
 has "review shows the number and time" "#27 from 2026-12-16 10:30" "$W/out"
 has "offers the graphical review" $'@action Open Btrfs Assistant\tbtrfs-assistant' "$W/out"
 hasnt "review never opens the app automatically" "btrfs-assistant" "$FAKE/calls"
+echo "2026-12-16 10:30 trial" > "$FAKE/result"
+review
+has "supported layout offers a trial" "prime-snapshots --stage 27" "$W/out"
+hasnt "automated path avoids manual restore" "btrfs-assistant" "$W/out"
+hasnt "review cannot stage a trial by itself" "stage-recovery" "$FAKE/calls"
+echo "2026-12-16 10:30" > "$FAKE/result"
 touch "$FAKE/denied"
 review
 has "denied password gives a retry path" "try again with your password" "$W/out"
@@ -368,7 +503,14 @@ rm "$FAKE/denied"
 touch "$FAKE/boot-changed"
 review
 hasnt "changed startup files block restore shortcut" "@action" "$W/out"
+has "unexplained refusal from earlier engines retains generic warning" "Couldn’t verify the saved system" "$W/out"
 rm "$FAKE/boot-changed"
+touch "$FAKE/kernel-changed"
+review
+has "panel identifies the snapshot with changed kernels" "@bad Snapshot #27 has different Linux kernels" "$W/out"
+has "panel tells the user to leave the running system in place" "Keep your current system" "$W/out"
+hasnt "kernel mismatch offers no trial or manual restore" "@action" "$W/out"
+rm "$FAKE/kernel-changed"
 review /@/.snapshots/27/snapshot
 hasnt "already running a snapshot" "@action" "$W/out"
 echo 28 > "$W/state/snapshot-last"
@@ -442,7 +584,8 @@ pol set sometimes >/dev/null; check "nonsense value → exit 2" 2 "$?"
 section "16. install-system.sh into a scratch root"
 R="$T/root"; bash "$LAYER/system/install-system.sh" install --root "$R" --user alex --policy ask > "$T/inst.out" 2>&1
 check "install exits 0" 0 "$?"
-for f in usr/local/lib/prime-linux/prime-system-update usr/local/lib/prime-linux/prime-security \
+for f in usr/local/lib/prime-linux/prime-recovery usr/local/lib/prime-linux/prime-system-update usr/local/lib/prime-linux/prime-security \
+         usr/local/lib/prime-linux/prime-aur-query \
          etc/systemd/system/prime-system-update.service etc/systemd/system/prime-system-update.timer \
          etc/pacman.d/hooks/zz-prime-desktop-backup.hook usr/share/libalpm/scripts/prime-desktop-backup-all \
          etc/prime/updates.conf etc/sysctl.d/90-prime-security.conf; do
@@ -451,6 +594,9 @@ done
 has "policy set from the installer" "^POLICY=ask" "$R/etc/prime/updates.conf"
 has "AUR user set" "^MAIN_USER=alex" "$R/etc/prime/updates.conf"
 check "timer enabled for first boot" yes "$([ -L "$R/etc/systemd/system/timers.target.wants/prime-system-update.timer" ] && echo yes || echo no)"
+has "firewall retry is gated by pending state" "^ConditionPathExists=/var/lib/prime-linux/security-pending" "$R/etc/systemd/system/prime-security-retry.service"
+has "retry consumes the marker before running" "^ExecStartPre=/usr/bin/unlink /var/lib/prime-linux/security-pending" "$R/etc/systemd/system/prime-security-retry.service"
+has "retry uses root-owned settings" "^ExecStart=/usr/local/lib/prime-linux/prime-security apply" "$R/etc/systemd/system/prime-security-retry.service"
 has "service carries the consent flag" "PRIME_ALLOW_REAL_SYSTEM_CHANGES=yes" "$R/etc/systemd/system/prime-system-update.service"
 has "service runs the root-owned copy, not a home folder" "ExecStart=/usr/local/lib/prime-linux/" "$R/etc/systemd/system/prime-system-update.service"
 bash "$LAYER/system/install-system.sh" needs-update --root "$R" >/dev/null; check "needs-update: current" 0 "$?"
@@ -483,14 +629,16 @@ chmod 700 "$SH"; echo k > "$SH/.config/prime/ai.key"; chmod 644 "$SH/.config/pri
 U="$T/ufw"; mkdir -p "$U"; echo ENABLED=yes > "$U/ufw.conf"
 printf '%s\n' '### tuple ### allow any 22 0.0.0.0/0 any 0.0.0.0/0 in' \
   '### tuple ### allow udp 5353 0.0.0.0/0 any 192.168.0.0/16 in comment=50' > "$U/user.rules"
-# the firewall is on (ufw enabled), SSH is off: no answer may come from this machine's own systemd
+: > "$U/user6.rules"                         # ufw always has both rule files
+# the firewall is on (ufw enabled and its service running, as on CachyOS), SSH is off:
+# no answer may come from this machine's own systemd
 SB="$T/secbin"; mkdir -p "$SB"
-printf '#!/bin/sh\ncase "$*" in *is-enabled*ufw.service*) exit 0 ;; esac\nexit 1\n' > "$SB/systemctl"; chmod +x "$SB/systemctl"
+printf '#!/bin/sh\ncase "$*" in *is-enabled*ufw.service*|*is-active*ufw.service*) exit 0 ;; esac\nexit 1\n' > "$SB/systemctl"; chmod +x "$SB/systemctl"
 sec() { env HOME="$SH" PRIME_UFW_DIR="$U" PATH="$SB:$PATH" "$LAYER/bin/prime-security" "$@" 2>/dev/null; }
 sec status --tsv > "$T/sec.tsv"
 has "private files flagged" "Readable by other accounts" "$T/sec.tsv"
 has "port open to every network flagged" "Open to every network.*22/any" "$T/sec.tsv"
-has "LAN-only rule counted as home network" "1 rule(s) let devices on your home network" "$T/sec.tsv"
+has "LAN-only rule counted as home network" "1 firewall rule lets devices on your home network" "$T/sec.tsv"
 sec fix-permissions >/dev/null
 check "ai.key now 600" 600 "$(stat -c %a "$SH/.config/prime/ai.key")"
 check "~/.config/prime now private" 700 "$(stat -c %a "$SH/.config/prime")"

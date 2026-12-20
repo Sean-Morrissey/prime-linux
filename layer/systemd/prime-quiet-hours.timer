@@ -1,0 +1,9 @@
+[Unit]
+Description=Prime quiet hours — do not disturb starts and ends at the hours you chose
+PartOf=prime-session.target
+
+[Timer]
+# every five minutes (a change missed while asleep is caught up at wake)
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=15s
+Persistent=true

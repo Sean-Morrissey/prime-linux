@@ -54,9 +54,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "set {setting} to {value}",
-      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll, keyboard_layout, night_light, night_light_temp, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
+      "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll (touchpad), mouse_natural_scroll (mouse wheel), keyboard_layout, night_light, night_light_temp, night_light_from, night_light_to, focus, dnd_schedule, dnd_from, dnd_to, clock_24h, clock_weekday, clock_date, clock_seconds, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
       "parameters": {"type": "object", "properties": {
-        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "dock_mode", "dock_position", "dock_size", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
+        "setting": {"type": "string", "enum": ["animations", "blur", "blur_size", "reduce_motion", "appearance_mode", "natural_scroll", "mouse_natural_scroll", "keyboard_layout", "night_light", "night_light_temp", "night_light_from", "night_light_to", "focus", "dnd_schedule", "dnd_from", "dnd_to", "clock_24h", "clock_weekday", "clock_date", "clock_seconds", "gaps", "gaps_in", "gaps_out", "rounding", "border_size", "vrr", "allow_tearing", "focus_follows_mouse", "cursor_size", "mouse_speed", "mouse_acceleration", "left_handed", "tap_to_click", "touchpad_while_typing", "key_repeat_rate", "key_repeat_delay", "after_screenshot", "window_layout", "dock_mode", "dock_position", "dock_size", "idle_dim", "idle_lock", "idle_screen_off", "idle_suspend", "screen_reader"]},
         "value": {"type": "string"}
       }, "required": ["setting", "value"], "additionalProperties": false}
     },
@@ -86,10 +86,43 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "remove the shortcut on {keys} that Prime added",
-      "description": "Remove a shortcut that Prime added earlier (Prime's built-in shortcuts can't be removed, only replaced with add_shortcut replace=true).",
+      "description": "Remove a shortcut that Prime added earlier. Prime's built-in shortcuts are changed or turned off with set_shortcut instead.",
       "parameters": {"type": "object", "properties": {
         "keys": {"type": "string"}
       }, "required": ["keys"], "additionalProperties": false}
+    },
+    {
+      "name": "set_shortcut",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "change the keys of the shortcut usually on {shortcut} to {keys}",
+      "description": "Move one of Prime's built-in shortcuts to other keys, or turn it off. shortcut: its usual keys, e.g. Super+E (see list_shortcuts). keys: the new keys like Super+Y, or an empty string to turn it off. Lock screen, Start menu, Spotlight, Settings, Close window and the shortcut list can't be turned off, and their keys can't be taken. Set replace=true only when the user agreed to replace what is on the new keys (that one then has no shortcut).",
+      "parameters": {"type": "object", "properties": {
+        "shortcut": {"type": "string"},
+        "keys": {"type": "string"},
+        "replace": {"type": "boolean"}
+      }, "required": ["shortcut", "keys"], "additionalProperties": false}
+    },
+    {
+      "name": "reset_shortcut",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "put the shortcut usually on {shortcut} back on its usual keys",
+      "description": "Put one of Prime's built-in shortcuts back on its usual keys (shortcut: those keys, e.g. Super+E), or every one of them (shortcut: all). Shortcuts the user added stay.",
+      "parameters": {"type": "object", "properties": {
+        "shortcut": {"type": "string"}
+      }, "required": ["shortcut"], "additionalProperties": false}
+    },
+    {
+      "name": "set_bar_item",
+      "kind": "write",
+      "capability": "settings.user",
+      "summary": "set the top bar item {item} to {shown}",
+      "description": "Show or hide one item on the top bar (item: workspaces, media, keyboard, tray, network, bluetooth, audio, battery, stats, updates; shown: on or off). Start, the clock, Quick Settings, screen recording, notifications and power always stay.",
+      "parameters": {"type": "object", "properties": {
+        "item": {"type": "string", "enum": ["workspaces", "media", "keyboard", "tray", "network", "bluetooth", "audio", "battery", "stats", "updates"]},
+        "shown": {"type": "string", "enum": ["on", "off"]}
+      }, "required": ["item", "shown"], "additionalProperties": false}
     },
     {
       "name": "list_apps",
@@ -250,9 +283,9 @@
       "kind": "write",
       "capability": "settings.user",
       "summary": "reset {section} settings to defaults",
-      "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility) or all Prime settings to safe defaults.",
+      "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility, notifications, datetime, bar) or all Prime settings to safe defaults.",
       "parameters": {"type": "object", "properties": {
-        "section": {"type": "string", "enum": ["all", "appearance", "dock", "display", "mouse", "keyboard", "power", "accessibility"]}
+        "section": {"type": "string", "enum": ["all", "appearance", "dock", "display", "mouse", "keyboard", "power", "accessibility", "notifications", "datetime", "bar"]}
       }, "additionalProperties": false}
     }
   ]

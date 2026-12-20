@@ -15,3 +15,46 @@ for status in 0 17; do
     [[ $got == "$status" ]] || { echo "  FAIL  returned $got instead of $status"; exit 1; }
     echo "  PASS  preserves status $status after early refresh exit"
 done
+
+# Replay the login setup with no real package or systemd operations.
+login=$(sed -n '/^    if \[ -z "\$dm" \] .*display-manager/,/^    fi$/p' install.sh)
+test -n "$login"
+for mode in primary alternate conflict disabled existing installed; do
+    got=0
+    output=$(bash -euc '
+        dm=""; LAYER=layer
+        [ "$1" != existing ] || dm=existing
+        mode=$1
+        info() { :; }
+        note() { :; }
+        ok() { echo "$*"; }
+        die() { echo "$*"; exit 1; }
+        systemctl() { return 1; }
+        pacman() { [[ $mode == installed && "$*" == "-Qq sddm" ]]; }
+        run() {
+            case "$*" in
+                *"-u greeter python3 -I - regreet "*) echo "seed session regreet" ;;
+                *"-u sddm python3 -I - sddm "*) echo "seed session sddm" ;;
+                *"pacman "*sddm) [ "$mode" = primary ] || [ "$mode" = disabled ] ;;
+                *"pacman "*cage) [ "$mode" != conflict ] ;;
+                *"systemctl enable "*) [ "$mode" != disabled ] ;;
+                *) return 0 ;;
+            esac
+        }
+        eval "$2"
+    ' _ "$mode" "$(sed 's|/etc/|/dev/null/|g' <<<"$login")") || got=$?
+    if [[ $mode == alternate ]]; then
+        [[ "$output" == *"seed session regreet"* ]]
+    elif [[ $mode == primary || $mode == disabled ]]; then
+        [[ "$output" == *"seed session sddm"* ]]
+    else
+        [[ "$output" != *"seed session"* ]]
+    fi
+    case "$mode" in
+        primary|installed) [[ $got == 0 && "$output" == *"Login screen: sddm"* ]] ;;
+        alternate) [[ $got == 0 && "$output" == *"Login screen: greetd"* ]] ;;
+        existing) [[ $got == 0 && -z "$output" ]] ;;
+        *) [[ $got == 1 && "$output" != *"starts at the next boot"* ]] ;;
+    esac
+    echo "  PASS  installer login path $mode"
+done

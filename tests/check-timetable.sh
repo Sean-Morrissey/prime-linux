@@ -86,7 +86,8 @@ l = M.SourceFileLoader('w', '$L/bin/prime-welcome'); m = U.module_from_spec(U.sp
 $1"; }
 ck "an encrypted disk: no advice step"            "PRIME_FAKE_ENCRYPTED=yes PRIME_FAKE_LAPTOP=yes wel 'assert m.encryption_advice() == []'"
 ck "an unencrypted laptop: why it matters on a laptop, and how" \
-   "PRIME_FAKE_ENCRYPTED=no PRIME_FAKE_LAPTOP=yes wel \"t = [a for a, _ in m.encryption_advice()]; assert t == ['What encryption does', 'Why it matters on a laptop', 'Now is the cheapest time', 'How'], t\""
-ck "an unencrypted desktop: it's fine to keep it"  "PRIME_FAKE_ENCRYPTED=no PRIME_FAKE_LAPTOP=no wel \"assert any('fine to keep' in w for _, w in m.encryption_advice())\""
+   "PRIME_FAKE_ENCRYPTED=no PRIME_FAKE_LAPTOP=yes wel \"t = [a for a, _ in m.encryption_advice()]; assert t == ['What encryption does', 'Why it matters on a laptop', 'Turning it on later'], t\""
+ck "an unencrypted desktop: what it does and how, no promise either way" \
+   "PRIME_FAKE_ENCRYPTED=no PRIME_FAKE_LAPTOP=no wel \"t = [a for a, _ in m.encryption_advice()]; assert t == ['What encryption does', 'Turning it on later'], t; assert not any('fine' in w for _, w in m.encryption_advice())\""
 ck "the install guide says to tick Encrypt system" "grep -q 'tick \*\*Encrypt system\*\*' '$REPO/docs/USER-GUIDE.md'"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

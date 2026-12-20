@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Read-only query shared by the update panel, counter and installed service.
+set -u
+case "${1:-}" in -Qua|-Qum) ;; *) exit 2 ;; esac
+
+# paru 2.2.1 exits 1 silently on a fully repository-managed installation.
+# Accept that result only when pacman independently accounts for every
+# installed package as native. Errors, partial results and timeouts stay errors.
+errors=$(mktemp) || exit 1
+trap 'rm -f "$errors"' EXIT
+rc=0
+rows=$(paru "$1" 2>"$errors") || rc=$?
+if (( rc == 0 )); then
+    if [[ -n "$rows" ]]; then printf '%s\n' "$rows"; fi
+    exit 0
+fi
+if (( rc == 1 )) && [[ -z "$rows" && ! -s "$errors" ]]; then
+    all=$(pacman -Qq 2>>"$errors") && [[ -n "$all" ]] &&
+        native=$(pacman -Qnq 2>>"$errors") &&
+        [[ "$all" == "$native" && ! -s "$errors" ]] && exit 0
+fi
+exit "$rc"

@@ -91,6 +91,7 @@ ck "monitors from monitors.conf"                    "grep -qF 'output=\"HDMI-A-1
 ck "keyboard.conf wins over the default layout"     "[ \"\$(grep -F 'input.kb_layout' $O | tail -1)\" = 'config({input.kb_layout=\"us,de\"})' ]"
 ck "exec-once runs at start, bar session included"  "awk '/^on\\(hyprland.start\\)/{f=1;next} /^end_on/{f=0} f' $O | grep -q 'prime-session.target'"
 ck "title-bar options wait for the plugin"          "! grep -q 'plugin.hyprbars' $O"
+ck "Welcome's no-title-bar rule waits for the plugin" "! grep -q 'hyprbars:no_bar' $O"
 
 echo; echo "== explicit gradient override"
 (
@@ -130,6 +131,7 @@ sed 's|plugin = { load = rec("plugin.load") },|plugin = { load = rec("plugin.loa
 printf 'plugin {\n    hyprbars {\n        hyprbars-button = rgb(ff5f57), 12, , hyprctl dispatch killactive\n        hyprbars-button = rgb(1a1a1a), 12, x, hyprctl dispatch fullscreen 1\n        hyprbars-button = rgb(28c840), 13, +, hyprctl dispatch fullscreen 1, rgba(0, 0, 0, 0.65)\n    }\n}\n' > "$H/.config/hypr/hyprland.conf"
 HOME="$H" XDG_RUNTIME_DIR="$T/run" "$LUA" "$T/mock-bars.lua" > "$O" 2>&1
 ck "the button is added, not dropped with an error" "grep -qx 'errors=0' $O && [ \"\$(grep -c 'hyprbars.add_button' $O)\" = 3 ]"
+ck "with the plugin in, Welcome stays frameless"     "grep -F 'window_rule(' $O | grep -F 'org' | grep -F 'primelinux' | grep -F 'Welcome' | grep -q 'hyprbars:no_bar=true'"
 ck "a light button gets dark text"                  "grep -F 'bg_color=\"rgb(ff5f57)\"' $O | grep -q 'fg_color=\"rgba(000000ff)\"'"
 ck "a dark button gets light text"                  "grep -F 'bg_color=\"rgb(1a1a1a)\"' $O | grep -q 'fg_color=\"rgba(ffffffff)\"'"
 ck "a colour that was named is left alone"          "grep -F 'bg_color=\"rgb(28c840)\"' $O | grep -qF 'fg_color=\"rgba(0, 0, 0, 0.65)\"'"
@@ -146,6 +148,8 @@ ph() { rm -f "$T/calls"; HYPRLAND_INSTANCE_SIGNATURE="sig$RANDOM" XDG_RUNTIME_DI
 echo '{"tag": "v0.56.2"}' > "$T/version"
 ph dispatch workspace e+1
 ck "0.56: dispatch passes straight through"         "grep -qx 'dispatch workspace e+1' $T/calls"
+ph dispatch exit
+ck "0.56: logout keeps the classic dispatcher"      "grep -qx 'dispatch exit' $T/calls"
 ph keyword animations:enabled false
 ck "0.56: keyword passes straight through"          "grep -qx 'keyword animations:enabled false' $T/calls"
 echo '{"tag": "v0.57.0"}' > "$T/version"
@@ -156,6 +160,43 @@ ck "0.57: exec keeps the whole command, quotes too" "grep -qF 'prime.dispatch([=
 ph keyword general:col.active_border "rgba(ffffff44) rgba(aabbcc66) 45deg"
 ck "0.57: keyword goes to prime.set"                "grep -qF 'prime.set([==[general:col.active_border]==], [==[rgba(ffffff44) rgba(aabbcc66) 45deg]==])' $T/calls"
 ck "the version is asked once per session"          "S=sigfixed; rm -f $T/calls; for i in 1 2; do HYPRLAND_INSTANCE_SIGNATURE=\$S XDG_RUNTIME_DIR=$T/run PATH=$F:\$PATH bash $REPO/layer/bin/prime-hypr dispatch workspace 1; done; [ \"\$(grep -c '^version' $T/calls)\" = 1 ]"
+
+echo; echo "== power menu in Hyprland recovery (no Prime Lua loader)"
+cp "$REPO/layer/bin/"{prime-hypr,prime-power-menu} "$F/"
+cat > "$F/prime-panel" <<'EOF'
+#!/bin/sh
+case "$2" in
+  Power) echo 4 ;;
+  'Log out?') [ "$ANSWER" = confirm ] && echo 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$F/hyprctl" <<'EOF'
+#!/bin/sh
+case "$1" in
+  version) echo '{"tag":"v0.57.2"}' ;;
+  eval)
+    if [ "$REJECT" = yes ]; then echo "dispatch unavailable"; exit 0; fi
+    "$LUA" -e '
+      hl = {
+        dsp = {exit = function() return "logout" end},
+        dispatch = function(d) assert(d == "logout"); print(d) end,
+      }
+    ' -e "$2" >> "$CALLS" || exit 1
+    echo ok ;;
+  *) exit 1 ;;
+esac
+EOF
+printf '#!/bin/sh\necho warning >> "$CALLS"\n' > "$F/notify-send"
+chmod +x "$F"/{prime-panel,hyprctl,notify-send}
+power() {
+    : > "$T/calls"
+    HOME="$H" XDG_RUNTIME_DIR="$T/run" HYPRLAND_INSTANCE_SIGNATURE=recovery PATH="$F:$PATH" \
+        LUA="$LUA" CALLS="$T/calls" ANSWER="$1" REJECT="${2:-no}" "$F/prime-power-menu"
+}
+ck "cancelled logout leaves the recovery session open" "power cancel && [ ! -s '$T/calls' ]"
+ck "confirmed logout dispatches once without Prime loaded" "power confirm && [ \"\$(cat '$T/calls')\" = logout ]"
+ck "a rejected logout is reported without forcing exit" "! power confirm yes && [ \"\$(cat '$T/calls')\" = warning ]"
 
 echo; echo "== an existing install gets hyprland.lua (migration)"
 mig() { HOME="$H" PRIME_LAYER="$REPO/layer" bash -eu "$REPO/layer/migrations/1793297266.sh" 2>/dev/null; }

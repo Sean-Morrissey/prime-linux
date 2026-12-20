@@ -22,16 +22,19 @@ write() {
         echo "# Written by prime-idle from Settings → Lock & Sleep — change it there, not here."
         echo "general {"
         echo "    lock_cmd = pidof hyprlock || $BIN/prime-lock"
+        echo "    on_lock_cmd = $BIN/prime-session-hint locked true"
+        echo "    on_unlock_cmd = $BIN/prime-session-hint locked false"
         echo "    # going to sleep: straight to the password screen (no screen saver to wake into)"
         echo "    before_sleep_cmd = $BIN/prime-lock --now"
-        echo "    after_sleep_cmd = hyprctl dispatch dpms on"
+        echo "    inhibit_sleep = 3"
+        echo "    after_sleep_cmd = $BIN/prime-wake"
         echo "    ignore_dbus_inhibit = false"
         echo "}"
         echo "# away after 5 minutes: nightly updates can tell 'away' from 'watching a video'"
         echo "listener {"
         echo "    timeout = 300"
-        echo "    on-timeout = loginctl set-idle-hint true"
-        echo "    on-resume  = loginctl set-idle-hint false"
+        echo "    on-timeout = $BIN/prime-session-hint idle true"
+        echo "    on-resume  = $BIN/prime-session-hint idle false"
         echo "}"
         if [ "$lock" -gt 0 ]; then
             echo "# dim a minute before locking, then lock (the screen saver shows first)"
@@ -48,8 +51,8 @@ write() {
         if [ "$off" -gt 0 ]; then
             echo "listener {"
             echo "    timeout = $(( off * 60 ))"
-            echo "    on-timeout = $BIN/prime-screensaver --stop; sleep 1; hyprctl dispatch dpms off"
-            echo "    on-resume  = hyprctl dispatch dpms on && brightnessctl -r"
+            echo "    on-timeout = $BIN/prime-screensaver --stop; sleep 1; $BIN/prime-hypr dispatch dpms off"
+            echo "    on-resume  = $BIN/prime-hypr dispatch dpms on && brightnessctl -r"
             echo "}"
         fi
         if [ "$sleep" -gt 0 ]; then
@@ -61,10 +64,16 @@ write() {
     } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
 }
 
+# The file login starts hypridle with (autostart.conf), which Settings › Power &
+# Battery writes. Only without it does this script's own file stand in.
+conf() { local c="$HOME/.config/hypr/hypridle.conf"; if [ -f "$c" ]; then echo "$c"; else write; echo "$OUT"; fi; }
+
 case "${1:-}" in
     --write)   write ;;
-    --restart) write; pkill -x hypridle; sleep 0.3
-               setsid hypridle -c "$OUT" >/dev/null 2>&1 < /dev/null & ;;
-    "")        write; exec hypridle -c "$OUT" ;;
+    --restart) c="$(conf)"; pkill -x hypridle
+               for _ in $(seq 30); do pgrep -x hypridle >/dev/null || break; sleep 0.1; done
+               mkdir -p "$HOME/.local/state/prime"
+               setsid hypridle -c "$c" >"$HOME/.local/state/prime/hypridle.log" 2>&1 < /dev/null & ;;
+    "")        exec hypridle -c "$(conf)" ;;
     *)         sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

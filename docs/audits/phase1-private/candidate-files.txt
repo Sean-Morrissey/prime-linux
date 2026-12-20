@@ -1,0 +1,7 @@
+layer/bin/prime-wake
+layer/system/install-system.sh
+layer/system/login/prime-vm-display
+tests/check-virgl.sh
+tests/check-wake.sh
+tests/vm/run.sh
+tests/vm/split-virtio.sh

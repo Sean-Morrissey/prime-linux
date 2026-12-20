@@ -1,0 +1,7 @@
+[Unit]
+Description=Prime quiet hours: do not disturb on and off by the clock
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/prime-linux/layer/bin/prime-notifications --quiet-hours-tick
+Nice=10

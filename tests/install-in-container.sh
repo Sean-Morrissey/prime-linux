@@ -18,9 +18,19 @@ if ! docker image inspect "$BASE" >/dev/null 2>&1; then
     docker exec "$NAME-base" bash -c 'pacman -Syu --noconfirm --needed sudo git $(grep -vE "^\s*(#|$)" /tmp/packages.txt) >/dev/null 2>&1; pacman -Q hyprland waybar >/dev/null'
     docker commit "$NAME-base" "$BASE" >/dev/null; docker rm -f "$NAME-base" >/dev/null
 fi
-docker run -d --name "$NAME" "$BASE" sleep infinity >/dev/null
+# NET_ADMIN lets the container run its own firewall (in its own network namespace
+# only): the installer stops when it can't turn the firewall on, as it should on a PC
+docker run -d --cap-add NET_ADMIN --name "$NAME" "$BASE" sleep infinity >/dev/null
 docker exec "$NAME" bash -c 'useradd -m alex && echo "alex ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/alex &&
     install -d -m 700 -o alex -g alex /run/user/$(id -u alex)'
+# no init in a container, so systemd can't say whether ufw.service is running and the
+# installer (rightly) won't call remote sign-in home-only. Test container only: the
+# service counts as running exactly when ufw itself says it is filtering.
+docker exec -i "$NAME" bash -c 'cat > /usr/local/bin/systemctl && chmod 755 /usr/local/bin/systemctl' <<'SHIM'
+#!/bin/sh
+case " $* " in *" is-active "*" ufw.service "*) ufw status 2>/dev/null | head -1 | grep -q "^Status: active"; exit $? ;; esac
+exec /usr/bin/systemctl "$@"
+SHIM
 # hand the checkout over as a git repo, exactly like boot.sh would clone it
 git -C "$REPO" bundle create /tmp/prime-$$.bundle HEAD >/dev/null 2>&1
 docker cp /tmp/prime-$$.bundle "$NAME":/tmp/prime.bundle; rm -f /tmp/prime-$$.bundle

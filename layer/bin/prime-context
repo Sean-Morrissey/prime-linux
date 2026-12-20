@@ -278,6 +278,24 @@ if [ "$MODE" = "run" ]; then
     exit $?
 fi
 
+# Keep core update and power paths available without a menu launcher.
+case "$ELEMENT" in
+    bar.power) exec "$BIN/prime-power-menu" ;;
+    bar.updates)
+        labels=(); ids=()
+        while IFS=$'\t' read -r id label; do
+            case "$id" in
+                custom/*|copy) labels+=("$label"); ids+=("$id") ;;
+            esac
+        done < <(menu_items)
+        choice=$("$BIN/prime-panel" --title Updates --subtitle "$(clip_state "$(read_state)")" \
+            --choose "${labels[@]}") || exit 0
+        [[ "$choice" =~ ^[0-9]+$ ]] && [ -n "${ids[$choice]:-}" ] || exit 0
+        run_item "${ids[$choice]}"
+        exit $?
+        ;;
+esac
+
 # ── the menu ─────────────────────────────────────────────────────────────────
 command -v rofi >/dev/null 2>&1 || { notify "Prime" "This menu is missing a part it needs — Super+H checks and repairs the desktop"; exit 1; }
 

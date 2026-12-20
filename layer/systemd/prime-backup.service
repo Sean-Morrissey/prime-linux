@@ -1,0 +1,8 @@
+[Unit]
+Description=Prime backup: copy your files to the backup drive if it's plugged in and it's been an hour
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/prime-linux/layer/bin/prime-backup auto
+Nice=15
+IOSchedulingClass=idle

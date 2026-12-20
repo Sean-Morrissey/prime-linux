@@ -17,6 +17,8 @@
 #
 # What it installs:
 #   /usr/local/lib/prime-linux/prime-system-update       the updater (and prime-security)
+#   /usr/local/lib/prime-linux/prime-locale-gen          adds a language (Settings, through pkexec)
+#   /usr/local/lib/prime-linux/prime-lid                 what closing the lid does (Settings, through pkexec)
 #   /etc/systemd/system/prime-system-update.{service,timer}
 #   /etc/prime/updates.conf                              settings (kept if it exists)
 #   /etc/pacman.d/hooks/zz-prime-desktop-backup.hook     + /usr/share/libalpm/scripts/prime-desktop-backup-all
@@ -43,6 +45,11 @@ LIB=/usr/local/lib/prime-linux
 # source (relative to layer/) → destination, mode
 FILES=(
   "system/updates/prime-system-update|$LIB/prime-system-update|755"
+  "system/updates/prime-aur-query|$LIB/prime-aur-query|755"
+  "system/updates/prime-recovery|$LIB/prime-recovery|755"
+  "system/locale/prime-locale-gen|$LIB/prime-locale-gen|755"
+  "system/power/prime-lid|$LIB/prime-lid|755"
+  "system/security/prime-security-retry.service|/etc/systemd/system/prime-security-retry.service|644"
   "bin/prime-security|$LIB/prime-security|755"
   "bin/prime-file-history|$LIB/prime-file-history|755"
   "system/security/90-prime-security.conf|$LIB/90-prime-security.conf|644"
@@ -50,9 +57,17 @@ FILES=(
   "system/updates/prime-system-update.timer|/etc/systemd/system/prime-system-update.timer|644"
   "system/libalpm/prime-desktop-backup-all|/usr/share/libalpm/scripts/prime-desktop-backup-all|755"
   "system/zz-prime-desktop-backup.hook|/etc/pacman.d/hooks/zz-prime-desktop-backup.hook|644"
+  "system/login/prime-vm-display|/etc/systemd/user-environment-generators/70-prime-vm-display|755"
   "system/wayland-sessions/prime.desktop|/usr/share/wayland-sessions/prime.desktop|644"
+  "system/login/sddm-prime/Main.qml|/usr/share/sddm/themes/prime/Main.qml|644"
+  "system/login/sddm-prime/metadata.desktop|/usr/share/sddm/themes/prime/metadata.desktop|644"
+  "system/login/sddm-prime/theme.conf|/usr/share/sddm/themes/prime/theme.conf|644"
+  "wallpapers/prime-tide.jpg|/usr/share/sddm/themes/prime/background.jpg|644"
+  "system/login/sddm-prime.conf|/etc/sddm.conf.d/prime-theme.conf|644"
 )
 MANIFEST="$ROOT/var/lib/prime-linux/system-files"
+# a file that was already there, and not Prime's, is kept here and put back by uninstall
+SAVED="$ROOT/var/lib/prime-linux/saved"
 live() { [ -z "$ROOT" ] && [ -d /run/systemd/system ]; }
 say() { printf '    %s\n' "$*"; }
 need_root() { [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || { echo "run this as root (sudo)" >&2; exit 4; }; }
@@ -82,13 +97,39 @@ prepare_plugin_cache() {
   mkdir -m 700 -- "$base/$user" && chown -h "$uid:$gid" "$base/$user"
 }
 
+# same_copy <a> <b>: the same symlink, or the same bytes
+same_copy() {
+  if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+  else cmp -s "$1" "$2"; fi
+}
+# keep_copy <file> <saved>: copied to <saved>.prime-tmp, checked, then renamed into place
+keep_copy() {
+  local tmp="$2.prime-tmp"
+  mkdir -p "$(dirname "$2")" && chmod 700 "$SAVED" || return 1
+  rm -f "$tmp"
+  if cp -a "$1" "$tmp" && same_copy "$1" "$tmp" && mv -fT "$tmp" "$2"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
+
 install_all() {
   need_root
-  local f src dst mode changed=0
+  local f src dst mode changed=0 prev=""
   mkdir -p "$(dirname "$MANIFEST")"
+  [ -r "$MANIFEST" ] && prev="$(cat "$MANIFEST")"
   : > "$MANIFEST.new"
   for f in "${FILES[@]}"; do
     IFS='|' read -r src dst mode <<<"$f"
+    # someone else's file in a place Prime now uses (a login theme called "prime", an
+    # administrator's sddm setting): keep it, once, before Prime's goes there. The copy is
+    # made beside its place, checked, and only then given its name, so a copy cut short
+    # (a full disk, a stop) is never taken for the original. A kept copy that doesn't
+    # match a file Prime hasn't replaced yet is one of those: it's made again.
+    if { [ -e "$ROOT$dst" ] || [ -L "$ROOT$dst" ]; } && ! grep -qxF "$dst" <<<"$prev" \
+       && { ! { [ -e "$SAVED$dst" ] || [ -L "$SAVED$dst" ]; } \
+            || ! { same_copy "$SAVED$dst" "$ROOT$dst" || cmp -s "$LAYER/$src" "$ROOT$dst"; }; }; then
+      keep_copy "$ROOT$dst" "$SAVED$dst" \
+        || { echo "could not keep a copy of $dst — nothing was replaced" >&2; rm -f "$MANIFEST.new"; return 1; }
+    fi
     if ! cmp -s "$LAYER/$src" "$ROOT$dst"; then
       if [ -n "$ROOT" ]; then
         install -D -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
@@ -96,6 +137,9 @@ install_all() {
         install -D -o 0 -g 0 -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
       fi
       changed=1
+      # on record at once: if this install stops before the end, the next one knows this
+      # file is Prime's and doesn't take it for someone else's original
+      grep -qxF "$dst" "$MANIFEST" 2>/dev/null || echo "$dst" >> "$MANIFEST"
     fi
     echo "$dst" >> "$MANIFEST.new"
   done
@@ -155,7 +199,19 @@ install_all() {
   # File History: automatic snapshots of the home disk (btrfs only; says so otherwise)
   if live; then "$LIB/prime-file-history" setup ${USER_NAME:+--user "$USER_NAME"} | sed 's/^  /    /'; fi
   if [ "$SECURITY" = 1 ]; then
-    PRIME_SEC_ROOT="$ROOT" PRIME_TEST_ALLOW_NONROOT="$([ -n "$ROOT" ] && echo 1 || echo 0)" "$ROOT$LIB/prime-security" apply | sed 's/^  /    /' | tail -n +2
+    local marker="$ROOT/var/lib/prime-linux/security-pending"
+    if PRIME_SEC_ROOT="$ROOT" PRIME_TEST_ALLOW_NONROOT="$([ -n "$ROOT" ] && echo 1 || echo 0)" "$ROOT$LIB/prime-security" apply | sed 's/^  /    /' | tail -n +2; then
+      rm -f "$marker"
+    elif live && [ ! -d "/usr/lib/modules/$(uname -r)" ] && command -v ufw >/dev/null; then
+      # The kernel was replaced during installation. Filter modules for the
+      # running version may no longer be available. Retry once at next boot.
+      systemctl enable prime-security-retry.service >/dev/null 2>&1 || return 1
+      touch "$marker" || return 1
+      say "Firewall setup is incomplete. Prime will retry once at the next boot."
+    else
+      say "Security setup failed. Open Check and fix before joining a public network."
+      return 1
+    fi
   fi
   return 0
 }
@@ -176,14 +232,39 @@ sed_set() { # fallback when the updater can't run here: same validation, plain e
 
 uninstall_all() {
   need_root
-  if live; then systemctl disable --now prime-system-update.timer >/dev/null 2>&1; fi
+  if live; then
+    systemctl disable --now prime-system-update.timer >/dev/null 2>&1
+    systemctl disable prime-security-retry.service >/dev/null 2>&1
+  fi
   local f
   if [ -r "$MANIFEST" ]; then while read -r f; do [ -n "$f" ] && rm -f "$ROOT$f"; done < "$MANIFEST"
   else for f in "${FILES[@]}"; do IFS='|' read -r _ f _ <<<"$f"; rm -f "$ROOT$f"; done; fi
+  local unrestored=0
+  if [ -d "$SAVED" ]; then                                          # what was there before Prime, back in place
+    find "$SAVED" -name '*.prime-tmp' -delete 2>/dev/null            # a copy that never finished isn't one
+    while IFS= read -r -d '' f; do
+      f="${f#"$SAVED"}"
+      if ! { mkdir -p "$(dirname "$ROOT$f")" && cp -a "$SAVED$f" "$ROOT$f" && same_copy "$SAVED$f" "$ROOT$f"; }; then
+        echo "could not put back $f (a copy is in $SAVED)" >&2; unrestored=1
+      fi
+    done < <(find "$SAVED" \( -type f -o -type l \) -print0)
+  fi
+  rmdir "$ROOT/usr/share/sddm/themes/prime" 2>/dev/null || true      # the login theme's folder, once empty
   rm -f "$ROOT/etc/sysctl.d/90-prime-security.conf" "$ROOT/etc/systemd/system/timers.target.wants/prime-system-update.timer"
-  rm -rf "$ROOT/etc/prime/updates.conf" "$ROOT/var/lib/prime-linux"
+  rm -f "$ROOT/etc/prime/updates.conf"
+  find "$ROOT/var/lib/prime-linux" -mindepth 1 -maxdepth 1 ! -name saved -exec rm -rf {} + 2>/dev/null
+  # the kept copies go only once every one is back
+  if [ -d "$SAVED" ] && (cd "$SAVED" && find . \( -type f -o -type l \) -print0 | while IFS= read -r -d '' f; do
+         cmp -s "$f" "$ROOT/${f#./}" || exit 1; done); then
+    rm -rf "$SAVED"
+  fi
+  rmdir "$ROOT/var/lib/prime-linux" 2>/dev/null
   rmdir "$ROOT$LIB" "$ROOT/etc/prime" 2>/dev/null
   live && systemctl daemon-reload
+  if [ $unrestored = 1 ]; then
+    echo "Prime's system pieces are taken out, but not every file from before Prime could be put back — see above" >&2
+    return 1
+  fi
   say "Prime's system pieces removed (the firewall stays on — it is CachyOS's default too)"
 }
 

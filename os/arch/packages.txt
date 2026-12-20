@@ -74,6 +74,9 @@ cpupower
 cups
 cups-filters
 system-config-printer
+# finding printers on the network, and their printer.local names (prime-security apply switches it on)
+avahi
+nss-mdns
 
 # phones, USB drives, network shares, trash; saved passwords for apps
 gvfs
@@ -124,6 +127,7 @@ pkgconf
 ufw
 arch-audit
 snapper
+rsync
 snap-pac
 grub-btrfs
 btrfs-assistant

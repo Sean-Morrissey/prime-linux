@@ -47,7 +47,11 @@ done
 ck "prime-fix refuses what it doesn't know"     "! bash '$L/bin/prime-fix' rm-rf"
 ck "the firewall button uses the root-owned copy when there is one" \
    "grep -q 'SEC=/usr/local/lib/prime-linux/prime-security' '$L/bin/prime-fix'"
-ck "a button runs its fixed repair (dry run)"  "PRIME_FIX_DRY=1 bash '$L/bin/prime-fix' ssh-off | grep -q 'RUN \[Switching remote sign-in off\] sudo -A .*prime-security ssh off'"
+# the installed helper it asks is this checkout's (api=2), not whatever this machine has
+ck "a button runs its fixed repair (dry run)"  "PRIME_FIX_DRY=1 PRIME_SEC_INSTALLED='$L/bin/prime-security' bash '$L/bin/prime-fix' ssh-off | grep -q 'RUN \[Switching remote sign-in off\] sudo -A .*prime-security ssh off'"
+printf '#!/bin/sh\necho "unknown command: $1" >&2; exit 2\n' > "$T/old-sec"; chmod +x "$T/old-sec"
+ck "an older installed helper: the repair waits for the update" \
+   "PRIME_FIX_DRY=1 PRIME_SEC_INSTALLED='$T/old-sec' bash '$L/bin/prime-fix' ssh-off | grep -v sudo | grep -q 'isn’t installed yet'"
 ck "the health check turns a fix name into a button" \
    "grep -q 'action \"\$3\" \"\$BIN/prime-fix \$4\"' '$L/bin/prime-doctor'"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

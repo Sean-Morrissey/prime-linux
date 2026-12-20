@@ -14,4 +14,7 @@ LIST="${1:-$(readlink -f "$(dirname "$(readlink -f "$0")")/../..")/os/arch/packa
 [ -r "$LIST" ] || { echo "Error: package list not found at $LIST" >&2; exit 1; }
 mapfile -t pkgs < <(grep -vE '^\s*(#|$)' "$LIST" | sed 's/\s*#.*//; s/\s\+$//')
 [ ${#pkgs[@]} -gt 0 ] || exit 0
+if "$(dirname "$(readlink -f "$0")")/prime-auth-agent" --needs-kde; then
+    pkgs+=(polkit-kde-agent)
+fi
 pacman -T "${pkgs[@]}" 2>/dev/null || true

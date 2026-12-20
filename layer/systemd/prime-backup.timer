@@ -1,0 +1,10 @@
+[Unit]
+Description=Prime backup — every hour while the backup drive is plugged in
+PartOf=prime-session.target
+
+[Timer]
+# checked every 15 minutes; prime-backup itself waits an hour between backups and
+# does nothing when the drive isn't plugged in or automatic backups are off
+OnCalendar=*-*-* *:00/15:00
+AccuracySec=1min
+Persistent=true

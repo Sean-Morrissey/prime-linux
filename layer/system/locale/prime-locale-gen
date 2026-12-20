@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# prime-locale-gen — make one more language available on this computer (run as root).
+# Settings › Language & Region runs it through pkexec, so polkit asks for an
+# administrator's password. It is installed root-owned to /usr/local/lib/prime-linux
+# by install-system.sh; nothing root runs lives in a home folder.
+#
+#   prime-locale-gen add LOCALE    e.g. de_DE.UTF-8 or hi_IN — enable it in /etc/locale.gen
+#                                  and run locale-gen; exit 0 once it is usable
+#   prime-locale-gen check LOCALE  exit 0 if LOCALE is already usable
+#
+# Only UTF-8 locales that glibc lists as supported are accepted: anything else is
+# refused before a file is touched. Exit codes: 0 done, 2 not a supported locale,
+# 3 locale-gen failed, 4 not run as root.
+set -euo pipefail
+export LC_ALL=C
+ROOT="${PRIME_LOCALE_ROOT:-}"            # tests only: a fake / to work in
+[ "$(id -u)" != 0 ] || ROOT=""           # never as root: root always works on the real /
+SUPPORTED="$ROOT/usr/share/i18n/SUPPORTED"
+GEN="$ROOT/etc/locale.gen"
+cmd="${1:-}"; loc="${2:-}"
+
+usable() {   # locale -a spells de_DE.UTF-8 as de_DE.utf8; UTF-8-only ones (hi_IN) as written
+    local listed want="${1/.UTF-8/.utf8}"
+    if [ -n "$ROOT" ]; then listed="$(cat "$ROOT/locale-a" 2>/dev/null)"; else listed="$(locale -a 2>/dev/null)"; fi
+    grep -qxF -e "$want" -e "$1" <<<"$listed"
+}
+
+[[ "$loc" =~ ^[a-z]{2,3}(_[A-Z]{2})?(\.UTF-8)?(@[a-z]+)?$ ]] || { echo "not a locale name: $loc" >&2; exit 2; }
+grep -qxF "$loc UTF-8" "$SUPPORTED" || { echo "not a supported locale: $loc" >&2; exit 2; }
+
+case "$cmd" in
+  check) usable "$loc" ;;
+  add)
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || { echo "run this as root" >&2; exit 4; }
+    usable "$loc" && exit 0
+    line="$loc UTF-8"
+    if grep -qE "^#\s*${loc//./\\.} UTF-8\s*$" "$GEN"; then
+        sed -i -E "s/^#\s*(${loc//./\\.} UTF-8)\s*$/\1/" "$GEN"
+    elif ! grep -qxF "$line" "$GEN"; then
+        printf '%s\n' "$line" >> "$GEN"
+    fi
+    if [ -n "$ROOT" ]; then
+        printf '%s\n' "${loc/.UTF-8/.utf8}" >> "$ROOT/locale-a"
+    else
+        locale-gen >/dev/null || { echo "locale-gen failed" >&2; exit 3; }
+    fi
+    usable "$loc" || { echo "$loc is still not usable after locale-gen" >&2; exit 3; }
+    ;;
+  *) echo "usage: prime-locale-gen add|check LOCALE" >&2; exit 2 ;;
+esac

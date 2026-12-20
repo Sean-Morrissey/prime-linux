@@ -69,6 +69,7 @@ papirus-icon-theme
 # --- snapshots, rollback, boot menu --------------------------------------------------
 btrfs-progs
 snapper
+rsync
 snap-pac
 cachyos-snapper-support
 efibootmgr
@@ -140,6 +141,7 @@ xdg-utils
 # --- added with the integrated layer (parity, updates & safety, packs) -------------
 # everything os/arch/packages.txt lists, so a fresh install needs no download for Prime
 arch-audit
+avahi
 btrfs-assistant
 celluloid
 cups
@@ -158,6 +160,7 @@ libadwaita
 libsecret
 loupe
 nm-connection-editor
+nss-mdns
 papers
 rofimoji
 swayosd

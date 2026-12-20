@@ -4,28 +4,97 @@ set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 if [ -z "${PRIME_PANEL:-}${PRIME_NO_PANEL:-}" ] && [ ! -t 1 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     exec "$BIN/prime-panel" --title "System snapshots" \
-        --subtitle "Check the number and date before choosing a saved system state." -- "$0"
+        --subtitle "Check the number and date before choosing a saved system state." -- "$0" "$@"
 fi
 if ! command -v snapper >/dev/null; then
     echo "@bad The tool for reading system snapshots is unavailable."
     exit 0
 fi
 SUDO=(sudo); [ -n "${PRIME_PANEL:-}" ] && { SUDO=(sudo -A); export PRIME_ASKPASS_REASON="Prime needs your password to read the saved states of the system."; }
+engine=/usr/local/lib/prime-linux/prime-system-update
+receipt=/var/lib/prime-linux/updates/recovery-trial
+can_keep() {
+    jq -e 'type == "array" and length == 5 and .[4] == true' "$receipt" >/dev/null 2>&1
+}
+trial_only() {
+    echo "@note This is a one-time trial. Prime can’t safely switch all startup options to this system."
+    echo "@note Save your work and restart to return. Then open Settings → Updates → Undo and choose Finish recovery."
+}
+action() {
+    printf '@action %s\t%q %q %q\n' "$1" "$BIN/prime-snapshots" "$2" "${3:-}"
+}
+case "${1:-}" in
+    --pending)
+        if [ "$(findmnt -no FSROOT -M /)" = "/$(jq -er '.[0]' "$receipt")" ]; then
+            if can_keep; then
+                echo "@note Check your files, network and display. Restart to go back, or keep this system to resume updates."
+                action "Keep this system" --keep
+            else
+                trial_only
+            fi
+        elif compgen -G '/sys/firmware/efi/efivars/LoaderEntryOneShot-*' >/dev/null; then
+            echo "@note Save your work and restart to try the saved system once."
+        else
+            echo "@note You returned to your earlier system. Finish recovery to resume updates."
+            action "Finish recovery" --cancel
+        fi
+        exit 0 ;;
+    --stage|--keep|--cancel)
+        case "$1" in
+            --stage)
+                [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || exit 2
+                title="Try snapshot #$2 once"
+                reason="Restart to try the saved system once. Restart again to return."
+                done_text="Save your work and restart. In the trial, open Settings → Updates → Undo to review your options." ;;
+            --keep)
+                can_keep || { trial_only; exit 0; }
+                title="Keep this system"
+                reason="Use this system on future starts and resume automatic updates. Back up important files first."
+                done_text="This system is now the default. Your update schedule can run again." ;;
+            --cancel)
+                title="Finish recovery"
+                reason="Remove the trial boot entry and resume updates on this system. The saved copy stays on disk."
+                done_text="Recovery finished. Your update schedule can run again." ;;
+        esac
+        choice="$("$BIN/prime-panel" --title "System recovery" --subtitle "$reason" --choose "$title")" || exit 0
+        [ "$choice" = 0 ] || exit 0
+        export PRIME_ASKPASS_REASON="$title"
+        if "${SUDO[@]}" env PRIME_ALLOW_REAL_SYSTEM_CHANGES=yes "$engine" "${1#--}-recovery" "${2:-}"; then
+            echo "@ok $done_text"
+        else
+            echo "@bad Recovery could not finish. Check Settings → Updates → Undo again before restarting. If it persists, ask for help."
+        fi
+        exit 0 ;;
+esac
 if [ "${1:-}" = --review ]; then
     id="${2:-}"
     export PRIME_ASKPASS_REASON="Prime needs your password to check the saved system and startup files."
     # One authorization for all read-only checks. Never elevate a user-owned checkout.
-    stamp="$("${SUDO[@]}" /usr/local/lib/prime-linux/prime-system-update verify-recovery "$id" 2>/dev/null)"
+    stamp="$("${SUDO[@]}" "$engine" review-recovery "$id" 2>/dev/null)"
     result=$?
     if [ "$result" = 1 ]; then
         echo "@bad Couldn’t get permission. Close this window and try again with your password."
         exit 0
     fi
+    if [ "$result" = 3 ] && [ "$stamp" = kernel-mismatch ] && [[ "$id" =~ ^[1-9][0-9]*$ ]]; then
+        echo "@bad Snapshot #$id has different Linux kernels. Restoring it could prevent this computer from starting."
+        echo "@note Keep your current system. Close this window and ask for help if you still need to undo the update."
+        exit 0
+    fi
+    mode="${stamp##* }"
+    stamp="${stamp% trial}"
     if [ "$result" != 0 ] || ! [[ "$id" =~ ^[1-9][0-9]*$ && "$stamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]]; then
         echo "@bad Couldn’t verify the saved system and startup files. Ask for help before restoring."
         exit 0
     fi
     echo "@ok Found snapshot #$id from $stamp."
+    if [ "$mode" = trial ]; then
+        echo "@note Back up recent files. The trial uses older system packages and keeps your home folder."
+        echo "@note Restart again to return. If the Linux kernel changed, this trial can’t become your default."
+        echo "@note Updates pause until you finish recovery in Settings → Updates → Undo."
+        action "Try once" --stage "$id"
+        exit 0
+    fi
     if ! command -v btrfs-assistant >/dev/null; then
         echo "@bad Btrfs Assistant is unavailable. Ask for help restoring this snapshot."
         exit 0

@@ -1,0 +1,9 @@
+M	layer/bin/prime-settings
+M	layer/bin/prime-snapshots
+M	layer/bin/prime-system-settings
+M	layer/default/hypr/prime.lua
+M	layer/system/updates/prime-recovery
+M	layer/system/updates/prime-system-update
+M	tests/check-recovery.py
+M	tests/check-touchpad.sh
+M	tests/check-update-ui.sh

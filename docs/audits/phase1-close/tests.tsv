@@ -90,3 +90,8 @@ phase2-gate	tests/check-settings-power.sh	24
 phase2-gate	tests/check-settings-keyboard.sh	30
 phase2-gate	tests/check-settings-accessibility.sh	21
 phase2-gate	tests/check-settings-bar.sh	25
+phase2-gate	tests/check-settings-mouse.sh	18
+phase2-gate	tests/check-settings-appearance.sh	31
+phase2-gate	tests/check-settings-security.sh	13
+phase2-gate	tests/check-settings-pages.sh	14
+phase2-gate	tests/check-settings-devices.sh	14

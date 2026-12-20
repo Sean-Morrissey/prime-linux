@@ -13,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'fusermount3 -uz "$tmp/run/doc" 2>/dev/null || fusermount -uz "$tmp/run/doc" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || { sleep 1; rm -rf "$tmp" 2>/dev/null; } || true' EXIT   # the document portal's mount can outlive the session
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" "$tmp/cups" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"
 # one camera (and its metadata node), and an app holding it open

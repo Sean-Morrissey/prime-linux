@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'fusermount3 -uz "$tmp/run/doc" 2>/dev/null || fusermount -uz "$tmp/run/doc" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || { sleep 1; rm -rf "$tmp" 2>/dev/null; } || true' EXIT   # the document portal's mount can outlive the session
 mkdir -p "$tmp/run" "$tmp/.config/hypr" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"   # the toolbox edits its own block in this file
 env -i PATH="$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
@@ -316,9 +316,9 @@ def audit(win):
     assert len(toasts) == 1 and "missing" in toasts[0], toasts
     assert after - before <= 1, f"the toolbox was asked {after - before} times"
     passed("a refused switch asks once, goes back off, and says why")
-    win.show("dock")
+    win.show("accessibility")             # a menu row that goes through the same toolbox
     settle(.2)
-    size = rows()["Show the dock"][0]
+    size = rows()["Pointer size"][0]
     was = size.get_selected()
     toasts.clear()
     size.set_selected(1 - was)

@@ -54,6 +54,15 @@ sunset/location scheduling.
 | D39 | 24-hour time | One setting, shown on both Date & Time and Top Bar; Reset on Top Bar leaves it (Date & Time's Reset owns it, and it also drives the lock screen) | One switch, one owner |
 | D40 | Usage meters | Processor, memory and graphics are off by default; when on they sit right after the status icons. Battery's switch only shows on a computer with a battery | Calm bar by default; the item was built but never placed |
 | D41 | A bar config of your own | With `~/.config/waybar/config.jsonc`, a clock format you wrote is left exactly as written (the page says so); the item switches still apply. The side bar isn't changed by this page | Never overwrite what someone wrote by hand |
+| D42 | Appearance applies at once | Mode, accent and wallpaper apply the moment they're picked, with Undo in the toast (one step back); the Preview / Apply studio is gone. Text size lives only in Accessibility | Mac behaviour; fewer steps; one owner per setting |
+| D43 | Mouse wheel vs touchpad scrolling | Two settings: "Natural scrolling" (the wheel) and "Natural touchpad scrolling". The old single setting still steers the wheel until the wheel has its own | Mice and touchpads usually want opposite directions |
+| D44 | Gestures | Described as configured (three fingers: workspaces / minimised; four: move / full screen), not configurable | Scope cut (first-10-users) |
+| D45 | Rules for one app | Matched by the app's desktop id or its StartupWMClass; or a window class typed in. Open (as the layout says / floating / side by side), centred, every workspace, a workspace, opacity | Covers the asks without exposing Hyprland rule syntax |
+| D46 | Reset Appearance | Back to Tide and Sapphire, dark, the standard style — Prime's own look, not just the toolbox keys | "Reset" should look like a fresh install |
+| D47 | Firewall switch and remote sign-in | Read from `prime-security state`, not report text. On = `prime-security apply` (Prime's protection, also enables ufw's service); off = `ufw disable`. firewalld in charge: a note, no switch. Remote sign-in is a choice — Off / From my home network (Any network only shows when it's already so, and can't be chosen); home network needs the firewall on | One source of truth; no way to open SSH to the internet from Settings |
+| D48 | Finding network printers | `prime-security discovery` (and `apply`): installs avahi + nss-mdns, adds `mdns_minimal [NOTFOUND=return]` before `resolve` in nsswitch.conf (the Arch wiki way) and starts Avahi. Settings › Printers offers Switch on when it's off. Not systemd-resolved's mDNS (it isn't running on CachyOS) | Without it a fresh install found no printers and couldn't add one it found |
+| D49 | Hardware names | Graphics, processor, computer and memory shown as sold ("NVIDIA GeForce RTX 4060", "Intel Core i7-13700K", "Lenovo ThinkPad T14 Gen 3", "32 GB"), not as lspci/cpuinfo/DMI spell them; a virtual machine says so | Mac-like About; the raw strings meant nothing to people |
+| D50 | Window title | The Settings window is titled with the page ("Bluetooth"), "Settings" at Home | The window switcher and Overview say where it is |
 
 ## Clean-up
 
@@ -69,6 +78,15 @@ sunset/location scheduling.
   where it is 3 pm, with animations off. Watch it.
 - **The Windows · macOS · Prime parity table** on the Keyboard page lists Prime's usual keys, not
   ones you changed. Fine for a "what's the default" table; revisit if people rely on it.
+- **Not live until a signed, approved update** (system copies under `/usr/local/lib/prime-linux/`):
+  `prime-security` `state`, `discovery` and the remote-sign-in-off fix (it stopped nothing where
+  openssh ships no `sshd.socket`); until then Settings' Switch on for printer finding and Remote
+  sign-in Off fail on installed machines with "Couldn't…". Plus prime-backup, prime-lid and
+  prime-locale-gen from earlier tasks.
+- **Existing installs have no avahi/nss-mdns** (this desktop and the ProBook included). The signed
+  update's `apply` sets it up; until then Printers › Look finds nothing on them.
+- **`tests/check-settings-bar.sh` flaked once** ("the preview doesn't tick") during a busy run; it
+  passed on rerun. Watch it.
 - **"Reset to defaults" button repeats its row title** on every page (shared helper). The button
   could just say "Reset". Cosmetic; do it in the visual premium pass.
 
@@ -163,3 +181,14 @@ The existing paired device stays untouched throughout.
 - [ ] Show seconds: the clock ticks; turn off Show the date and Show the weekday — just the time, centred. Put them back.
 - [ ] Turn off App icons and Sound: they leave the bar at once, nothing else moves oddly. Turn them back on.
 - [ ] Turn on Processor, memory and graphics use: the meters read sensibly on this machine. Off again (or keep, your call).
+
+### N. Task 16 pages on the real desktop (8 min)
+- [ ] `--page appearance`: Light, then Dark — the bar, menus, a window and Settings itself follow at once. Pick another accent: window borders and Settings' switches change. Undo in the toast puts it back.
+- [ ] Wallpaper › a different one, then Tide again; "Add a picture…" with a photo of your own (then back to Tide).
+- [ ] `--page mouse`: Pointer speed a little faster, Natural scrolling on — the wheel reverses at once. Put both back.
+- [ ] `--page dock`: Left, then Bottom; Large, then Medium — the dock moves and resizes each time.
+- [ ] `--page security`: the card is green, Firewall on, Remote sign-in reads what you expect (home network if you SSH in). Don't change anything here.
+- [ ] `--page printers`: Switch on "Finding printers" (needs the signed update, D48) then Look — your printer is found by name; Test page prints.
+- [ ] `--page camera`: your webcam listed; Test the microphone — you hear yourself back.
+- [ ] `--page about`: the card and the names read right for this computer (graphics, processor, memory).
+- [ ] Super+I opens Settings; Spotlight "bluetooth" ↵ lands on Bluetooth; the dock's Settings icon opens it.

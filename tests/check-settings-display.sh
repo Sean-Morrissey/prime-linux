@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'fusermount3 -uz "$tmp/run/doc" 2>/dev/null || fusermount -uz "$tmp/run/doc" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || { sleep 1; rm -rf "$tmp" 2>/dev/null; } || true' EXIT   # the document portal's mount can outlive the session
 mkdir -p "$tmp"/{bin,run,.config/hypr}
 
 # ── fake hyprctl: two screens, remembers what Settings applies ───────────────
@@ -341,6 +341,11 @@ def audit(win):
         import subprocess
         subprocess.run(["prime-settings", "--night-light-tick"], check=True, timeout=60)
 
+    if r["Night light starts"][0].get_selected() == hour:       # 20:00–20:59 the default already is this hour:
+        r["Night light starts"][0].set_selected((hour + 12) % 24)  # picking it again changes nothing
+        wait(lambda: int(saved().get("night_light_from", -1)) == (hour + 12) % 24, 20)
+        expand_all()
+        r = rows()
     r["Night light starts"][0].set_selected(hour)
     wait(lambda: int(saved().get("night_light_from", -1)) == hour, 20)
     expand_all()

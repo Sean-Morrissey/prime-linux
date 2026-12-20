@@ -519,7 +519,7 @@ def cpu_info() -> dict:
 
 
 def cpu_name(raw: str) -> str:
-    """The processor as it's sold: 'AMD Ryzen 5 7500X3D 6-Core Processor' → 'AMD Ryzen 5 7500X3D',
+    """The processor as it's sold: 'AMD Ryzen 7 7700 8-Core Processor' → 'AMD Ryzen 7 7700',
     'Intel(R) Core(TM) i7-1165G7 @ 2.80GHz' → 'Intel Core i7-1165G7'."""
     n = re.sub(r"\((R|TM|tm|r)\)", "", raw or "")
     n = re.sub(r"\s+@\s*[\d.]+\s*[GM]Hz", "", n)
@@ -534,7 +534,7 @@ def cpu_name(raw: str) -> str:
 
 def gpu_name(raw: str) -> str:
     """The card as it's sold, not as lspci spells it:
-    'Advanced Micro Devices, Inc. [AMD/ATI] Navi 44 [Radeon RX 9050 / 9060 XT]' → 'AMD Radeon RX 9050 / 9060 XT'."""
+    'Advanced Micro Devices, Inc. [AMD/ATI] Navi 32 [Radeon RX 7700 XT / 7800 XT]' → 'AMD Radeon RX 7700 XT / 7800 XT'."""
     t = (raw or "").strip()
     if re.search(r"virtio|vmware|qxl|bochs|cirrus|qemu|red hat|virtualbox|hyper-v", t, re.I):
         return "Virtual graphics"
@@ -563,7 +563,7 @@ NOT_A_NAME = re.compile(r"^(System Product Name|To Be Filled.*|Default string|O\
 
 
 def computer_name(dmi="/sys/devices/virtual/dmi/id") -> str:
-    """What the computer is called on its box: 'Lenovo ThinkPad T14 Gen 3', 'MSI PRO B850M-VC WIFI6E'."""
+    """What the computer is called on its box: 'Lenovo ThinkPad T14 Gen 3', 'ASUS ROG STRIX B650E-F GAMING WIFI'."""
     f = lambda n: read(os.path.join(dmi, n)).strip()
     vendor, product, version, board = f("sys_vendor"), f("product_name"), f("product_version"), f("board_name")
     if re.search(r"qemu|kvm|vmware|virtualbox|bochs|innotek|standard pc", f"{vendor} {product}", re.I):
@@ -4592,7 +4592,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         st = managed()
         g = group(page, "Mouse", "Changes are saved and can be undone (About & Help → Undo the last change)")
         slider(win, g, "Pointer speed", "Slower ← → faster", -1, 1, 0.05, float(st.get("mouse_speed", 0)),
-               lambda x: tb("mouse_speed", f"{x:.2f}"), fmt=lambda x: f"{x:+.2f}")
+               lambda x: tb("mouse_speed", f"{x:.2f}"), fmt=lambda x: "Usual" if abs(x) < .025 else f"{abs(x) * 100:.0f}% {'faster' if x > 0 else 'slower'}")
         switch(win, g, "Acceleration", "The pointer goes further when you move the mouse faster",
                st.get("mouse_acceleration", "off") == "on", lambda on: tb("mouse_acceleration", "on" if on else "off"))
         switch(win, g, "Left-handed", "Swap the left and right buttons",

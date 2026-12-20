@@ -136,6 +136,16 @@ jobs:
         run: bash tests/check-settings-accessibility.sh
       - name: Settings Top Bar (clock weekday, date, seconds, 24-hour; items hidden and shown in place; essentials stay; reset; bar not running)
         run: bash tests/check-settings-bar.sh
+      - name: Settings Mouse & Touchpad (speed, acceleration, left-handed, wheel and touchpad scrolling, tap, while typing, gestures, reset)
+        run: bash tests/check-settings-mouse.sh
+      - name: Settings Appearance (mode, accent, wallpaper applied at once with Undo; layout, style, fine-tune, effects, rules for one app, reset)
+        run: bash tests/check-settings-appearance.sh
+      - name: Settings Privacy & Security (status card, firewall and remote sign-in from prime-security state, password cancelled, firewalld, no firewall, helper missing)
+        run: bash tests/check-settings-security.sh
+      - name: Settings Home, About, Graphics, Processor, Gaming, AI Assistant and Dock (names as sold, every help tool, dock tiles to dock arguments)
+        run: bash tests/check-settings-pages.sh
+      - name: Settings Printers and Camera & Microphone (stand-in CUPS, printer finding, camera in use, microphone test, empty states)
+        run: bash tests/check-settings-devices.sh
       - name: Settings row text (apostrophes and ampersands show as written on every page)
         run: GSETTINGS_BACKEND=memory xvfb-run -a python3 tests/check-row-text.py
       - name: Welcome navigation

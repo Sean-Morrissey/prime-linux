@@ -1164,7 +1164,7 @@ def wifi_join(ssid: str, password: str = "", hidden: bool = False, job: dict | N
     leaves a saved one as it was, and the network the computer was on before is
     brought back."""
     job = {} if job is None else job
-    before = wifi_uuids()
+    created = ""      # only the profile this join made is ever removed again
     live = wifi_live()
     previous, device = live["name"], live["device"]
     saved = any(n == ssid for n, k, _a in nm_connections() if k == "wifi")
@@ -1176,6 +1176,10 @@ def wifi_join(ssid: str, password: str = "", hidden: bool = False, job: dict | N
                         *(["ifname", device] if device else []), *security)
         if not good:
             return "failed", why.splitlines()[-1][:120] if why else ""
+        # nmcli: "Connection 'Name' (<uuid>) successfully added." No uuid read back,
+        # nothing is deleted later: a spare profile is better than a lost one.
+        m = re.search(r"\(([0-9a-fA-F-]{36})\) successfully added", why or "")
+        created = m.group(1) if m else ""
     cmd = ["nmcli", "--wait", "45", "connection", "up", "id", ssid, *(["passwd-file", "/dev/stdin"] if password else [])]
     for attempt in (1, 2):
         watch = AuthWatch(device, limit=5 if saved else 2)
@@ -1202,8 +1206,8 @@ def wifi_join(ssid: str, password: str = "", hidden: bool = False, job: dict | N
         result = wifi_failure(rc, out)
     if rc == 200 or job.get("cancelled"):
         act("nmcli", "connection", "down", "id", ssid, timeout=15)
-    for uuid in wifi_uuids() - before:
-        act("nmcli", "connection", "delete", "uuid", uuid)
+    if created:
+        act("nmcli", "connection", "delete", "uuid", created)
     if previous and previous != ssid and wifi_live()["name"] != previous:
         act("nmcli", "--wait", "30", "connection", "up", "id", previous, timeout=40)
     return result

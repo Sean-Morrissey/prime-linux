@@ -76,6 +76,8 @@ elif args[:2] == ["radio", "wifi"]:
     save()
 elif args[:3] == ["connection", "show", "id"]:
     c = conn(args[3]); print(c["ssid"] if c else ""); sys.exit(0 if c else 10)
+elif args == ["connection", "show"] and fields == "UUID,TYPE" and st.get("blind"):
+    st["blind"] -= 1; save()                       # NetworkManager didn't answer this once
 elif args == ["connection", "show"]:
     for c in st["conns"]:
         t = c.get("type", "802-11-wireless")
@@ -97,9 +99,11 @@ elif args[:3] == ["device", "wifi", "connect"]:
     activate(c, pw)
 elif args[:2] == ["connection", "add"]:
     kv = dict(zip(args[2::2], args[3::2]))
-    st["conns"].append({"name": kv["con-name"], "ssid": kv["ssid"], "uuid": str(uuid.uuid4()),
+    new = str(uuid.uuid4())
+    st["conns"].append({"name": kv["con-name"], "ssid": kv["ssid"], "uuid": new,
                         "hidden": kv.get("802-11-wireless.hidden") == "yes", "autoconnect": kv.get("connection.autoconnect")})
     save()
+    print(f"Connection '{kv['con-name']}' ({new}) successfully added.")
 elif args[:3] == ["connection", "modify", "id"]:
     c = conn(args[3])
     if c is None:
@@ -299,6 +303,13 @@ def audit(win):
     assert s["active"] == "Example Home" and "Example Cafe" not in {c["name"] for c in s["conns"]}
     passed("wrong password: dialog stays open, no half-saved network, previous network still connected")
     capture(d, "wifi-wrong-password")
+    s = nmstate(); s["blind"] = 1; write(s)       # the list of saved networks fails once, then comes back
+    f["password"].set_text(WRONG)
+    f["join"].emit("clicked")
+    wait(lambda: "didn't accept" in f["status"].get_label() and f["join"].get_sensitive())
+    s = nmstate(); names = {c["name"] for c in s["conns"]}
+    assert {"Example Home", "Example Library"} <= names and "Example Cafe" not in names, names
+    passed("a failed join removes only the profile it made, even when NetworkManager was slow to answer")
     f["password"].set_text(SECRET)
     f["password"].emit("entry-activated")
     wait(lambda: not d.get_visible())

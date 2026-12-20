@@ -97,6 +97,20 @@ prepare_plugin_cache() {
   mkdir -m 700 -- "$base/$user" && chown -h "$uid:$gid" "$base/$user"
 }
 
+# same_copy <a> <b>: the same symlink, or the same bytes
+same_copy() {
+  if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+  else cmp -s "$1" "$2"; fi
+}
+# keep_copy <file> <saved>: copied to <saved>.prime-tmp, checked, then renamed into place
+keep_copy() {
+  local tmp="$2.prime-tmp"
+  mkdir -p "$(dirname "$2")" && chmod 700 "$SAVED" || return 1
+  rm -f "$tmp"
+  if cp -a "$1" "$tmp" && same_copy "$1" "$tmp" && mv -fT "$tmp" "$2"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
+
 install_all() {
   need_root
   local f src dst mode changed=0 prev=""
@@ -106,9 +120,14 @@ install_all() {
   for f in "${FILES[@]}"; do
     IFS='|' read -r src dst mode <<<"$f"
     # someone else's file in a place Prime now uses (a login theme called "prime", an
-    # administrator's sddm setting): keep it, once, before Prime's goes there
-    if { [ -e "$ROOT$dst" ] || [ -L "$ROOT$dst" ]; } && ! grep -qxF "$dst" <<<"$prev" && [ ! -e "$SAVED$dst" ]; then
-      mkdir -p "$(dirname "$SAVED$dst")" && chmod 700 "$SAVED" && cp -a "$ROOT$dst" "$SAVED$dst" \
+    # administrator's sddm setting): keep it, once, before Prime's goes there. The copy is
+    # made beside its place, checked, and only then given its name, so a copy cut short
+    # (a full disk, a stop) is never taken for the original. A kept copy that doesn't
+    # match a file Prime hasn't replaced yet is one of those: it's made again.
+    if { [ -e "$ROOT$dst" ] || [ -L "$ROOT$dst" ]; } && ! grep -qxF "$dst" <<<"$prev" \
+       && { ! { [ -e "$SAVED$dst" ] || [ -L "$SAVED$dst" ]; } \
+            || ! { same_copy "$SAVED$dst" "$ROOT$dst" || cmp -s "$LAYER/$src" "$ROOT$dst"; }; }; then
+      keep_copy "$ROOT$dst" "$SAVED$dst" \
         || { echo "could not keep a copy of $dst — nothing was replaced" >&2; rm -f "$MANIFEST.new"; return 1; }
     fi
     if ! cmp -s "$LAYER/$src" "$ROOT$dst"; then
@@ -217,10 +236,14 @@ uninstall_all() {
   local f
   if [ -r "$MANIFEST" ]; then while read -r f; do [ -n "$f" ] && rm -f "$ROOT$f"; done < "$MANIFEST"
   else for f in "${FILES[@]}"; do IFS='|' read -r _ f _ <<<"$f"; rm -f "$ROOT$f"; done; fi
+  local unrestored=0
   if [ -d "$SAVED" ]; then                                          # what was there before Prime, back in place
+    find "$SAVED" -name '*.prime-tmp' -delete 2>/dev/null            # a copy that never finished isn't one
     while IFS= read -r -d '' f; do
       f="${f#"$SAVED"}"
-      mkdir -p "$(dirname "$ROOT$f")" && cp -a "$SAVED$f" "$ROOT$f" || echo "could not put back $f (a copy is in $SAVED)" >&2
+      if ! { mkdir -p "$(dirname "$ROOT$f")" && cp -a "$SAVED$f" "$ROOT$f" && same_copy "$SAVED$f" "$ROOT$f"; }; then
+        echo "could not put back $f (a copy is in $SAVED)" >&2; unrestored=1
+      fi
     done < <(find "$SAVED" \( -type f -o -type l \) -print0)
   fi
   rmdir "$ROOT/usr/share/sddm/themes/prime" 2>/dev/null || true      # the login theme's folder, once empty
@@ -235,6 +258,10 @@ uninstall_all() {
   rmdir "$ROOT/var/lib/prime-linux" 2>/dev/null
   rmdir "$ROOT$LIB" "$ROOT/etc/prime" 2>/dev/null
   live && systemctl daemon-reload
+  if [ $unrestored = 1 ]; then
+    echo "Prime's system pieces are taken out, but not every file from before Prime could be put back — see above" >&2
+    return 1
+  fi
   say "Prime's system pieces removed (the firewall stays on — it is CachyOS's default too)"
 }
 

@@ -27,10 +27,13 @@ inst install --no-enable --no-security
 grep -q "someone's own theme" "$r/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/Main.qml"
 pass "installing again (an update) keeps the original copy, not Prime's or a later one"
 inst uninstall
-grep -q corporate "$r/etc/sddm.conf.d/prime-theme.conf" && [ "$(stat -c %a "$r/etc/sddm.conf.d/prime-theme.conf")" = 600 ]
+grep -q corporate "$r/etc/sddm.conf.d/prime-theme.conf"
+[ "$(stat -c %a "$r/etc/sddm.conf.d/prime-theme.conf")" = 600 ]
 grep -q "someone's own theme" "$r/usr/share/sddm/themes/prime/Main.qml"
-[ -e "$r/usr/share/sddm/themes/prime/their-extra.png" ] && [ -e "$r/usr/share/sddm/themes/prime/theme.conf" ]
-[ ! -e "$r/usr/share/sddm/themes/prime/background.jpg" ] && [ ! -e "$r/usr/local/lib/prime-linux/prime-security" ]
+[ -e "$r/usr/share/sddm/themes/prime/their-extra.png" ]
+[ -e "$r/usr/share/sddm/themes/prime/theme.conf" ]
+[ ! -e "$r/usr/share/sddm/themes/prime/background.jpg" ]
+[ ! -e "$r/usr/local/lib/prime-linux/prime-security" ]
 [ ! -e "$r/var/lib/prime-linux" ]
 pass "uninstall: their sddm setting and theme are back exactly (permissions too); Prime's files are gone"
 r2=$(mktemp -d); trap 'rm -rf "$r" "$r2"' EXIT
@@ -38,6 +41,35 @@ bash layer/system/install-system.sh install --no-enable --no-security --root "$r
 bash layer/system/install-system.sh install --no-enable --no-security --root "$r2" >/dev/null 2>&1
 [ ! -e "$r2/var/lib/prime-linux/saved" ]
 bash layer/system/install-system.sh uninstall --root "$r2" >/dev/null 2>&1
-[ ! -e "$r2/usr/share/sddm/themes/prime" ] && [ ! -e "$r2/etc/sddm.conf.d/prime-theme.conf" ] && [ ! -e "$r2/var/lib/prime-linux" ]
+[ ! -e "$r2/usr/share/sddm/themes/prime" ]
+[ ! -e "$r2/etc/sddm.conf.d/prime-theme.conf" ]
+[ ! -e "$r2/var/lib/prime-linux" ]
 pass "a machine that never had them: nothing kept, and uninstall leaves no login theme behind"
+
+# an earlier install stopped while keeping a copy (disk full): the truncated copy isn't trusted
+r3=$(mktemp -d); trap 'rm -rf "$r" "$r2" "$r3"' EXIT
+mkdir -p "$r3/etc/sddm.conf.d" "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d"
+printf '[Theme]\nCurrent=corporate\n' > "$r3/etc/sddm.conf.d/prime-theme.conf"
+printf '[The' > "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/prime-theme.conf"
+bash layer/system/install-system.sh install --no-enable --no-security --root "$r3" >/dev/null 2>&1
+cmp -s "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/prime-theme.conf" <(printf '[Theme]\nCurrent=corporate\n')
+ls "$r3/var/lib/prime-linux/saved/etc/sddm.conf.d/" | grep -qv prime-tmp
+bash layer/system/install-system.sh uninstall --root "$r3" >/dev/null 2>&1
+grep -q corporate "$r3/etc/sddm.conf.d/prime-theme.conf"
+pass "a copy cut short by an earlier stopped install is made again from the original, and uninstall puts that back"
+
+# putting a file back fails: uninstall says so and fails, and keeps the copy
+r4=$(mktemp -d); trap 'rm -rf "$r" "$r2" "$r3" "$r4"' EXIT
+mkdir -p "$r4/usr/share/sddm/themes/prime"
+echo "// theirs" > "$r4/usr/share/sddm/themes/prime/Main.qml"
+bash layer/system/install-system.sh install --no-enable --no-security --root "$r4" >/dev/null 2>&1
+rm -rf "$r4/usr/share/sddm/themes/prime"
+echo "not a folder" > "$r4/usr/share/sddm/themes/prime"         # where it goes back can't hold it
+if out=$(bash layer/system/install-system.sh uninstall --root "$r4" 2>&1); then
+  echo "uninstall succeeded although a file couldn't be put back: $out"; exit 1
+fi
+grep -q "could not put back" <<<"$out"
+! grep -q "removed" <<<"$out"
+grep -q theirs "$r4/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/Main.qml"
+pass "a file that can't be put back: uninstall fails with a message, and the kept copy stays"
 echo; echo "$n passed"; echo "ALL PASSED"

@@ -66,6 +66,8 @@ FILES=(
   "system/login/sddm-prime.conf|/etc/sddm.conf.d/prime-theme.conf|644"
 )
 MANIFEST="$ROOT/var/lib/prime-linux/system-files"
+# a file that was already there, and not Prime's, is kept here and put back by uninstall
+SAVED="$ROOT/var/lib/prime-linux/saved"
 live() { [ -z "$ROOT" ] && [ -d /run/systemd/system ]; }
 say() { printf '    %s\n' "$*"; }
 need_root() { [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || { echo "run this as root (sudo)" >&2; exit 4; }; }
@@ -97,11 +99,18 @@ prepare_plugin_cache() {
 
 install_all() {
   need_root
-  local f src dst mode changed=0
+  local f src dst mode changed=0 prev=""
   mkdir -p "$(dirname "$MANIFEST")"
+  [ -r "$MANIFEST" ] && prev="$(cat "$MANIFEST")"
   : > "$MANIFEST.new"
   for f in "${FILES[@]}"; do
     IFS='|' read -r src dst mode <<<"$f"
+    # someone else's file in a place Prime now uses (a login theme called "prime", an
+    # administrator's sddm setting): keep it, once, before Prime's goes there
+    if { [ -e "$ROOT$dst" ] || [ -L "$ROOT$dst" ]; } && ! grep -qxF "$dst" <<<"$prev" && [ ! -e "$SAVED$dst" ]; then
+      mkdir -p "$(dirname "$SAVED$dst")" && chmod 700 "$SAVED" && cp -a "$ROOT$dst" "$SAVED$dst" \
+        || { echo "could not keep a copy of $dst — nothing was replaced" >&2; rm -f "$MANIFEST.new"; return 1; }
+    fi
     if ! cmp -s "$LAYER/$src" "$ROOT$dst"; then
       if [ -n "$ROOT" ]; then
         install -D -m "$mode" "$LAYER/$src" "$ROOT$dst" || { echo "could not install $dst" >&2; return 1; }
@@ -208,9 +217,22 @@ uninstall_all() {
   local f
   if [ -r "$MANIFEST" ]; then while read -r f; do [ -n "$f" ] && rm -f "$ROOT$f"; done < "$MANIFEST"
   else for f in "${FILES[@]}"; do IFS='|' read -r _ f _ <<<"$f"; rm -f "$ROOT$f"; done; fi
+  if [ -d "$SAVED" ]; then                                          # what was there before Prime, back in place
+    while IFS= read -r -d '' f; do
+      f="${f#"$SAVED"}"
+      mkdir -p "$(dirname "$ROOT$f")" && cp -a "$SAVED$f" "$ROOT$f" || echo "could not put back $f (a copy is in $SAVED)" >&2
+    done < <(find "$SAVED" \( -type f -o -type l \) -print0)
+  fi
   rmdir "$ROOT/usr/share/sddm/themes/prime" 2>/dev/null || true      # the login theme's folder, once empty
   rm -f "$ROOT/etc/sysctl.d/90-prime-security.conf" "$ROOT/etc/systemd/system/timers.target.wants/prime-system-update.timer"
-  rm -rf "$ROOT/etc/prime/updates.conf" "$ROOT/var/lib/prime-linux"
+  rm -f "$ROOT/etc/prime/updates.conf"
+  find "$ROOT/var/lib/prime-linux" -mindepth 1 -maxdepth 1 ! -name saved -exec rm -rf {} + 2>/dev/null
+  # the kept copies go only once every one is back
+  if [ -d "$SAVED" ] && (cd "$SAVED" && find . \( -type f -o -type l \) -print0 | while IFS= read -r -d '' f; do
+         cmp -s "$f" "$ROOT/${f#./}" || exit 1; done); then
+    rm -rf "$SAVED"
+  fi
+  rmdir "$ROOT/var/lib/prime-linux" 2>/dev/null
   rmdir "$ROOT$LIB" "$ROOT/etc/prime" 2>/dev/null
   live && systemctl daemon-reload
   say "Prime's system pieces removed (the firewall stays on — it is CachyOS's default too)"

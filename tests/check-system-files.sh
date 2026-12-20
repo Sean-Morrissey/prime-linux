@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# install-system.sh and files that were there before Prime: a login theme called
+# "prime", an administrator's sddm setting. Installing keeps a copy of each (once),
+# uninstalling puts them back exactly; Prime's own files from an earlier install
+# aren't mistaken for someone else's. Under a --root folder: nothing here changes.
+#   bash tests/check-system-files.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+r=$(mktemp -d); trap 'rm -rf "$r"' EXIT
+n=0; pass() { n=$((n+1)); echo "  PASS  $1"; }
+inst() { bash layer/system/install-system.sh "$@" --root "$r" >/dev/null 2>&1; }
+mkdir -p "$r/etc/sddm.conf.d" "$r/usr/share/sddm/themes/prime"
+printf '[Theme]\nCurrent=corporate\n' > "$r/etc/sddm.conf.d/prime-theme.conf"
+echo "// someone's own theme" > "$r/usr/share/sddm/themes/prime/Main.qml"
+echo "extra" > "$r/usr/share/sddm/themes/prime/their-extra.png"
+cp layer/system/login/sddm-prime/theme.conf "$r/usr/share/sddm/themes/prime/theme.conf"   # identical, still theirs
+chmod 600 "$r/etc/sddm.conf.d/prime-theme.conf"
+inst install --no-enable --no-security
+cmp -s layer/system/login/sddm-prime.conf "$r/etc/sddm.conf.d/prime-theme.conf"
+cmp -s layer/system/login/sddm-prime/Main.qml "$r/usr/share/sddm/themes/prime/Main.qml"
+grep -q corporate "$r/var/lib/prime-linux/saved/etc/sddm.conf.d/prime-theme.conf"
+[ -e "$r/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/theme.conf" ]
+[ ! -e "$r/var/lib/prime-linux/saved/usr/local/lib/prime-linux/prime-security" ]
+pass "install: Prime's login theme goes in, and what was there before (even an identical file) is kept"
+echo "// changed again by someone" > "$r/usr/share/sddm/themes/prime/Main.qml"
+inst install --no-enable --no-security
+grep -q "someone's own theme" "$r/var/lib/prime-linux/saved/usr/share/sddm/themes/prime/Main.qml"
+pass "installing again (an update) keeps the original copy, not Prime's or a later one"
+inst uninstall
+grep -q corporate "$r/etc/sddm.conf.d/prime-theme.conf" && [ "$(stat -c %a "$r/etc/sddm.conf.d/prime-theme.conf")" = 600 ]
+grep -q "someone's own theme" "$r/usr/share/sddm/themes/prime/Main.qml"
+[ -e "$r/usr/share/sddm/themes/prime/their-extra.png" ] && [ -e "$r/usr/share/sddm/themes/prime/theme.conf" ]
+[ ! -e "$r/usr/share/sddm/themes/prime/background.jpg" ] && [ ! -e "$r/usr/local/lib/prime-linux/prime-security" ]
+[ ! -e "$r/var/lib/prime-linux" ]
+pass "uninstall: their sddm setting and theme are back exactly (permissions too); Prime's files are gone"
+r2=$(mktemp -d); trap 'rm -rf "$r" "$r2"' EXIT
+bash layer/system/install-system.sh install --no-enable --no-security --root "$r2" >/dev/null 2>&1
+bash layer/system/install-system.sh install --no-enable --no-security --root "$r2" >/dev/null 2>&1
+[ ! -e "$r2/var/lib/prime-linux/saved" ]
+bash layer/system/install-system.sh uninstall --root "$r2" >/dev/null 2>&1
+[ ! -e "$r2/usr/share/sddm/themes/prime" ] && [ ! -e "$r2/etc/sddm.conf.d/prime-theme.conf" ] && [ ! -e "$r2/var/lib/prime-linux" ]
+pass "a machine that never had them: nothing kept, and uninstall leaves no login theme behind"
+echo; echo "$n passed"; echo "ALL PASSED"

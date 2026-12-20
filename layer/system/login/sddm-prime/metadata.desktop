@@ -5,7 +5,6 @@ Author=Prime Linux
 License=MIT
 Type=sddm-theme
 Version=1.0
-Website=https://github.com/Sean-Morrissey/prime-linux
 MainScript=Main.qml
 ConfigFile=theme.conf
 QtVersion=6

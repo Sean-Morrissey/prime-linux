@@ -11,7 +11,7 @@ The clean desktop ran `v2026.12.1` at `39394c5`, CachyOS `7.3.9-2-cachyos`, syst
 | Deep sleep | Kernel entry 22:27:00, exit 22:27:31. Success and failure counters changed from 0/0 to 1/0. |
 | Wake source | The 45-second transient wake timer fired at 22:27:41, ten seconds after resume. The source of wake is unknown. The timer ended and no RTC alarm remained. |
 | Display and session | Same Hyprland process before and after, display powered at 1920×1080 and 60 Hz, bar and dock active. Lock enforcement was not independently captured. No personal desktop images collected. |
-| GPU | Radeon RX 9060 XT completed a two-second offscreen glmark2 rendering check. AMD logged MODE1 resets. The filtered kernel log showed no error-priority GPU or network driver events. |
+| GPU | The desktop's graphics card completed a two-second offscreen glmark2 rendering check. AMD logged MODE1 resets. The filtered kernel log showed no error-priority GPU or network driver events. |
 | Network | NetworkManager transitioned from limited to global connectivity at 22:27:38, seven seconds after resume. Ethernet was in use. The MT7922 Wi-Fi radio stayed enabled and disconnected. Cached scan results do not establish reconnection. |
 
 ## Rollback and forward update
@@ -95,7 +95,7 @@ docs/audits/phase1-recovery/resumed2.png
 docs/audits/phase1-recovery/staged.png
 ```
 
-[SHA-256 checksums](SHA256SUMS) cover all nine guest captures. The workstation AI log is separate in `/home/sean/Prime-Workspace.md`. Ignored VM fixtures and logs are excluded from the repository.
+[SHA-256 checksums](SHA256SUMS) cover all nine guest captures. The workstation AI log is separate in `~/Prime-Workspace.md`. Ignored VM fixtures and logs are excluded from the repository.
 
 ## Next gate
 

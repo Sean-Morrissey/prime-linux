@@ -109,7 +109,7 @@ Verified read-only baseline 277, a separate rc.2 bundle with a complete history,
 | nvtop | 3.4.0-1.1 | 4.0.0-1.1 |
 | python-filelock | 4.2.9-1 | 4.2.10-1 |
 
-Sean followed the dock, Settings search and Undo route to [review 278](rc3-desktop-review.png), then confirmed Try once. Verified a separate trial root and snapshot store, matching recovery receipt, update hold, matching images and one-shot EFI selection. The initial effective default reflected the one-time override. The persistent loader default is linux-cachyos.conf with no persistent EFI override.
+Sean followed the dock, Settings search and Undo route to review 278 (screenshot withdrawn: it was a capture of the real desktop), then confirmed Try once. Verified a separate trial root and snapshot store, matching recovery receipt, update hold, matching images and one-shot EFI selection. The initial effective default reflected the one-time override. The persistent loader default is linux-cachyos.conf with no persistent EFI override.
 
 At 17:17:38 Detroit time a new boot selected the separate trial root and its own snapshot store. Secure Boot remained enabled. All three packages matched the older column, the database passed, and the shared home still ran signed rc.3. The recovery hold blocked automatic updates. Verified full connectivity, a live 1920 × 1080 display, title bars, dock and top bar, with no nonempty Hyprland configuration errors. Sean confirmed normal files, desktop and the Keep option. The original startup files still matched the archive. The one-time selection was consumed, the original system was again the default, and Btrfs reported zero device errors.
 

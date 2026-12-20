@@ -48,7 +48,7 @@ tests/vm/split-virtio.sh ./virgl-probe software --hold
 
 ## Verification and release boundary
 
-Six [new local checks](../../../tests/check-virgl.sh) and 17 existing wake checks passed. Syntax checks covered 255 files. The 15 image hashes verified. All test VMs are off. Ignored test disks, logs, compiled probes and console fixtures remain in `tests/vm/.work/gltrial` and `tests/vm/.work/gldual`. The workstation log is in `/home/sean/Prime-Workspace.md`.
+Six [new local checks](../../../tests/check-virgl.sh) and 17 existing wake checks passed. Syntax checks covered 255 files. The 15 image hashes verified. All test VMs are off. Ignored test disks, logs, compiled probes and console fixtures remain in `tests/vm/.work/gltrial` and `tests/vm/.work/gldual`. The workstation log is in `~/Prime-Workspace.md`.
 
 The VM profile keeps the desktop on 2D from login. A genuine live switch would require recovery in the owner of the accelerated graphics context and proof that existing application windows and the lock remain usable. The probe only owns its own context. Keep the accelerated desktop gate closed.
 

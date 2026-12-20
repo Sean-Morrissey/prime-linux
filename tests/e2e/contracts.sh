@@ -23,7 +23,7 @@ set -u
 
 # ── paths ────────────────────────────────────────────────────────────────────
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOME_DIR="${HOME:-/home/sean}"
+HOME_DIR="$HOME"
 LAYER="$HOME_DIR/.local/share/prime-linux/layer"
 REPO_LAYER="$(cd "$SELF/../../layer" 2>/dev/null && pwd || echo "$LAYER")"
 # Inside the VM, install.sh has installed HEAD into $LAYER, so test $LAYER strictly.

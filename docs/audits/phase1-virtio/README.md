@@ -44,7 +44,7 @@ The new install used the local candidate on a cached base. The preceding upgrade
 
 ## Exact paths since 783954a
 
-The workstation log is separate at `/home/sean/Prime-Workspace.md`. Ignored guest fixtures remain in `tests/vm/.work/retest` and `tests/vm/.work/wake-clean`. [Checksums](SHA256SUMS) cover all 19 captures.
+The workstation log is separate at `~/Prime-Workspace.md`. Ignored guest fixtures remain in `tests/vm/.work/retest` and `tests/vm/.work/wake-clean`. [Checksums](SHA256SUMS) cover all 19 captures.
 
 ```text
 layer/bin/prime-wake

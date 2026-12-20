@@ -210,19 +210,19 @@ def audit(win):
     passed("Printing now: a waiting job by printer and number; Cancel cancels it and the queue reads empty")
     press("Hallway Inkjet", "Remove", groups()["Your printers"])
     assert launched[-1] == ["prime-printer", "remove", "Hallway_Inkjet"], launched[-1]
-    press("Look for printers", "Look")
+    press("Find printers", "Find")
     wait(lambda: "Studio Photo Printer" in rows(groups()["Printers on your network"]), 15)
     assert "Hallway Inkjet" not in rows(groups()["Printers on your network"]), "an added printer offered again"
     assert sub("Studio Photo Printer") == "Studio%20Photo%20Printer._ipp._tcp.local"
     press("Studio Photo Printer", "Add")
     assert launched[-1] == ["prime-printer", "add", "Studio_Photo_Printer", "ipp://Studio%20Photo%20Printer._ipp._tcp.local/"], launched[-1]
-    passed("Look for printers: a new network printer offered (one already added isn't); Add and Remove go to "
+    passed("Find printers: a new network printer offered (one already added isn't); Add and Remove go to "
            "prime-printer, which asks for the password in its own window")
     capture(win, "printers-found")
     (cups / "printers").write_text(""); (cups / "default").write_text(""); (cups / "nearby").write_text("")
     show("printers")
     assert "No printers yet" in rows()
-    press("Look for printers", "Look")
+    press("Find printers", "Find")
     wait(lambda: "None found" in rows(), 15)
     assert "same Wi-Fi" in sub("None found")
     passed("no printers, none found: says so, and what to check")

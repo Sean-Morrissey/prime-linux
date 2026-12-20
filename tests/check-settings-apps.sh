@@ -290,8 +290,10 @@ def audit(win):
     r = rows()
     row = r["Email"][0]
     assert isinstance(row, Adw.ActionRow) and not isinstance(row, Adw.ComboRow), type(row)
-    assert "No app" in html.unescape(row.get_subtitle())
-    passed("with no mail app left, the row says so and offers no dead menu")
+    assert "None installed" in html.unescape(row.get_subtitle())
+    find = next(w for w in walk(row) if isinstance(w, Gtk.Button))
+    assert find.get_label() == "Find an email app", find.get_label()
+    passed("with no mail app left, the row says so, offers no dead menu, and Find an email app opens the App Store")
 
     for query, title in (("default browser", "Web browser"), ("startup apps", "Add an app"),
                          ("pdf viewer", "PDFs")):

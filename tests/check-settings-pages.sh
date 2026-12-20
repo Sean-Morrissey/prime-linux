@@ -209,10 +209,10 @@ def audit(win):
     pick("Power mode", "Performance")
     settle(.3)
     assert (home / "power").read_text().strip() == "performance"
-    button("What's using it").emit("clicked")
+    button("Apps using the processor").emit("clicked")
     assert launched[-1] == ["prime-activity"]
     passed("Processor: its sold name, threads, how busy; Power mode saved through prime-power-profile; "
-           "'What's using it' opens Activity")
+           "'Apps using the processor' opens Activity")
 
     # ── Gaming ──────────────────────────────────────────────────────────────
     show("gaming")

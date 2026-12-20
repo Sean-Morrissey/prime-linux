@@ -135,7 +135,7 @@ def audit(win):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(4)
     toasts.clear()
-    press("Look for printers", "Look")
+    press("Find printers", "Find")
     step("Look: the network printer is found by the name it announces",
          lambda: wait(lambda: "Example Office Printer" in rows(), 60))
     capture(win, "printers-vm-found")

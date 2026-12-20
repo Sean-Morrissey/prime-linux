@@ -3509,7 +3509,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             info(g, "Main screen", f"{main_name} — the bar, dock and new windows open here")
         if has("nwg-displays"):
             opener(g, "Advanced screen arrangement",
-                   "Drag screens into any position, in a more technical tool",
+                   "Drag screens into any position, in the advanced display tool",
                    ["nwg-displays"], "Open")
         g2 = group(page, "Comfort")
         if has("brightnessctl") and sh("brightnessctl", "-m", "-c", "backlight", "info"):
@@ -5241,7 +5241,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if cur:
             choice(win, g2, "Power mode", "Performance runs the processor fastest", POWER, cur,
                    lambda p: done(ok("prime-power-profile", p), "Power mode changed"))
-        opener(g2, "What's using it", "Every app, busiest first — quit a stuck one (Ctrl+Shift+Esc)", ["prime-activity"])
+        opener(g2, "Apps using the processor", "Every app, busiest first — quit a stuck one (Ctrl+Shift+Esc)", ["prime-activity"])
         return page
 
     def p_graphics(win):
@@ -5614,7 +5614,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         g = group(page, "Getting apps")
         opener(g, "App Store", "Install apps with a click", ["gnome-software"])
         opener(g, "Packs and add-ons", "Gaming, coding, creating, studying, the AI assistant", ["prime-addon", "pick"], "Choose")
-        opener(g, "Make a website into an app", "WhatsApp, YouTube, Gmail… in their own windows", ["prime-webapp"], "Make")
+        opener(g, "Make a website into an app", "WhatsApp, YouTube, Gmail… in their own windows", ["prime-webapp"], "Create…")
 
         g2 = group(page, "Default apps", "What opens each kind of thing")
         for label, mimes in DEFAULT_KINDS:
@@ -5971,7 +5971,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return True, ""
             threading.Thread(target=work, daemon=True).start()
             win.toast("Looking for printers…")
-        buttons_row(gn, "Look for printers", "Takes a few seconds", [("Look", look, "")])
+        buttons_row(gn, "Find printers", "On your network — takes a few seconds", [("Find", look, "")])
 
         jobs = print_jobs()
         gq = group(page, "Printing now", "What is waiting to print")
@@ -6882,7 +6882,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             exp.add_row(rr)
             g2.add(exp)
         if not others:
-            info(g2, "Nobody else yet", "Add someone so they get their own sign-in")
+            info(g2, "No other accounts", "Add someone so they get their own sign-in")
         # A standard account can still do all of this: polkit asks for an
         # administrator's password, the way the lock in macOS does.
         ar = Adw.ActionRow(title="Add someone",
@@ -7129,7 +7129,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         info(g, "Computer name", GLib.get_host_name(), "network-workgroup-symbolic")
         g2 = group(page, "Help")
         opener(g2, "Check and fix the desktop", "Repairs what it safely can (Super+H)", ["prime-doctor"], "Check")
-        opener(g2, "Get help", "A report to send to whoever helps you — no passwords, no files", ["prime-help"], "Make")
+        opener(g2, "Get help", "A report to send to whoever helps you — no passwords, no files", ["prime-help"], "Create…")
         opener(g2, "Restore desktop settings", "Back to a copy saved before an update", ["prime-desktop-backup", "restore"], "Restore")
         r = Adw.ActionRow(title="Undo the last change made here", subtitle="Mouse, keyboard, look and the other saved settings")
         b = Gtk.Button(label="Undo", valign=Gtk.Align.CENTER)

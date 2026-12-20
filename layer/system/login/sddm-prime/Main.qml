@@ -207,17 +207,22 @@ Rectangle {
                 border.color: field.activeFocus ? root.accent : Qt.rgba(1, 1, 1, 0.14)
             }
         }
-        Field {
-            id: username
-            objectName: "username"
-            visible: root.manual
+        Row {             // lined up with the password field, which has the arrow beside it
             anchors.horizontalCenter: parent.horizontalCenter
-            placeholderText: "Username"
-            Accessible.name: "Username"
-            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-            Keys.onReturnPressed: password.forceActiveFocus()
-            Keys.onEnterPressed: password.forceActiveFocus()
-            onTextChanged: root.failed = ""
+            spacing: 8
+            visible: root.manual
+            Field {
+                id: username
+                objectName: "username"
+                visible: root.manual
+                placeholderText: "Username"
+                Accessible.name: "Username"
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Keys.onReturnPressed: password.forceActiveFocus()
+                Keys.onEnterPressed: password.forceActiveFocus()
+                onTextChanged: root.failed = ""
+            }
+            Item { width: 40; height: 40 }
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter

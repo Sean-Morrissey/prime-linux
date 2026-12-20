@@ -184,13 +184,14 @@ def remove_tree(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
-def flush(drive):
+def flush(drive) -> bool:
     """Make what was written reach the drive itself (syncfs). Until then a finished
-    backup can sit in memory, and pulling the stick out loses it."""
+    backup can sit in memory, and pulling the stick out loses it. False when the
+    drive reports an error or doesn't finish: then the backup isn't known to be there."""
     try:
-        subprocess.run(["sync", "-f", drive], capture_output=True, timeout=900)
+        return subprocess.run(["sync", "-f", drive], capture_output=True, timeout=900).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        return False
 
 
 def state(**kw):
@@ -230,8 +231,12 @@ def run_backup(drive, conf):
     if f.startswith(HOME.rstrip("/") + "/"):
         ex += ["--exclude", "/" + os.path.relpath(drive, HOME) + "/"]
     if single:
+        # One copy, so it is brought up to date in place, but never half-way: changed
+        # files wait in rsync's hidden folders until everything has copied, and
+        # nothing is deleted until then either. A Stop before that leaves it as it was.
         target = os.path.join(f, "Latest")
-        cmd = ["rsync", "-rt", "--modify-window=2", "--no-links", "--delete", "--delete-excluded"] + ex
+        cmd = ["rsync", "-rt", "--modify-window=2", "--no-links", "--delay-updates",
+               "--delete-after", "--delete-excluded"] + ex
     else:
         target = work
         prev = backups(drive)
@@ -252,6 +257,9 @@ def run_backup(drive, conf):
     def drop_work():
         if not single and os.path.exists(work):
             remove_tree(work)
+        if single and os.path.isdir(target):       # copies that never got moved into place
+            subprocess.run(["find", target, "-depth", "-type", "d", "-name", ".~tmp~", "-exec", "rm", "-rf", "{}", "+"],
+                           capture_output=True)
     while True:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         for line in proc.stdout:
@@ -277,14 +285,26 @@ def run_backup(drive, conf):
         drop_work()
         return "failed", "The backup didn't finish: " + (err.strip().splitlines() or ["rsync failed"])[-1][:160]
     signal.signal(signal.SIGTERM, signal.SIG_IGN)  # finishing now; a late Stop changes nothing
+    state(finishing=True)
+    bad_drive = ("failed", "The drive reported an error while saving, so this backup can't be trusted. "
+                           "The earlier backups weren't changed — try again, or use another drive")
     if not single:
+        if not flush(drive):                       # the copy must be on the drive before it counts as a backup
+            if not os.path.isdir(f):
+                return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
+            drop_work()
+            return bad_drive
         name = dt.datetime.now().strftime(STAMP)
         os.rename(work, os.path.join(f, name))
         for name_, _w, p in thin(backups(drive)):
             remove_tree(p)
     else:
         os.utime(target)
-    flush(drive)                                   # "done" means it is on the drive
+    if not flush(drive):                           # "done" means it is on the drive
+        if not os.path.isdir(f):
+            return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
+        return bad_drive if not single else (
+            "failed", "The drive reported an error while saving. Try again, or use another drive")
     if not os.path.isdir(f):
         return "unplugged", "The drive was unplugged before the backup was saved — plug it back in to finish"
     return "ok", "Backed up"
@@ -307,13 +327,18 @@ def cmd_now(auto=False):
     except OSError:
         say({"ok": False, "result": "busy", "message": "A backup is already running"})
         return 4
-    state(running=os.getpid(), started=time.time(), percent=0, result="", message="")
+    old = load(STATE, {})
+    if old.get("drive", conf["id"]) != conf["id"]:  # history belongs to the drive it was made on
+        state(drive=conf["id"], last=0, result="", message="")
+    elif "drive" not in old:                       # from before drives were told apart: it was this one
+        state(drive=conf["id"])
+    state(running=os.getpid(), started=time.time(), percent=0, result="", message="", finishing=False)
     try:
         result, message = run_backup(drive, conf)
     except OSError as e:
         result, message = ("unplugged", "The drive was unplugged. The backups on it are untouched") \
             if not os.path.isdir(drive) else ("failed", f"The backup didn't finish: {e.strerror}")
-    state(running=0, result=result, message=message, finished=time.time(),
+    state(running=0, finishing=False, result=result, message=message, finished=time.time(),
           **({"last": time.time()} if result == "ok" else {}))
     say({"ok": result == "ok", "result": result, "message": message})
     return 0 if result == "ok" else 1
@@ -322,6 +347,8 @@ def cmd_now(auto=False):
 def cmd_status():
     conf, drive = destination()
     s = load(STATE, {})
+    if s.get("drive", conf.get("id")) != conf.get("id"):   # another drive's history says nothing about this one
+        s = {k: v for k, v in s.items() if k in ("running", "percent", "started")}
     items = backups(drive) if drive else []
     say({"chosen": bool(conf.get("id")), "label": conf.get("label", ""), "connected": bool(drive),
          "path": drive or "", "auto": bool(conf.get("auto", True)), "versions": conf.get("versions", True),
@@ -360,6 +387,8 @@ def main(argv):
             say({"ok": False, "message": f"Couldn't set up {d['label']}: {e.strerror}"})
             return 1
         conf = load(CONF, {})
+        if conf.get("id") != ident and not running_pid():
+            state(drive=ident, last=0, result="", message="", finished=0)
         conf.update(id=ident, label=d["label"], versions=d["versions"], auto=conf.get("auto", True))
         save(CONF, conf)
         say({"ok": True, "message": f"Backing up to {d['label']}", "versions": d["versions"]})
@@ -381,7 +410,8 @@ def main(argv):
         return cmd_now()
     if cmd == "auto":
         conf, drive = destination()
-        last = load(STATE, {}).get("last") or 0
+        s = load(STATE, {})
+        last = (s.get("last") or 0) if s.get("drive", conf.get("id")) == conf.get("id") else 0
         if not (conf.get("id") and conf.get("auto", True) and drive) or time.time() - last < HOUR - 60:
             return 0
         return cmd_now(auto=True)
@@ -395,6 +425,11 @@ def main(argv):
             if not running_pid():
                 break
             time.sleep(.1)
+        if running_pid():
+            say({"ok": False, "message": "It's saving the last of this backup to the drive and will finish in a moment. "
+                                         "Don't unplug the drive yet"
+                 if load(STATE, {}).get("finishing") else "The backup didn't stop. Don't unplug the drive yet"})
+            return 1
         say({"ok": True, "message": "Stopped"})
         return 0
     if cmd == "list":

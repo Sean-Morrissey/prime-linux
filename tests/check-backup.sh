@@ -23,6 +23,11 @@ slow = root / "bin"
 slow.mkdir()
 (slow / "rsync").write_text('#!/bin/sh\nexec /usr/bin/rsync --bwlimit=3000 "$@"\n')
 (slow / "rsync").chmod(0o755)
+(slow / "findmnt").write_text('#!/bin/sh\nfor a; do last="$a"; done\n'
+                              'case "$last" in *"/Stick"*) echo exfat ;; *) exec /usr/bin/findmnt "$@" ;; esac\n')
+(slow / "sync").write_text('#!/bin/sh\n[ -e "$HOME/../sync-fails" ] && { echo "sync: I/O error" >&2; exit 1; }\nexec /usr/bin/sync "$@"\n')
+for t in ("findmnt", "sync"):
+    (slow / t).chmod(0o755)
 env = dict(os.environ, HOME=str(home), USER="tester", PRIME_BACKUP_MEDIA=str(media),
            PATH=f"{slow}:{os.environ['PATH']}")
 count = 0
@@ -147,7 +152,12 @@ assert "full" in out["message"] and "untouched" in out["message"]
 
 # ── an unplugged drive ────────────────────────────────────────────────────
 mount("--bind", str(disk2), str(media / "Disk2"))
+rc, st = pb("status", check_rc=0)
+assert st["last"], st
 pb("choose", str(media / "Disk2"), check_rc=0)
+rc, st = pb("status", check_rc=0)
+assert st["last"] is None and st["result"] == "" and st["count"] == 0, st
+passed("choosing another drive: USB's last backup isn't shown as this one's, it has none yet")
 pb("now", check_rc=0)
 kept = complete("Disk2")
 bulk.mkdir()
@@ -208,6 +218,54 @@ assert len(days) == len(set(days))
 weeks = [i[1].isocalendar()[:2] for i in kept_ if now - i[1] > dt.timedelta(days=31)]
 assert len(weeks) == len(set(weeks)) and "0h" not in gone
 passed("old backups thin out like a Mac's: all from the last day, one a day for a month, one a week after")
+
+# ── the drive reports an error while saving ───────────────────────────────
+n = len(complete("Disk2"))
+last = json.loads(state.read_text()).get("last")
+(root / "sync-fails").touch()
+(home / "Documents/new.txt").write_text("new")
+time.sleep(1.1)
+rc, out = pb("now")
+(root / "sync-fails").unlink()
+assert rc == 1 and out["result"] == "failed" and "error while saving" in out["message"], out
+assert len(complete("Disk2")) == n and not (backups_dir("Disk2") / ".in-progress").exists()
+assert json.loads(state.read_text()).get("last") == last
+passed("the drive reports an error while saving: not called backed up, no new backup counted, last time unchanged")
+
+# ── a FAT/exFAT stick keeps one copy; Stop leaves it exactly as it was ────
+stick = media / "Stick"
+stick.mkdir()
+mount("-t", "tmpfs", "-o", "size=40m", "tmpfs", str(stick))
+pb("set-auto", "on", check_rc=0)
+pb("choose", str(stick), check_rc=0)
+pb("now", check_rc=0)
+latest = backups_dir("Stick") / "Latest"
+assert (latest / "Documents/letter.txt").exists() and (latest / "Documents/new.txt").exists()
+def tree(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+was = tree(latest)
+(home / "Documents/new.txt").unlink()                      # deleted on the computer…
+(home / "Documents/letter.txt").write_text("Dear Sam,\nversion three\n")   # …and changed
+bulk.mkdir(exist_ok=True)
+for i in range(3000):
+    (bulk / f"g{i:05}.txt").write_text("z" * 2000)
+time.sleep(1.1)
+p = subprocess.Popen([tool, "now"], env=env, stdout=subprocess.PIPE, text=True)
+for _ in range(400):
+    if any(latest.rglob(".~tmp~")):
+        break
+    time.sleep(.01)
+rc, out = pb("stop")
+res = json.loads(p.communicate(timeout=60)[0])
+assert res["result"] == "cancelled", res
+assert tree(latest) == was and not any(latest.rglob(".~tmp~"))
+passed("exFAT single copy: Stop mid-backup leaves it exactly as it was — the deleted file and the old letter still there")
+shutil.rmtree(bulk)
+pb("now", check_rc=0)
+assert not (latest / "Documents/new.txt").exists() and "version three" in (latest / "Documents/letter.txt").read_text()
+passed("exFAT single copy: a finished backup brings it up to date")
+subprocess.run(["umount", str(stick)], check=True)
+pb("choose", str(media / "Disk2"), check_rc=0)
 
 rc, out = pb("forget", check_rc=0)
 rc, st = pb("status", check_rc=0)

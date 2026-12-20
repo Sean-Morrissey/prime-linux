@@ -81,3 +81,5 @@ Sean's `/cost` for this fix-round session: **$13.60** (Opus 5.5 $13.60, Haiku 4.
 Sean's `/cost` after the rc.8 VM gate, the laptop and desktop upgrades, and the D59 fix and rc.9 rollout: **$23.10** for the whole session (Opus 5.5 $23.09, Haiku 4.5 under $0.01; wall clock 9 h 15 m, API 50 m 39 s). That is $9.50 since the $13.60 recorded above, for a running total of **$208.41**. Sean's decision: Fable 5.2 is the only auditor, with no Codex.
 
 Sean's `/cost` after the Fable audits, rc.10 and rc.11 fix rounds, the rc.10 rollout and the final v2026.12.2 signing: **$49.83** for the whole session (Opus 5.5 $42.18, Fable 5.2 $7.65, Haiku 4.5 under $0.01). That is **$26.73** since the last note, bringing the running total to **$235.14**.
+
+Sean's `/cost` during the PR #22 check fixes: **$59.14** for the whole session (Opus 5.5 $51.49, Fable 5.2 $7.65, Haiku 4.5 under $0.01). That is **$9.31** since the last note, bringing the running total to **$244.45**. AWS credit remaining before this round, per Sean: $597.71.

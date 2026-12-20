@@ -311,6 +311,10 @@ def apply_answers(a, log=print, interactive=True):
             rows.append((f"{p.title()} pack", f"run: prime-addon enable {p}", False))
     for p in later:
         rows.append((f"{p.title()} pack", "Coming soon", "later", "Prime remembers you picked it"))
+    # a pick that installs nothing is still shown, so it doesn't look ignored
+    for u, p, title, *_ in USES:
+        if u in a.get("uses", []) and not p:
+            rows.append((title, "Saved", True, "Settings › Apps can add a browser and email app"))
     os.makedirs(CFG, exist_ok=True)
     with open(MARKER, "w") as f:
         f.write(_dt.datetime.now().isoformat(timespec="seconds") + "\n")
@@ -604,7 +608,7 @@ def gui(screenshots=None):
 
         # ── 3 uses
         def p_uses(self):
-            grp = Adw.PreferencesGroup(description="Pick as many as you like. Each pack adds its apps and shortcuts — "
+            grp = Adw.PreferencesGroup(description="Pick as many as you like. Most of these add apps and shortcuts — "
                                                    "you can change this later in Settings → Apps → Packs and add-ons.")
             self.use_checks = {}
             for uid, pack, title, sub, icon in USES:

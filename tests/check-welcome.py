@@ -40,7 +40,14 @@ def exercise(app, argv):
     # V2: Everyday use saves a preference; it doesn't claim to install anything
     uses = labels(win.stack.get_child_by_name("uses"))
     assert "Saves your preference" in uses and "browser and email" in uses and "Prime adds the right apps" not in uses, uses
-    print("  PASS  V2: Everyday use says it saves a preference, and where to add a browser and email app")
+    assert "Each pack adds" not in uses and "Most of these add" in uses, uses
+    real_apply = g["apply_answers"]
+    with patch.dict(real_apply.__globals__, subprocess=Mock(), settings=lambda *a, **k: (True, "")):
+        got = real_apply({"name": "Sam", "uses": ["everyday"]}, interactive=False)
+    every = [r for r in got if r[0] == "Everyday use"]
+    assert every and every[0][2] is True and "Saved" in every[0][1] and "browser" in " ".join(every[0][1:2] + every[0][3:]), got
+    print("  PASS  V2: Everyday use says it saves a preference, where to add a browser and email app, "
+          "and the summary shows it was saved")
     # V4: encryption, said without promises, one way forward
     for laptop in ("yes", "no"):
         with patch.dict(os.environ, PRIME_FAKE_LAPTOP=laptop):

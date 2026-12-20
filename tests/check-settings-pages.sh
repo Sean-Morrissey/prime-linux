@@ -34,9 +34,10 @@ stub lspci 'cat <<L
 	Kernel driver in use: nvidia
 L'
 git -C "$PWD" describe --tags --always > "$tmp/version"
+mkdir -p "$tmp/.config/prime"; printf 'name: "Alex Example"\n' > "$tmp/.config/prime/identity.yaml"
 
 env -i PATH="$tmp/bin:$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
-    GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 TZ=UTC \
+    PRIME_ACCOUNTS_BUS=session GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 TZ=UTC \
     timeout 240 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1400x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
 import warnings; warnings.filterwarnings("ignore", category=DeprecationWarning)
 import faulthandler, html, json, os, runpy, sys, time, traceback
@@ -142,6 +143,21 @@ def audit(win):
     def show(pid):
         win.show(pid)
         settle(.4)
+
+    # ── Home ────────────────────────────────────────────────────────────────
+    show("home")
+    you = next(w for w in walk(page()) if isinstance(w, Gtk.Button) and w.has_css_class("settings-home-you"))
+    texts = [w.get_label() for w in walk(you) if isinstance(w, Gtk.Label)]
+    assert texts == ["AE", "Alex Example", "Your account, password and sign-in · Example Studio PC"], texts   # initials, name, line
+    assert next(w for w in walk(you) if isinstance(w, Adw.Avatar)).get_text() == "Alex Example"
+    capture(win, "home")
+    you.emit("clicked")
+    settle(.4)
+    assert win.list.get_selected_row().pid == "accounts" and win.get_title() == "Users & Accounts"
+    show("home")
+    assert win.get_title() == "Settings"
+    passed("Home: your card first (the name from Welcome, initials, this computer); it opens Users & Accounts; "
+           "the window title names the page")
 
     # ── About ───────────────────────────────────────────────────────────────
     show("about")

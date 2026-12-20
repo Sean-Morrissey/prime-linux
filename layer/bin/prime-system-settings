@@ -1524,7 +1524,7 @@ ROW_TARGETS = {
     "dock": {"Hide the dock until you need it": ("taskbar", "autohide", "show the dock"), "Position on screen": ("dock position",),
              "Size": ("dock size", "icon size")},
     "security": {"Firewall": (), "Remote sign-in": ("ssh", "remote login", "remote access"), "Recommended protection": ("protection", "apply"),
-                 "Safety check": ("permissions", "encryption", "updates", "aur"), "Get a file back": ("file history",)},
+                 "Safety check": ("permissions", "encryption", "safety check", "security check"), "Get a file back": ("file history",)},
     "storage": {"Back up now": ("backup", "back up", "time machine", "backup now"),
                 "Backup drive": ("backup drive", "backup disk", "external drive", "usb backup"),
                 "Open a backup": ("restore", "restore from backup", "get a file back from backup"),
@@ -1649,6 +1649,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
     .settings-status-warn { color: @warning_color; }
     .settings-status-bad { color: @error_color; }
     .settings-status-info { opacity: 0.6; }
+    .settings-meter trough { min-height: 6px; border-radius: 99px; background: alpha(currentColor, 0.12); }
+    .settings-meter block.filled, .settings-meter block.low, .settings-meter block.high, .settings-meter block.full {
+        min-height: 6px; border-radius: 99px; }
+    .settings-meter block.empty { background: none; }
     .page-intro { opacity: 0.75; }
     .big-number { font-size: 1.6em; font-weight: 700; }
     .bar-track { background: alpha(currentColor, 0.12); border-radius: 99px; min-height: 8px; }
@@ -1877,6 +1881,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             page.update_property([Gtk.AccessibleProperty.LABEL], [title])
             self.built[pid] = page
             self.content.set_title(title)
+            # the window says where it is (window switcher, Overview): "Bluetooth", or "Settings" at Home
+            self.set_title("Settings" if pid == "home" else title)
             self.content_view.set_content(page)
             self.list.select_row(self.rows[pid])
             self.split.set_show_content(True)
@@ -3162,15 +3168,15 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
         meters = []  # stopped when this page is replaced
 
-        def level_bar(g_):
-            """A thin Gtk.LevelBar as a row's child."""
-            lb = Gtk.LevelBar(min_value=0.0, max_value=1.0, margin_start=16,
-                              margin_end=16, margin_bottom=8)
+        def level_bar(g_, title):
+            """A row with a thin live level meter, like a Mac's output and input level."""
+            lb = Gtk.LevelBar(min_value=0.0, max_value=1.0, valign=Gtk.Align.CENTER, width_request=230)
+            lb.add_css_class("settings-meter")
             lb.add_offset_value("low", 0.3)
             lb.add_offset_value("high", 0.75)
             lb.add_offset_value("full", 1.0)
-            lb.set_hexpand(True)
-            row = Adw.ActionRow(activatable=False)
+            lb.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            row = Adw.ActionRow(title=GLib.markup_escape_text(title), activatable=False)
             row.add_suffix(lb)
             g_.add(row)
             return lb
@@ -3192,7 +3198,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         buttons_row(g, "Test output", "Play a sound to confirm sound is working and coming from the right place",
                     [("Test", lambda: win.toast("Playing…") or _play_test_sound() or True, "")])
         if has("parec") and outs:
-            lb = level_bar(g)
+            lb = level_bar(g, "Output level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SINK@.monitor", monitor=False))
 
         gi_ = group(page, "Input", "The microphone apps hear")
@@ -3210,7 +3216,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                lambda on: done(ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if on else "0"),
                                "Microphone off" if on else "Microphone on"))
         if has("parec") and ins:
-            lb = level_bar(gi_)
+            lb = level_bar(gi_, "Input level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SOURCE@"))
 
         def stop_all(*_a):
@@ -6937,6 +6943,38 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         hint.add_css_class("dim-label")
         box.append(hint)
 
+        # you, first — like the account card at the top of a Mac's settings
+        me = os.environ.get("USER") or os.path.basename(HOME)
+        m = re.search(r'^name:\s*"?([^"\n]*)"?', read(os.path.join(CFG, "identity.yaml")), re.M)
+        name = (m.group(1).strip() if m else "") or me
+        you = Gtk.Button(hexpand=True, margin_top=10)
+        you.add_css_class("settings-home-card")
+        you.add_css_class("settings-home-you")
+        you.connect("clicked", lambda *_: win.show("accounts"))
+        you.update_property([Gtk.AccessibleProperty.LABEL], [f"{name} — your account, password and sign-in"])
+        row = Gtk.Box(spacing=14)
+        avatar = Adw.Avatar(size=52, text=name, show_initials=True)
+        face = os.path.join(HOME, ".face")
+        if os.path.isfile(face):
+            try:
+                avatar.set_custom_image(Gdk.Texture.new_from_filename(face))
+            except GLib.Error:
+                pass
+        row.append(avatar)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
+        who = Gtk.Label(label=name, xalign=0, wrap=True)
+        who.add_css_class("title-3")
+        words.append(who)
+        what = Gtk.Label(label=f"Your account, password and sign-in · {computer_name()}", xalign=0, wrap=True)
+        what.add_css_class("dim-label")
+        words.append(what)
+        row.append(words)
+        chevron = Gtk.Image.new_from_icon_name("go-next-symbolic")
+        chevron.add_css_class("dim-label")
+        row.append(chevron)
+        you.set_child(row)
+        box.append(you)
+
         page_info = {pid: (title, icon) for pid, title, icon, _words in PAGES}
         for heading, destinations in (
             ("Your desktop", (
@@ -7080,7 +7118,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     return match
                 child = child.get_next_sibling()
             return None
-        card = find_widget(home, lambda w: isinstance(w, Gtk.Button) and w.has_css_class("settings-home-card"))
+        card = find_widget(home, lambda w: isinstance(w, Gtk.Button) and w.has_css_class("settings-home-card")
+                           and not w.has_css_class("settings-home-you"))
         if card is not None:
             card.emit("clicked")
         if win.list.get_selected_row().pid != "appearance":

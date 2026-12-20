@@ -2009,9 +2009,12 @@ def _restore_theme(t: dict) -> list:
         missed.append("the wallpaper")
     if run([theme, "--set-motion", "on" if t.get("REDUCE_MOTION") == "1" else "off"]).returncode != 0:
         missed.append("reduced motion")
-    run([theme, "--apply"])
-    if live():
-        run(["hyprctl", "reload"])
+    # saved is half of it: it must reach the screen too, or Undo says so
+    shown = run([theme, "--apply"]).returncode == 0
+    if live() and run(["hyprctl", "reload"]).returncode != 0:
+        shown = False
+    if not shown:
+        missed.append("showing it on screen now (it's saved, and shows once you sign out and back in)")
     now = _theme_conf()                    # what was written, not what was asked for
     for k, what in (("ACCENT", "the accent colour"), ("TEXT", "the text size"), ("MODE", "light or dark"),
                     ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion")):

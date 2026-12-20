@@ -280,26 +280,28 @@ def audit(win):
 
     # ── test output button ───────────────────────────────────────────────
     test_btn = next(w for w in walk(r["Test output"][0]) if isinstance(w, Gtk.Button) and w.get_label() == "Test")
+    toasts.clear()
     test_btn.emit("clicked")
     wait(lambda: (home / "paplay-calls").exists())
     assert "paplay" in (home / "paplay-calls").read_text()
-    wait(lambda: any("Playing a test sound" in t for t in toasts))
-    settle(1.5)
+    settle(.5)                                     # paplay is still going: nothing claimed yet
+    assert not any("sound" in t.lower() for t in toasts), toasts
+    assert test_btn.get_label() == "Testing…" and not test_btn.get_sensitive(), test_btn.get_label()
+    wait(lambda: any("Test sound played" in t for t in toasts))
     assert not any("Couldn't play" in t for t in toasts), toasts
-    toasts.clear()
-    (home / "paplay-fails").touch()
-    test_btn.emit("clicked")
-    wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
-    settle(.8)
-    assert not any("Playing a test sound" in t for t in toasts), toasts
-    (home / "paplay-fails").unlink()
-    toasts.clear()
-    (home / "paplay-dies").touch()
-    test_btn.emit("clicked")
-    wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
-    (home / "paplay-dies").unlink()
-    passed("Test output: 'Playing a test sound…' only once paplay is really playing; when it can't play, "
-           "only 'Couldn't play', never both")
+    assert test_btn.get_label() == "Test" and test_btn.get_sensitive()
+    passed("Test output: neutral 'Testing…' while paplay runs; 'Test sound played' only once it ended without an error")
+    for marker, what in (("paplay-fails", "fails at once"), ("paplay-dies", "fails after a second")):
+        toasts.clear()
+        (home / marker).touch()
+        test_btn.emit("clicked")
+        wait(lambda: any("Couldn't play the test sound" in t for t in toasts))
+        settle(.8)
+        (home / marker).unlink()
+        assert [t for t in toasts if "sound" in t.lower()] == [t for t in toasts if "Couldn't play the test sound" in t] \
+            and len([t for t in toasts if "Couldn't play" in t]) == 1, (what, toasts)
+        assert test_btn.get_label() == "Test" and test_btn.get_sensitive()
+        passed(f"Test output: a player that {what} gives only 'Couldn't play', never a success first")
 
     # ── level bars present and showing zero (fake parec emits silence) ───
     level_bars = [w for w in walk(page()) if isinstance(w, Gtk.LevelBar)]

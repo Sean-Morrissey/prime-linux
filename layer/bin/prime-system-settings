@@ -1268,11 +1268,11 @@ class AudioMeter:
             pass
 
 
-def _play_test_sound(on_start=None, on_fail=None) -> bool:
+def _play_test_sound(on_done=None, on_fail=None) -> bool:
     """Play through the default sink to let the user confirm the right device is active.
-    False when there is no sound to play. on_start() runs (in the GTK thread) once paplay
-    is really playing — still going after a moment, or done without an error — and
-    on_fail(why) instead when it can't start or ends in an error: never both."""
+    False when there is no sound to play. on_done() runs (in the GTK thread) once paplay
+    has played it to the end without an error, and on_fail(why) instead when it can't
+    start, ends in an error or stops answering: exactly one of them, and only at the end."""
     path = next((p for p in ("/usr/share/sounds/freedesktop/stereo/audio-channel-front-left.oga",
                              "/usr/share/sounds/freedesktop/stereo/bell.oga",
                              "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga") if os.path.exists(p)), "")
@@ -1292,21 +1292,15 @@ def _play_test_sound(on_start=None, on_fail=None) -> bool:
             proc = subprocess.Popen(["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             return tell(on_fail, "the sound player isn't working")
-        started = False
         try:
-            rc = proc.wait(timeout=.4)             # ended at once: an error, or a very short sound
+            rc = proc.wait(timeout=20)             # a player still running says nothing yet
         except subprocess.TimeoutExpired:
-            started = True
-            tell(on_start)
-            try:
-                rc = proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                return tell(on_fail, "the sound player stopped answering")
+            proc.kill()
+            return tell(on_fail, "the sound player stopped answering")
         if rc:
             tell(on_fail, "the sound system didn't play it")
-        elif not started:
-            tell(on_start)
+        else:
+            tell(on_done)
     threading.Thread(target=play, daemon=True).start()
     return True
 
@@ -3269,13 +3263,36 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         outs and switch(win, g, "Mute", "", "[MUTED]" in v,
                lambda on: done(ok("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if on else "0"),
                                "Muted" if on else "Sound is on"))
+        test_btn = []
+
         def test_sound():
-            if not _play_test_sound(lambda: win.toast("Playing a test sound…"),
-                                    lambda why: win.toast(f"Couldn't play the test sound: {why}")):
+            b = test_btn[0] if test_btn else None
+
+            def finish(text):
+                if b is not None:
+                    b.set_label("Test")
+                    b.set_sensitive(True)
+                win.toast(text)
+            if not _play_test_sound(lambda: finish("Test sound played"),
+                                    lambda why: finish(f"Couldn't play the test sound: {why}")):
                 win.toast("There's no test sound on this computer")
+            elif b is not None:                    # neutral until it's known to have played
+                b.set_label("Testing…")
+                b.set_sensitive(False)
             return True
-        outs and buttons_row(g, "Test output", "Play a sound to check it comes from the right place",
+        if outs:
+            tr = buttons_row(g, "Test output", "Play a sound to check it comes from the right place",
                              [("Test", test_sound, "")])
+            c = [tr]                               # its Test button, to show progress on
+            while c:
+                w = c.pop()
+                if isinstance(w, Gtk.Button) and w.get_label() == "Test":
+                    test_btn.append(w)
+                    break
+                k = w.get_first_child()
+                while k:
+                    c.append(k)
+                    k = k.get_next_sibling()
         if has("parec") and outs:
             lb = level_bar(g, "Output level")
             meters.append(AudioMeter(lb, "@DEFAULT_AUDIO_SINK@.monitor", monitor=False))

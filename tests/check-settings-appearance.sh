@@ -448,6 +448,19 @@ def audit(win):
     ok_, msg = settings["toolbox"]("undo_last", {})
     assert ok_ and "Not everything came back" in msg and "beach, 2026.jpg isn't there any more" in msg, msg
     passed("the wallpaper is gone by the time of Undo: it says so, instead of quietly showing another")
+    ps = runpy.run_path("layer/bin/prime-settings", run_name="PrimeSettingsUndo")
+    restore = ps["_restore_theme"]
+    real_run = restore.__globals__["run"]
+    for fails, live_ in ((["--apply"], False), (["hyprctl", "reload"], True)):
+        def run_(cmd, *a, **k):
+            if list(cmd[-len(fails):]) == fails if fails[0] == "--apply" else list(cmd[:2]) == fails:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return real_run(cmd, *a, **k)
+        restore.__globals__["run"], restore.__globals__["live"] = run_, (lambda v=live_: v)
+        missed = restore(ps["_theme_conf"]())
+        assert any("showing it on screen" in m for m in missed), (fails, missed)
+    restore.__globals__["run"] = real_run
+    passed("Undo whose regeneration or Hyprland reload fails names it: saved, but not on screen yet")
     for args in (["--set-density", "standard"], ["--set-text", "default"], ["--set-motion", "off"]):
         subprocess.run(["prime-theme", *args], check=True, capture_output=True)
     ok_, msg = settings["toolbox"]("reset_settings", {"section": "appearance"})

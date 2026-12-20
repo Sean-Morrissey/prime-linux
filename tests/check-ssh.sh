@@ -18,7 +18,8 @@ cat > "$FB/systemctl" <<EOF
 echo "systemctl \$*" >> "$T/calls"
 case "\$*" in
   *firewalld*) exit 1 ;;
-  *is-enabled*sshd*|*is-active*sshd*) [ -e "$T/sshd-on" ] ;;
+  *is-enabled*sshd*) if [ -e "$T/sshd-on" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  *is-active*sshd*) if [ -e "$T/sshd-on" ]; then echo active; else echo inactive; exit 3; fi ;;   # like systemd: always a word
   *is-enabled*ufw*) [ -e "$T/ufw-on" ] ;;
   *disable*sshd*) rm -f "$T/sshd-on" ;;
   *enable*sshd*) touch "$T/sshd-on" ;;
@@ -41,7 +42,8 @@ printf '#!/usr/bin/env bash\necho "pacman $*" >> "%s/calls"\nexit 0\n' "$T" > "$
 chmod +x "$FB"/*
 mkdir -p "$T/ufw" "$T/ssh/sshd_config.d" "$T/home"
 echo ENABLED=yes > "$T/ufw/ufw.conf"
-SEC=(env PATH="$FB:$PATH" HOME="$T/home" PRIME_UFW_DIR="$T/ufw" PRIME_SSHD_CONFIG="$T/ssh/sshd_config" "$L/bin/prime-security")
+echo 'DEFAULT_INPUT_POLICY="DROP"' > "$T/ufw/defaults"
+SEC=(env PATH="$FB:$PATH" HOME="$T/home" PRIME_UFW_DIR="$T/ufw" PRIME_UFW_DEFAULTS="$T/ufw/defaults" PRIME_SEC_LOCK="$T/sec.lock" PRIME_SSHD_CONFIG="$T/ssh/sshd_config" "$L/bin/prime-security")
 status() { "${SEC[@]}" status --tsv 2>/dev/null; }
 reset() { rm -f "$T/sshd-on" "$T/ufw-on" "$T/calls"; : > "$T/ufw/user.rules"; rm -f "$T/ssh/sshd_config.d/"*
           printf 'Include /etc/ssh/sshd_config.d/*.conf\n#PasswordAuthentication yes\nKbdInteractiveAuthentication no\n' \

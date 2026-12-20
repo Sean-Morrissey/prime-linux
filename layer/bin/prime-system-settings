@@ -4544,7 +4544,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         # came from had a live() helper backed by a 2-second refresh on the window;
         # that plumbing does not exist here, and one row is not worth it. Reopening
         # the page re-reads it.
-        info(g, "Using the camera now", ", ".join(users) or "Nothing", "camera-web-symbolic")
+        if users and cams:
+            info(g, "In use right now", ", ".join(users), "camera-video-symbolic")
+        elif cams:
+            info(g, "Not in use right now", "An app using the camera shows up here", "security-high-symbolic")
         app = next((a for a in ("snapshot", "cheese") if has(a)), "")
         if cams and app:
             opener(g, "Test the camera", "See yourself — the light next to the camera comes on", [app], "Test")
@@ -5857,6 +5860,16 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         gn = group(page, "Printers on your network", "Ones that need no driver — nearly every printer made in the last ten years. "
                    "Adding one asks for your password")
         state = {"shown": False}
+        # printers announce themselves over mDNS (Avahi) and go by printer.local names (nss-mdns);
+        # without both, looking finds nothing and adding one that was found fails
+        found_state = dict(l.split("=", 1) for l in sh("prime-security", "state", timeout=10).splitlines() if "=" in l)
+        if found_state.get("discovery") == "off":
+            buttons_row(gn, "Finding printers is switched off", "Printers, speakers and screens on your network "
+                        "can't be seen until it's on. Asks for your password", [
+                            ("Switch on", lambda: background(
+                                win, lambda: act("pkexec", "/usr/local/lib/prime-linux/prime-security", "discovery", timeout=300),
+                                "Finding printers is on", "Couldn't switch it on"), "suggested"),
+                        ], "dialog-information-symbolic")
 
         def look():
             def work():
@@ -5885,7 +5898,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             buttons_row(gq, prn.replace("_", " "), f"Job {job.rsplit('-', 1)[-1]}",
                         [("Cancel", lambda job=job: quick(act("cancel", job)[0], "Cancelled"), "")])
         if not jobs:
-            info(gq, "Nothing waiting to print", "")
+            info(gq, "Nothing waiting to print", "Anything you print shows up here until it's done")
         g3 = group(page, "More")
         opener(g3, "Advanced printer settings", "A USB printer that needs a driver, paper and ink options — opens the system's own tool, "
                "which looks different and uses more technical words", ["system-config-printer"], "Open")

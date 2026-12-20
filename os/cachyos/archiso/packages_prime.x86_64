@@ -141,6 +141,7 @@ xdg-utils
 # --- added with the integrated layer (parity, updates & safety, packs) -------------
 # everything os/arch/packages.txt lists, so a fresh install needs no download for Prime
 arch-audit
+avahi
 btrfs-assistant
 celluloid
 cups
@@ -159,6 +160,7 @@ libadwaita
 libsecret
 loupe
 nm-connection-editor
+nss-mdns
 papers
 rofimoji
 swayosd

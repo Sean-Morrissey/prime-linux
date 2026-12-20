@@ -8,7 +8,8 @@
 #   prime-security aur              list apps that came from the AUR, and why that matters
 #   prime-security apply            turn the defaults on (administrator; the installer runs it)
 #   prime-security ssh off|on       remote login (SSH): off, or on for your home network only
-#   prime-security state            firewall=… and ssh=… for Settings (no administrator needed)
+#   prime-security discovery        let network printers, speakers and screens be found (administrator)
+#   prime-security state            firewall=…, ssh=… and discovery=… for Settings (no administrator needed)
 #
 # Firewall choice: ufw. CachyOS already ships it switched on, it has ready-made
 # profiles for the apps people use, and a single firewall avoids two tools
@@ -227,8 +228,32 @@ ssh_set() {
   esac
 }
 
+# ── finding things on your network ───────────────────────────────────────────
+# Printers, speakers and screens announce themselves over mDNS: Avahi hears them,
+# and their "printer.local" names only resolve through nss-mdns. Without both,
+# Settings → Printers → Look finds nothing, and adding a printer it did find
+# fails ("Temporary failure in name resolution"). The firewall already lets
+# mDNS in from your own network only (5353/udp, see firewall_apply).
+NSSWITCH="${PRIME_NSSWITCH:-/etc/nsswitch.conf}"
+discovery_on() { systemctl is-active --quiet avahi-daemon.service 2>/dev/null && grep -Eq '^hosts:.*\bmdns' "$NSSWITCH" 2>/dev/null; }
+discovery_apply() {
+  if [ "$(id -u)" != 0 ] && [ -z "${PRIME_NSSWITCH:-}" ]; then echo "  finding printers: not touched (needs administrator rights)"; return 0; fi
+  local p
+  for p in avahi nss-mdns; do
+    pacman -Qq "$p" >/dev/null 2>&1 || pacman -S --needed --noconfirm "$p" >/dev/null 2>&1 \
+      || { echo "  couldn't install $p — check the internet connection and try again"; return 1; }
+  done
+  # the Arch way: mdns_minimal answers *.local first, before the usual resolvers
+  if ! grep -Eq '^hosts:.*\bmdns' "$NSSWITCH"; then
+    sed -i -E '/^hosts:/ s/ (resolve|dns)\b/ mdns_minimal [NOTFOUND=return] \1/' "$NSSWITCH"
+    grep -Eq '^hosts:.*\bmdns' "$NSSWITCH" || { echo "  couldn't add printer names to $NSSWITCH"; return 1; }
+  fi
+  systemctl enable --now avahi-daemon.service >/dev/null 2>&1 || { echo "  couldn't start Avahi"; return 1; }
+  echo "  printers, speakers and screens on your network can be found"
+}
+
 # what Settings shows its controls from — read here, not guessed from report text
-#   firewall=firewalld|on|off|none (on/off: ufw)   ssh=off|lan|everyone
+#   firewall=firewalld|on|off|none (on/off: ufw)   ssh=off|lan|everyone   discovery=on|off
 state() {
   local fw ssh
   if systemctl is-active --quiet firewalld.service 2>/dev/null; then fw=firewalld
@@ -238,7 +263,7 @@ state() {
   if ! ssh_on; then ssh=off
   elif ssh_everyone; then ssh=everyone
   else ssh=lan; fi
-  printf 'firewall=%s\nssh=%s\n' "$fw" "$ssh"
+  printf 'firewall=%s\nssh=%s\ndiscovery=%s\n' "$fw" "$ssh" "$(discovery_on && echo on || echo off)"
 }
 
 # ── everything else in the report ────────────────────────────────────────────
@@ -354,6 +379,7 @@ apply() {
   need_root apply
   echo "${Bo}Prime Linux safety defaults${N}"
   if [ -n "$ROOT" ]; then echo "  firewall: not touched (installing into $ROOT, not this system)"; else firewall_apply || return 1; fi
+  [ -n "$ROOT" ] || discovery_apply || true          # a printer that can't be found is no reason to stop
   if [ -r "$SYSCTL_SRC" ]; then
     install -Dm644 "$SYSCTL_SRC" "$ROOT/etc/sysctl.d/90-prime-security.conf"
     if [ -z "$ROOT" ]; then sysctl -q -p /etc/sysctl.d/90-prime-security.conf >/dev/null 2>&1 \
@@ -374,6 +400,7 @@ case "${1:-status}" in
   fix-permissions) fix_permissions ;;
   ssh)             ssh_set "${2:-}" ;;
   state)           state ;;
+  discovery)       need_root discovery; discovery_apply ;;
   aur)
     list="$(aur_list)"
     if [ -z "$list" ]; then echo "No apps from the AUR on this computer."; exit 0; fi
@@ -383,6 +410,6 @@ case "${1:-status}" in
     echo "These are built from recipes written by volunteers. Nobody reviews them, and"
     echo "malware has been found there before. Prime never updates them by itself;"
     echo "\"Update everything\" asks you first. Remove one you don't need with: paru -Rns <name>" ;;
-  -h|--help|help)  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "unknown command: $1 (try: prime-security help)" >&2; exit 2 ;;
 esac

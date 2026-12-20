@@ -113,6 +113,7 @@ is_vpn() { case "$1" in vpn:*) return 0 ;; esac; return 1; }   # reachable only 
 is_iface() { case "$1" in iface:*) return 0 ;; esac; return 1; }  # one connection: who's on it isn't known
 one_names() { printf '%s\n' "$@" | sort -u | paste -sd, - | sed 's/,/, /g'; }
 # the connections whose own rules let anyone on them reach port 22
+ssh_iface_names() { ssh_ifaces | sort -u | paste -sd, - | sed 's/,/, /g'; }
 ssh_ifaces() { local act port proto src; while read -r act port proto src; do
   case "$act" in allow|limit) is_iface "$src" && port22 "$port" "$proto" && echo "${src#iface:}" ;; esac; done < <(ufw_tuples); }
 is_lan() { case "$1" in 10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*|fe80:*|fd*|127.*|::1*) return 0 ;; esac; return 1; }
@@ -193,7 +194,7 @@ firewall_apply() {
     systemctl enable --now ufw.service >/dev/null 2>&1 || return 1
     local reach=lan; ssh_on && reach="$(ssh_reach)"
     case "$reach" in lan) ;; one) ;; *) lan_ok=0 ;; esac
-    [ "$reach" = one ] && echo "  ! remote login (SSH): a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces))) — check it's one you trust"
+    [ "$reach" = one ] && echo "  ! remote login (SSH): a firewall rule also lets in everything on one connection only ($(ssh_iface_names)) — check it's one you trust"
     echo "  firewall on: nothing gets in, except discovery from your own network ($(plural "${#rules[@]}" rule))"
     if [ $lan_ok = 0 ]; then          # the firewall is still better on; but don't call this done
       echo "@bad Remote sign-in (SSH) may still be reachable from every network: a firewall rule didn’t go in, or one lets every network reach it. Switch remote sign-in off, or ask for help with the firewall rules."
@@ -256,19 +257,19 @@ ssh_reach() {
   systemctl is-active --quiet firewalld.service 2>/dev/null && { echo lan; return; }   # firewalld: its zones decide; not ours to judge
   ufw_shut || { echo everyone; return; }
   { ufw_running && ufw_readable; } || { echo unsure; return; }
-  local act port proto src stop=0 everyone=0 unsure=0 one=0
+  local act port proto src stop=0 everyone=0 unsure=0 onecon=0
   while read -r act port proto src; do
     [ "$act" = file ] && { stop=0; continue; }
     port22 "$port" "$proto" || continue
     case "$act" in
       deny|reject) reaches_lan "$src" && stop=1 ;;
-      limit) if is_vpn "$src"; then :; elif is_iface "$src"; then one=1; elif is_lan "$src"; then stop=1; else everyone=1; fi ;;
-      allow) if is_vpn "$src"; then :; elif is_iface "$src"; then one=1; elif ! is_lan "$src"; then everyone=1; elif [ $stop = 1 ]; then unsure=1; fi ;;
+      limit) if is_vpn "$src"; then :; elif is_iface "$src"; then onecon=1; elif is_lan "$src"; then stop=1; else everyone=1; fi ;;
+      allow) if is_vpn "$src"; then :; elif is_iface "$src"; then onecon=1; elif ! is_lan "$src"; then everyone=1; elif [ $stop = 1 ]; then unsure=1; fi ;;
     esac
   done < <(ufw_tuples)
   # "one": the home network, plus everything on one connection (a virtual-machine or
   # container bridge…) — named, not called home-only, and not a reason to stop an update
-  if [ $everyone = 1 ]; then echo everyone; elif [ $unsure = 1 ]; then echo unsure; elif [ $one = 1 ]; then echo one; else echo lan; fi
+  if [ $everyone = 1 ]; then echo everyone; elif [ $unsure = 1 ]; then echo unsure; elif [ $onecon = 1 ]; then echo one; else echo lan; fi
 }
 ssh_everyone() { [ "$(ssh_reach)" = everyone ]; }
 ssh_status() {
@@ -279,7 +280,7 @@ ssh_status() {
   case "$(ssh_reach)" in
     unsure) row warn "Remote login (SSH) is on, but the firewall doesn't make clear who can reach it" "Switch remote sign-in off" ssh-off
             return ;;
-    one)    row warn "Remote login (SSH) is on for your home network, and a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces)))" "Switch remote sign-in off" ssh-off
+    one)    row warn "Remote login (SSH) is on for your home network, and a firewall rule also lets in everything on one connection only ($(ssh_iface_names))" "Switch remote sign-in off" ssh-off
             return ;;
   esac
   local everyone=0 pw; ssh_everyone && everyone=1; pw="$(ssh_passwords)"
@@ -346,7 +347,7 @@ ssh_set() {
          ssh_limit_to_lan || { echo "@bad Couldn’t keep remote sign-in to your home network: a firewall rule didn’t go in, or one lets every network reach it."; return 1; }
          case "$(ssh_reach)" in
            lan) ;;
-           one) echo "Note: a firewall rule also lets in everything on one connection only ($(one_names $(ssh_ifaces))) — check it's one you trust." ;;
+           one) echo "Note: a firewall rule also lets in everything on one connection only ($(ssh_iface_names)) — check it's one you trust." ;;
            unsure) echo "@bad Couldn’t make sure remote sign-in reaches your home network: an earlier firewall rule blocks or limits it, or the rules can’t be read. Ask for help with the firewall rules."; return 1 ;;
            *) echo "@bad Couldn’t limit remote sign-in to your home network."; return 1 ;;
          esac

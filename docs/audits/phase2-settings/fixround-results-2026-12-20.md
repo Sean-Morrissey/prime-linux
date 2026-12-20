@@ -77,3 +77,5 @@ The old history is kept outside the repository in a local bundle, under the owne
 ## Spend
 
 Sean's `/cost` for this fix-round session: **$13.60** (Opus 5.5 $13.60, Haiku 4.5 under $0.01; wall clock 8 h 5 m, API 30 m 43 s). Running total **$198.91**, up from $185.31. The round's cap was $60, with a hard stop at $250.
+
+Sean's `/cost` after the rc.8 VM gate, the ProBook and desktop upgrades, and the D59 fix and rc.9 rollout: **$23.10** for the whole session (Opus 5.5 $23.09, Haiku 4.5 under $0.01; wall clock 9 h 15 m, API 50 m 39 s). That is $9.50 since the $13.60 recorded above, for a running total of **$208.41**. Sean's decision: Fable 5.2 is the only auditor, with no Codex.

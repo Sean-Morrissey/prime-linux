@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Prime doesn't work, or says it worked when it didn't
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problem? Don't file it here. See [SECURITY.md](https://github.com/Sean-Morrissey/prime-linux/blob/main/SECURITY.md).
+        Remove names, network names and home-folder paths from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open Settings › Sound
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Prime version
+      description: Shown by `prime-about`, or in Settings › About & Help.
+      placeholder: v2026.12.2
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How Prime got there
+      options:
+        - New install
+        - Updated from an earlier version
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Computer
+      description: Laptop or desktop, and the graphics card if the problem is on screen.
+  - type: textarea
+    id: checkup
+    attributes:
+      label: Check and fix results
+      description: Press Super+H and paste what it reports, if it's relevant.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

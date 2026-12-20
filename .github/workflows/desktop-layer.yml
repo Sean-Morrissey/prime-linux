@@ -5,8 +5,10 @@ on:
   push:
     branches: [main, integrate/prime-layer, stable, stable-managed]
     paths-ignore: ["**.md", "layer/branding/previews/**"]
+  # No paths-ignore here: main requires these checks, and a check that never starts
+  # blocks the merge. The `changes` job skips the work for a docs-only pull request
+  # instead, and a skipped job counts as passed.
   pull_request:
-    paths-ignore: ["**.md", "layer/branding/previews/**"]
   workflow_dispatch:
     inputs:
       vm:
@@ -20,8 +22,34 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Does anything but documentation change?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files="$(git diff --name-only "$BASE...$HEAD")"
+            printf '%s\n' "$files"
+            if ! printf '%s\n' "$files" | grep -qvE '\.md$|^layer/branding/previews/'; then code=false; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   fast:
     name: Desktop layer tests (no install)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -169,6 +197,8 @@ jobs:
 
   container:
     name: Clean install (fresh Arch container)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -178,7 +208,8 @@ jobs:
 
   vm:
     name: Real boot (CachyOS VM → install → Hyprland → uninstall)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.vm
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.vm)
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:

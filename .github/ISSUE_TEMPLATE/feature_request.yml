@@ -1,0 +1,29 @@
+name: Feature request
+description: Something Prime should do, or do more simply
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task, not the solution. "I want to share my screen in a call" is more useful than "add a toggle".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would make it easy?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: On Prime or on another system (macOS, Windows, another desktop).
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before sending
+      options:
+        - label: I looked through the open issues and the roadmap in the README
+          required: true

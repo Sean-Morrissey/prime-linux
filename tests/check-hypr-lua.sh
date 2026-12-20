@@ -91,6 +91,7 @@ ck "monitors from monitors.conf"                    "grep -qF 'output=\"HDMI-A-1
 ck "keyboard.conf wins over the default layout"     "[ \"\$(grep -F 'input.kb_layout' $O | tail -1)\" = 'config({input.kb_layout=\"us,de\"})' ]"
 ck "exec-once runs at start, bar session included"  "awk '/^on\\(hyprland.start\\)/{f=1;next} /^end_on/{f=0} f' $O | grep -q 'prime-session.target'"
 ck "title-bar options wait for the plugin"          "! grep -q 'plugin.hyprbars' $O"
+ck "Welcome's no-title-bar rule waits for the plugin" "! grep -q 'hyprbars:no_bar' $O"
 
 echo; echo "== explicit gradient override"
 (
@@ -130,6 +131,7 @@ sed 's|plugin = { load = rec("plugin.load") },|plugin = { load = rec("plugin.loa
 printf 'plugin {\n    hyprbars {\n        hyprbars-button = rgb(ff5f57), 12, , hyprctl dispatch killactive\n        hyprbars-button = rgb(1a1a1a), 12, x, hyprctl dispatch fullscreen 1\n        hyprbars-button = rgb(28c840), 13, +, hyprctl dispatch fullscreen 1, rgba(0, 0, 0, 0.65)\n    }\n}\n' > "$H/.config/hypr/hyprland.conf"
 HOME="$H" XDG_RUNTIME_DIR="$T/run" "$LUA" "$T/mock-bars.lua" > "$O" 2>&1
 ck "the button is added, not dropped with an error" "grep -qx 'errors=0' $O && [ \"\$(grep -c 'hyprbars.add_button' $O)\" = 3 ]"
+ck "with the plugin in, Welcome stays frameless"     "grep -F 'window_rule(' $O | grep -F 'org' | grep -F 'primelinux' | grep -F 'Welcome' | grep -q 'hyprbars:no_bar=true'"
 ck "a light button gets dark text"                  "grep -F 'bg_color=\"rgb(ff5f57)\"' $O | grep -q 'fg_color=\"rgba(000000ff)\"'"
 ck "a dark button gets light text"                  "grep -F 'bg_color=\"rgb(1a1a1a)\"' $O | grep -q 'fg_color=\"rgba(ffffffff)\"'"
 ck "a colour that was named is left alone"          "grep -F 'bg_color=\"rgb(28c840)\"' $O | grep -qF 'fg_color=\"rgba(0, 0, 0, 0.65)\"'"

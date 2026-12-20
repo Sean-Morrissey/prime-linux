@@ -888,6 +888,15 @@ function M.load_conf(path)
       pcall(recover_orphaned_workspaces, mon_name)
     end)
   end
+  -- Welcome is a first-login window with its own header bar. The title-bar plugin
+  -- often finishes loading a minute into that login and then decorates every
+  -- window, Welcome included, mid-flow. This rule keeps it frameless throughout:
+  -- it's read again on the reload prime-titlebars does once the plugin is in, and
+  -- it waits for the plugin, as the buttons do (the rule is the plugin's own).
+  if hl and hl.window_rule and hl.plugin and hl.plugin.hyprbars then
+    try("prime.lua (Welcome)", hl.window_rule, { name = "prime-welcome-no-bar",
+      match = { class = "^(org\\.primelinux\\.Welcome)$" }, ["hyprbars:no_bar"] = true })
+  end
   if hl and hl.bind and hl.get_cursor_pos and hl.get_monitor_at_cursor and hl.get_active_window then
     local dnd = M.home .. "/.local/share/prime-linux/layer/default/hypr/window-dnd.lua"
     local fh = io.open(dnd, "r")

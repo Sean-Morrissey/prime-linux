@@ -5242,9 +5242,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             except ValueError:
                 pass
         hw = read(os.path.join(HOME, ".config/hypr/hardware.conf"))
-        g2 = group(page, "Video decoding")
+        g2 = group(page, "Video")
         m = re.search(r"LIBVA_DRIVER_NAME,(\S+)", hw)
-        info(g2, "Hardware video decoding", f"on ({m.group(1)})" if m else "default")
+        info(g2, "Video acceleration", f"Set up for this graphics card (driver: {m.group(1)})" if m
+             else "Automatic — apps use the graphics card for video when they can")
         if any("nvidia" in n.lower() for n, _ in cards):
             info(g2, "NVIDIA", "Prime set the NVIDIA options the desktop needs when it was installed")
         return page
@@ -5596,7 +5597,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             now = Gio.AppInfo.get_default_for_type(mimes[0], False)
             gone = bool(named) and desktop_app(named) is None
             if not choices:
-                info(g2, label, "No app for these is installed — the App Store has some")
+                kind = {"Web browser": "a browser", "Email": "an email app"}.get(label, "an app")
+                opener(g2, label, "None installed yet", ["gnome-software", "--mode=overview"], f"Find {kind}")
                 continue
             sub = "The app it used was removed — choose another" if gone else ""
             options = [(a.get_display_name(), a.get_id()) for a in choices]

@@ -59,6 +59,11 @@ FILES=(
   "system/zz-prime-desktop-backup.hook|/etc/pacman.d/hooks/zz-prime-desktop-backup.hook|644"
   "system/login/prime-vm-display|/etc/systemd/user-environment-generators/70-prime-vm-display|755"
   "system/wayland-sessions/prime.desktop|/usr/share/wayland-sessions/prime.desktop|644"
+  "system/login/sddm-prime/Main.qml|/usr/share/sddm/themes/prime/Main.qml|644"
+  "system/login/sddm-prime/metadata.desktop|/usr/share/sddm/themes/prime/metadata.desktop|644"
+  "system/login/sddm-prime/theme.conf|/usr/share/sddm/themes/prime/theme.conf|644"
+  "wallpapers/prime-tide.jpg|/usr/share/sddm/themes/prime/background.jpg|644"
+  "system/login/sddm-prime.conf|/etc/sddm.conf.d/prime-theme.conf|644"
 )
 MANIFEST="$ROOT/var/lib/prime-linux/system-files"
 live() { [ -z "$ROOT" ] && [ -d /run/systemd/system ]; }
@@ -203,6 +208,7 @@ uninstall_all() {
   local f
   if [ -r "$MANIFEST" ]; then while read -r f; do [ -n "$f" ] && rm -f "$ROOT$f"; done < "$MANIFEST"
   else for f in "${FILES[@]}"; do IFS='|' read -r _ f _ <<<"$f"; rm -f "$ROOT$f"; done; fi
+  rmdir "$ROOT/usr/share/sddm/themes/prime" 2>/dev/null || true      # the login theme's folder, once empty
   rm -f "$ROOT/etc/sysctl.d/90-prime-security.conf" "$ROOT/etc/systemd/system/timers.target.wants/prime-system-update.timer"
   rm -rf "$ROOT/etc/prime/updates.conf" "$ROOT/var/lib/prime-linux"
   rmdir "$ROOT$LIB" "$ROOT/etc/prime" 2>/dev/null

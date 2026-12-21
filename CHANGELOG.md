@@ -3,6 +3,18 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.1 — 2026-12-21
+
+Release candidate. A quieter, sturdier desktop: the top bar stops waking the processor every second, and Prime's own tests can no longer change the account they run in.
+
+### Fixed
+
+- **The top bar uses far less power.** The music controls, volume, recording dot and keyboard layout now update when something changes instead of re-checking every second or two. Measured on two computers, the bar's helpers use about 92–93% less processor time. A media control also disappears within a few seconds of its player closing.
+- **The drag-and-drop bar can't fall behind.** If the optional drag-and-drop bar was built for an older Waybar than the one installed, Prime uses the standard bar and says so once, instead of running an outdated copy.
+- **Workspace clicks on Hyprland 0.57.** Prime read Waybar's version wrongly (it took the time stamp of Waybar's first message), so the fix for workspace clicks on Hyprland 0.57 could never switch on. Fixed.
+- **Updates tidy up after themselves.** A background service that Prime no longer ships is removed from your account on the next update, instead of leaving a broken link behind.
+- **Tests never touch the real account.** The pack tests refuse to run outside a throwaway account, and git settings always go to a temporary file. They once replaced the owner's git name and email.
+
 ## v2026.12.1 — 2026-12-17
 
 Fixes graphical updates launched from the top bar so the update window survives desktop reloads, community apps install cleanly without a terminal, and the bar counter refreshes immediately after an update.

@@ -7,3 +7,8 @@ PartOf=prime-session.target
 OnCalendar=*-*-* *:*:00
 AccuracySec=5s
 Persistent=true
+
+# Not part of every session: prime-timers switches this on (enable --now) only while
+# you have classes with a note before them, or a reminder still to come, and off again when that stops.
+[Install]
+WantedBy=prime-session.target

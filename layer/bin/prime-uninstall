@@ -53,7 +53,7 @@ fi
 # ── the desktop session's pieces ─────────────────────────────────────────────
 run systemctl --user stop prime-session.target 'prime-bar@top' 'prime-bar@side' prime-dock prime-cliphist-text \
     prime-cliphist-image prime-clip-persist prime-osd prime-battery-alert \
-    prime-studio-catalog.service prime-checkup.service prime-timetable.service prime-night-light.service prime-quiet-hours.service prime-backup.service 2>/dev/null
+    prime-studio-catalog.service prime-checkup.service prime-timetable.service prime-night-light.service prime-quiet-hours.service prime-backup.service prime-timers.service 2>/dev/null
 run systemctl --user disable --now prime-text-sync.path prime-hyprpm-watch.timer \
     prime-studio-catalog.timer prime-checkup.timer prime-timetable.timer prime-night-light.timer prime-quiet-hours.timer prime-backup.timer 2>/dev/null
 f="$HOME/.config/environment.d/60-prime-path.conf"
@@ -61,6 +61,13 @@ f="$HOME/.config/environment.d/60-prime-path.conf"
 for u in "$HOME"/.config/systemd/user/prime-* "$HOME"/.config/systemd/user/swaync.service.d; do
     [ -L "$u" ] && [[ "$(readlink "$u")" == "$PRIME_HOME"/* ]] && run rm -f "$u"
 done
+# the timers switched on for the features in use hang off Prime's own session target
+# (prime-timers); disable above removes them, this catches any left without a user bus
+w="$HOME/.config/systemd/user/prime-session.target.wants"
+if [ -d "$w" ] && [ ! -L "$w" ]; then
+    for u in "$w"/prime-*; do [ -L "$u" ] && run rm -f "$u"; done
+    run rmdir "$w" 2>/dev/null || true
+fi
 if [ -d "$HOME/.config/systemd/user/swaync.service.d" ] && [ -L "$HOME/.config/systemd/user/swaync.service.d/prime.conf" ]; then
     [[ "$(readlink "$HOME/.config/systemd/user/swaync.service.d/prime.conf")" == "$PRIME_HOME"/* ]] \
         && run rm -f "$HOME/.config/systemd/user/swaync.service.d/prime.conf" \

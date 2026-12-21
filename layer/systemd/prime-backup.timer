@@ -8,3 +8,8 @@ PartOf=prime-session.target
 OnCalendar=*-*-* *:00/15:00
 AccuracySec=1min
 Persistent=true
+
+# Not part of every session: prime-timers switches this on (enable --now) only while
+# a backup drive is chosen and automatic backups are on, and off again when that stops.
+[Install]
+WantedBy=prime-session.target

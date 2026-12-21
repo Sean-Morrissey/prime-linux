@@ -859,6 +859,9 @@ PY
 date +%s > "$B/undone"
 if [ -z "${PRIME_NO_LIVE:-}" ] && systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
+    # the timetable, backup and schedule timers follow the settings that just came back
+    t="$HOME/.local/share/prime-linux/layer/bin/prime-timers"
+    if [ -x "$t" ]; then "$t" sync >/dev/null 2>&1 || true; fi
 fi
 if [ -z "${PRIME_NO_LIVE:-}" ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     hyprctl reload >/dev/null 2>&1 || true

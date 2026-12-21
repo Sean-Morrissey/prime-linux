@@ -27,7 +27,9 @@ layer/
   default/      Prime's defaults — hypr/, waybar/, rofi/, swaync/, kitty/,
                 menu.json (Prime menu), elements.json (right-click menus)
   seed/         files copied into ~/.config ONCE (the user's own from then on)
-  systemd/      user services: bars, clipboard history (prime-session.target)
+  systemd/      user services: bars, clipboard history (prime-session.target); the
+                timetable, backup, night light and quiet hours timers run only while
+                that feature is in use (prime-timers switches them on and off)
   system/       pacman hook: save desktop settings before every package change
   addons/<n>/   optional extras (addons/ai today; packs next — see roadmap)
   wallpapers/   original CC0 set (tools/make-wallpapers.py)

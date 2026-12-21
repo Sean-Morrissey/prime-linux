@@ -48,7 +48,7 @@ ck "a missed reminder (computer asleep) comes at the next check" \
    "python3 '$TT' --remind 'Feed the cat' 'at 8:30' >/dev/null && PRIME_NOW=2026-10-05T08:44 python3 '$TT' --tick | grep -q 'Feed the cat'"
 ck "notes before classes can be switched off"  "python3 -c \"import json;p='$HOME/.config/prime/timetable.json';d=json.load(open(p));d['remind_before']=0;json.dump(d,open(p,'w'))\" && [ -z \"\$(PRIME_NOW=2026-10-05T10:50 python3 '$TT' --tick)\" ]"
 ck "the timetable is private to you"           "[ \"\$(stat -c %a '$HOME/.config/prime/timetable.json')\" = 600 ]"
-ck "the check runs every minute with the session" "grep -q 'OnCalendar=\*-\*-\* \*:\*:00' '$L/systemd/prime-timetable.timer' && grep -q prime-timetable.timer '$L/systemd/prime-session.target'"
+ck "the check runs every minute, with the session once switched on (tests/check-timers.sh)" "grep -q 'OnCalendar=\*-\*-\* \*:\*:00' '$L/systemd/prime-timetable.timer' && grep -qx 'WantedBy=prime-session.target' '$L/systemd/prime-timetable.timer' && ! grep -q prime-timetable.timer '$L/systemd/prime-session.target'"
 ck "Timetable is in the app list"              "grep -q '^Name=Timetable' '$L/applications/prime-timetable.desktop'"
 
 echo "== \"remind me …\" in Prime Search (no AI)"

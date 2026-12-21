@@ -7,3 +7,8 @@ PartOf=prime-session.target
 OnCalendar=*-*-* *:00/10:00
 AccuracySec=30s
 Persistent=true
+
+# Not part of every session: prime-timers switches this on (enable --now) only while
+# night light is on a schedule, and off again when that stops.
+[Install]
+WantedBy=prime-session.target

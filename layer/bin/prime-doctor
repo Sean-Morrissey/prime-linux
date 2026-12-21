@@ -337,6 +337,35 @@ PY
     fi
 fi
 
+# 7b — the timetable, backups, night light and quiet hours each run on a timer that is
+# switched on only while you use them (prime-timers). One that should be running and
+# isn't is a schedule that silently never happens, so put it back. Nothing to ask (no
+# user service manager): say nothing.
+declare -A TIMED=(
+    [timetable]="Timetable notes and reminders"
+    [backup]="Automatic backups"
+    [night-light]="Night light hours"
+    [quiet-hours]="Quiet hours"
+)
+if [ -x "$BIN/prime-timers" ]; then
+    while IFS=$'\t' read -r f use on; do
+        [ -n "${TIMED[$f]:-}" ] && [ "$on" != unknown ] || continue
+        if [ "$use" = no ]; then
+            # nothing to do for it: a timer left running just wakes the computer for nothing
+            [ "$on" = yes ] && [ $INSTALLED = 1 ] && "$BIN/prime-timers" sync "$f" >>"$LOG" 2>&1 \
+                && echo "switched off the unused $f timer" >>"$LOG"
+            continue
+        fi
+        if [ "$on" = yes ]; then ok "${TIMED[$f]} happen on time"
+        elif [ $INSTALLED = 1 ] && "$BIN/prime-timers" sync "$f" >>"$LOG" 2>&1; then
+            fixd "${TIMED[$f]} had stopped happening on time — switched them back on"
+        else
+            echo "the $f timer isn't running" >>"$LOG"
+            bad "${TIMED[$f]} aren't happening on time — Update everything puts them back"; need_update=1
+        fi
+    done < <("$BIN/prime-timers" status 2>/dev/null)
+fi
+
 tip()  { say tip "$1"; }   # worth knowing, never nags at login
 row() { # level, finding, optional advice or button label, fixed repair ID
     if [ -n "${PRIME_PANEL:-}" ] && [[ "${4:-}" =~ ^[a-z]+(-[a-z]+)*$ ]] && [ -n "${3:-}" ]; then

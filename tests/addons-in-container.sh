@@ -12,7 +12,7 @@
 set -u
 REPO="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
 IMAGES="${IMAGES:-archlinux:latest debian:bookworm-slim}"
-command -v docker >/dev/null || { echo "  SKIP  docker is not installed"; exit 0; }
+command -v docker >/dev/null || { echo "  SKIP  docker is not installed (nothing was checked)"; exit 2; }
 DIST="$(mktemp -d "${TMPDIR:-/tmp}/prime-addons-dist.XXXXXX")"
 trap 'rm -rf "$DIST"' EXIT
 bash "$REPO/tools/package-core.sh" "$DIST" >/dev/null || { echo "  FAIL  package-core.sh"; exit 1; }
@@ -53,7 +53,8 @@ ck "example dry run says portable"               "$C test $E | grep -q 'portable
 ck "example packs"                               "$C pack $E -o ~/dist | grep -q open-in-studio-1.0.0.tar.gz"
 ck "pack is reproducible"                        "$C pack $E -o ~/dist2 && [ \"\$(sha256sum < ~/dist/open-in-studio-1.0.0.tar.gz)\" = \"\$(sha256sum < ~/dist2/open-in-studio-1.0.0.tar.gz)\" ]"
 ck "install refuses without agreement"           "! $C addon install ~/dist/open-in-studio-1.0.0.tar.gz"
-ck "install shows the summary and installs"      "$C addon install ~/dist/open-in-studio-1.0.0.tar.gz --yes | grep -q 'File-manager action'"
+ck "code add-on needs --allow-code"             "$C addon install ~/dist/open-in-studio-1.0.0.tar.gz --yes 2>&1 | grep -q 'RUNS ITS OWN CODE' && [ ! -e ~/.config/prime/addons.d/open-in-studio ]"
+ck "install shows the summary and installs"      "$C addon install ~/dist/open-in-studio-1.0.0.tar.gz --yes --allow-code | grep -q 'File-manager action'"
 ck "enable adds Nemo, Open with and app-menu"    "$C addon enable open-in-studio && [ -f ~/.local/share/nemo/actions/prime-addon-open-in-studio--open.nemo_action ] && [ -f ~/.local/share/applications/prime-addon-open-in-studio--open-open.desktop ] && [ -f ~/.local/share/applications/prime-addon-open-in-studio--menu-open.desktop ]"
 ck "run --preview passes the file to Blender"    "$C run open-in-studio open ~/part.stl --preview | grep -q -- \"-- \$HOME/part.stl\$\""
 ck "disable removes every file it added"         "$C addon disable open-in-studio && [ -z \"\$(grep -rl 'for the add-on open-in-studio' ~/.local/share 2>/dev/null)\" ]"
@@ -67,8 +68,15 @@ with tarfile.open(fileobj=buf, mode="w:gz") as t:
     for name, data in (("evil/portable.json", m), ("evil/../../escape", b"x")):
         i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
 pathlib.Path.home().joinpath("evil.tar.gz").write_bytes(buf.getvalue())
+conf = b"TITLE='E'#$(touch $HOME/PWNED)\nDESCRIPTION=\"E\"\n"
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    for name, data in (("evil1/portable.json", m.replace(b'"evil"', b'"evil1"')), ("evil1/addon.conf", conf)):
+        i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+pathlib.Path.home().joinpath("evil1.tar.gz").write_bytes(buf.getvalue())
 PY
 ck "path traversal archive refused"              "! $C addon install ~/evil.tar.gz --yes && [ ! -e ~/.config/prime/addons.d/evil ] && [ ! -e ~/escape ]"
+ck "addon.conf with code refused, nothing ran"   "! $C addon install ~/evil1.tar.gz --yes --allow-code && [ ! -e ~/.config/prime/addons.d/evil1 ] && [ ! -e ~/PWNED ]"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail
 INNER
 

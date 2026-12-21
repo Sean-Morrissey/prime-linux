@@ -78,8 +78,8 @@ for image in $IMAGES; do
     case "$image" in
         arch*)            prep="pacman -Syu --noconfirm --needed --overwrite '*' python tar gzip >/dev/null" ;;   # a throwaway container: whole upgrade, no partial one
         debian*|ubuntu*)  prep="apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 >/dev/null" ;;
-        fedora*)          prep="dnf -y -q install python3 tar gzip >/dev/null" ;;
-        opensuse*)        prep="zypper -n -q install python3 tar gzip >/dev/null" ;;
+        fedora*)          prep="dnf -y -q install python3 tar gzip util-linux shadow-utils >/dev/null" ;;
+        opensuse*)        prep="zypper -n -q install python3 tar gzip util-linux shadow >/dev/null" ;;
         *) echo "  SKIP  no recipe for $image"; continue ;;
     esac
     if docker run --rm -v "$DIST:/dist:ro" "$image" bash -c "

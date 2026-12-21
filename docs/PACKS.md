@@ -35,9 +35,12 @@ lost. It lists them, with the exact command to remove them too.
 | GameMode | Installed, and you're added to the `gamemode` group (not an admin group). Per game: Launch Options `gamemoderun %command%`. |
 | FPS overlay (MangoHud) | Loaded into games but hidden. `Super+Alt+H` shows it for the next game; `Right Shift+F12` inside a game. Settings in `~/.config/MangoHud/MangoHud.conf` (written once, then yours). |
 | Performance mode | `Super+Alt+P` switches the power profile to *performance* and back to what it was. A speedometer shows in the bar while it's on (click to switch off). Uses power-profiles-daemon (or tuned-ppd). |
+| Graphics card fans and power | LACT, for AMD and Intel graphics and NVIDIA's own driver (not NVIDIA's open driver or a virtual machine). Its service runs as administrator, so the pack doesn't switch it on: the menu row (also in Settings → Graphics and Prime Control) switches it on the first time you open it, with one password prompt, and opens LACT. `prime-gaming lact` does the same; the health check lists the service as a suggestion while it's off. Prime's uninstall switches it back off. |
+| Processor speed buttons | `cpupower`, for Prime Control's speed and energy buttons (they ask for your password each time). |
+| Steam and Proton report | Read-only: Proton versions, overlay tools, each Steam game's Proton and launch options, and the likely cause of the last failed Proton launch. |
 | Window rules | Tearing allowed for games (lowest input lag), FreeSync/G-Sync in fullscreen, direct scanout, Wine/`.exe` games never trigger the lock screen, Steam's small windows float, Big Picture is fullscreen. Prime's defaults already make Steam games fullscreen and lock-proof. |
 
-Menu: Heroic · Lutris · Performance mode · FPS overlay · Proton versions · Gaming tips · Check my gaming setup.
+Menu: Heroic · Lutris · Performance mode · FPS overlay · Proton versions · Graphics card fans and power · Steam and Proton report · Gaming tips · Check my gaming setup.
 
 ### Coding — `Super+Alt+C`
 
@@ -128,7 +131,7 @@ own with the same name and different contents is never replaced.
 - **Never prompt in non-interactive mode.** `PRIME_NONINTERACTIVE=1` (the installer, the interview, tests): `ask` returns its default, so make the default the safe answer.
 - **Menu rows must resolve.** Start apps through `prime-addon open 'native-cmd|flatpak.id'` — it runs whichever is installed, or offers to install it — so `prime-menu --check` passes even before the apps are there.
 - **Shortcuts** go on `Super+Alt+<letter>`, and `tests/check-packs.sh` fails if two binds collide.
-- **No root daemons, no admin groups by default.** If something needs one (Docker), ask separately and say why it matters.
+- **No root daemons, no admin groups by default.** If something needs one (Docker; LACT in Gaming, the first time it opens), ask separately and say why it matters.
 - Verify package names with `pacman -Si` and Flathub IDs with `flatpak remote-info flathub <id>`.
 
 `layer/addons/_lib/pack.sh` has the shared helpers: `say`/`note`/`warn`, `ask`,

@@ -201,6 +201,20 @@ def audit(win):
     assert sub("Couldn't list the graphics cards") == "None were reported"
     lspci.write_text(keep)
     passed("Graphics without lspci, or with no card reported: says so in words, no blank 'Graphics' row")
+    tune = os.path.join(g["LAYER"], "addons/gaming/bin/prime-gaming")
+    g["has"] = lambda cmd: cmd != "lact" and real_has(cmd)           # this desktop may have its own LACT
+    show("graphics")
+    assert sub("Graphics card fans and power", groups()["Fans and power"]) == "Comes with the Gaming pack"
+    button("Graphics card fans and power").emit("clicked")
+    settle(.3)
+    assert win.list.get_selected_row().pid == "gaming"
+    g["has"] = lambda cmd: cmd == "lact" or real_has(cmd)
+    show("graphics")
+    button("Graphics card fans and power").emit("clicked")
+    assert launched[-1] == [tune, "lact"], launched[-1]
+    g["has"] = real_has
+    passed("Graphics: fans and power come with the Gaming pack (the row goes there); with LACT it opens "
+           "through the pack's helper, which switches its service on")
 
     show("processor")
     assert sub("Model") == "Intel Core i7-13700K" and sub("Cores").startswith("24 ")

@@ -5,7 +5,8 @@
 A dark GTK3 settings window (macOS-style sidebar + cards) that shows live
 CPU / GPU / RAM / storage / display / gaming state and lets you apply the
 changes that are safe to apply through the system's own tools
-(powerprofilesctl, cpupower via pkexec, lact / lactd, nwg-displays).
+(powerprofilesctl, nwg-displays; with the Gaming pack also cpupower via pkexec
+and LACT). Without the Gaming pack those rows say where they come from.
 Every external command is wrapped in a timeout + try/except, and every
 optional tool degrades to a labelled read-only row when it is missing.
 
@@ -317,6 +318,32 @@ def cpu_state():
         "model": cpu_model,
         "cores": ncores,
     }
+
+
+# The Gaming pack's helper: it installs cpupower and LACT, and `prime-gaming lact`
+# opens LACT after switching its service on (one password prompt).
+GAMING_TOOL = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "addons", "gaming", "bin", "prime-gaming")
+FROM_GAMING_PACK = "Comes with the Gaming pack: Settings → Gaming."
+
+
+def cpu_tuning_note(cpu):
+    """None when the speed buttons can be shown, else the line that explains why not."""
+    if not which("cpupower"):
+        return "To change this, switch on the Gaming pack (Settings → Gaming)."
+    if not which("pkexec") or not (cpu.get("avail_governors") or cpu.get("avail_epp")):
+        return "You can view this setting here but can’t change it."
+    return None
+
+
+def graphics_tuning(lact):
+    """What the graphics card fans and power row offers: ("open", argv) or ("note", text)."""
+    if not lact["installed"]:
+        return "note", "Graphics card fans and power: " + FROM_GAMING_PACK
+    if os.access(GAMING_TOOL, os.X_OK):
+        return "open", [GAMING_TOOL, "lact"]
+    if lact["active"]:
+        return "open", ["lact", "gui"]
+    return "note", "Graphics controls are unavailable while the LACT service is stopped."
 
 
 def lact_state():
@@ -1027,14 +1054,15 @@ class PrimeControl(Gtk.Window):
         for c in self.perf_gov_row.get_children():
             self.perf_gov_row.remove(c)
         self.perf_gov_label.set_text("Speed control: %s" % cpu["governor"])
-        if which("pkexec") and which("cpupower") and cpu["avail_governors"]:
+        why = cpu_tuning_note(cpu)
+        if not why and cpu["avail_governors"]:
             for gov in cpu["avail_governors"]:
                 b = Gtk.Button(label=gov)
                 _style(b, "accent" if gov == cpu["governor"] else "dim")
                 b.connect("clicked", self._apply_governor, gov)
                 self.perf_gov_row.pack_start(b, False, False, 0)
         else:
-            note = Gtk.Label(label="You can view this setting here but can’t change it.")
+            note = Gtk.Label(label=why or "You can view this setting here but can’t change it.")
             note.set_line_wrap(True)
             _style(note, "badge")
             self.perf_gov_row.pack_start(note, False, False, 0)
@@ -1043,14 +1071,14 @@ class PrimeControl(Gtk.Window):
         for c in self.perf_epp_row.get_children():
             self.perf_epp_row.remove(c)
         self.perf_epp_label.set_text("Energy preference: %s" % cpu["epp"])
-        if which("pkexec") and which("cpupower") and cpu["avail_epp"]:
+        if not why and cpu["avail_epp"]:
             for epp in cpu["avail_epp"]:
                 b = Gtk.Button(label=epp)
                 _style(b, "accent" if epp == cpu["epp"] else "dim")
                 b.connect("clicked", self._apply_epp, epp)
                 self.perf_epp_row.pack_start(b, False, False, 0)
         else:
-            note = Gtk.Label(label="You can view this setting here but can’t change it.")
+            note = Gtk.Label(label=why or "You can view this setting here but can’t change it.")
             note.set_line_wrap(True)
             _style(note, "badge")
             self.perf_epp_row.pack_start(note, False, False, 0)
@@ -1065,20 +1093,14 @@ class PrimeControl(Gtk.Window):
             % (gpu["sclk_mhz"] or "—", gpu["mclk_mhz"] or "—",
                gpu["power_w"] or "—", gpu["power_cap_w"] or "—", fan_txt)
         )
-        if gpu["lact_installed"] and gpu["lact_active"]:
-            open_lact = Gtk.Button(label="Open LACT graphics controls…")
+        kind, what = graphics_tuning({"installed": gpu["lact_installed"], "active": gpu["lact_active"]})
+        if kind == "open":
+            open_lact = Gtk.Button(label="Graphics card fans and power…")
             _style(open_lact, "accent")
-            open_lact.connect("clicked", self._open_lact)
+            open_lact.connect("clicked", self._open_lact, what)
             self.perf_gpu_row.pack_start(open_lact, False, False, 0)
-        elif gpu["lact_installed"]:
-            note = Gtk.Label(label="Graphics controls are unavailable while the LACT service is stopped.")
-            note.set_line_wrap(True)
-            _style(note, "warn")
-            self.perf_gpu_row.pack_start(note, False, False, 0)
         else:
-            note = Gtk.Label(
-                label="Install LACT to adjust graphics speed, power and cooling."
-            )
+            note = Gtk.Label(label=what)
             note.set_line_wrap(True)
             _style(note, "badge")
             self.perf_gpu_row.pack_start(note, False, False, 0)
@@ -1107,9 +1129,9 @@ class PrimeControl(Gtk.Window):
             show_error_dialog(self, "Could not switch performance mode", msg)
         self._refresh_performance()
 
-    def _open_lact(self, _b):
+    def _open_lact(self, _b, argv):
         try:
-            subprocess.Popen(["lact", "gui"], start_new_session=True)
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)
         except Exception as exc:
             show_error_dialog(self, "Could not open LACT", str(exc))
 

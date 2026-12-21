@@ -393,7 +393,7 @@ else
     for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
              prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
              prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
-             prime-control prime-gaming-check prime-switch prime-rea prime-import; do
+             prime-control prime-switch prime-import; do
         run ln -sfn "$LAYER/bin/$c" "$HOME/.local/bin/$c"
     done
     ok "Commands: prime-update, prime-doctor, prime-addon, prime-theme, prime-webapp, prime-about, prime-notify, prime-uninstall"
@@ -505,7 +505,6 @@ else
         systemctl is-enabled --quiet prime-system-update.timer && systemctl is-active --quiet prime-system-update.timer \
             || die "Automatic update checks could not start. Check the setup log and try again."
     fi
-    if pacman -Qq lact >/dev/null 2>&1; then enable_svc lactd.service "GPU fan and power control"; fi
     done_step 6
 fi
 

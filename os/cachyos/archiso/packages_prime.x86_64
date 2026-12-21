@@ -172,11 +172,9 @@ wf-recorder
 wtype
 
 # Additional desktop dependencies
-cpupower
 dnsmasq
 espeak-ng
 grub-btrfs
-lact
 networkmanager-openvpn
 orca
 pcmanfm-qt

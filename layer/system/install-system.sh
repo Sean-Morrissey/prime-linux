@@ -24,6 +24,9 @@
 #   /etc/pacman.d/hooks/zz-prime-desktop-backup.hook     + /usr/share/libalpm/scripts/prime-desktop-backup-all
 #   /etc/sysctl.d/90-prime-security.conf + firewall      (prime-security apply)
 #   File History: snapper "home" config + timers         (prime-file-history setup)
+# And once, on computers from before rc.3: LACT's service (graphics card fans and
+# power), which the installer used to switch on everywhere, is switched off unless
+# an account here uses the Gaming pack (review_lactd).
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 LAYER="$(readlink -f "$HERE/..")"
@@ -169,7 +172,9 @@ install_all() {
   local main_; main_="$(sed -n 's/^MAIN_USER=//p' "$conf" | tail -1)"
   [ -n "$main_" ] && remember_user "$main_"
   [ -n "$USER_NAME" ] && [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && remember_user "$USER_NAME"
-  [ -e "$ROOT/var/lib/prime-linux/updates/installed-at" ] || date +%s > "$ROOT/var/lib/prime-linux/updates/installed-at"
+  local fresh=0
+  [ -e "$ROOT/var/lib/prime-linux/updates/installed-at" ] || { fresh=1; date +%s > "$ROOT/var/lib/prime-linux/updates/installed-at"; }
+  review_lactd "$fresh"
 
   local policy; policy="$(sed -n 's/^POLICY=//p' "$conf" | tail -1)"
   if live; then
@@ -217,6 +222,41 @@ install_all() {
 }
 
 USERS_FILE="$ROOT/var/lib/prime-linux/users"
+LACTD_REVIEWED="$ROOT/var/lib/prime-linux/lactd-reviewed"
+LACTD_WANTS="$ROOT/etc/systemd/system/multi-user.target.wants/lactd.service"
+# home_of NAME: that account's home folder (under --root: from DIR/etc/passwd)
+home_of() {
+  local h
+  if [ -n "$ROOT" ]; then h="$(awk -F: -v u="$1" '$1 == u { print $6; exit }' "$ROOT/etc/passwd" 2>/dev/null)"
+  else h="$(getent passwd "$1" | cut -d: -f6)"; fi
+  [ -n "$h" ] && printf '%s%s\n' "$ROOT" "$h"
+}
+# Before rc.3 the installer switched LACT's root service on wherever lact was
+# installed. Packs ask before running anything as root, so it now comes with the
+# Gaming pack and starts the first time someone opens it. Once per computer: if the
+# service is on and no Prime account here has the Gaming pack on, switch it off and
+# say so (the package stays). Done only once, so a later choice is never undone; a
+# first install (review_lactd 1) never switched it on, so it leaves it as it is.
+review_lactd() {
+  [ -e "$LACTD_REVIEWED" ] && return 0
+  local u h known=0 gaming=0 enabled=0
+  if [ "${1:-0}" = 1 ]; then mkdir -p "$(dirname "$LACTD_REVIEWED")" && : > "$LACTD_REVIEWED"; return 0; fi
+  while read -r u; do
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || continue
+    h="$(home_of "$u")" && [ -d "$h" ] || continue
+    known=1
+    grep -qx gaming "$h/.config/prime/addons" 2>/dev/null && gaming=1
+  done < <({ cat "$USERS_FILE" 2>/dev/null; echo "$USER_NAME"; } | sort -u)
+  [ $known = 1 ] || return 0                     # no account to ask: decide next time
+  if live; then systemctl is-enabled --quiet lactd.service 2>/dev/null && enabled=1
+  else [ -L "$LACTD_WANTS" ] && enabled=1; fi
+  if [ $enabled = 1 ] && [ $gaming = 0 ]; then
+    if live; then systemctl disable --now lactd.service >/dev/null 2>&1 || return 0
+    else rm -f "$LACTD_WANTS"; fi
+    say "Graphics card fans and power (LACT) switched off: it now comes with the Gaming pack and starts when you open it"
+  fi
+  mkdir -p "$(dirname "$LACTD_REVIEWED")" && : > "$LACTD_REVIEWED"
+}
 remember_user() { # remember_user NAME — once, kept sorted
   mkdir -p "$(dirname "$USERS_FILE")"
   { cat "$USERS_FILE" 2>/dev/null; echo "$1"; } | grep -E '^[a-z_][a-z0-9_-]{0,31}$' | sort -u > "$USERS_FILE.new"
@@ -282,7 +322,9 @@ case "$cmd" in
     [ -f "$ROOT/etc/prime/updates.conf" ] && sed_set "$ROOT/etc/prime/updates.conf" "MAIN_USER=$USER_NAME"
     exit 0 ;;
   uninstall)    uninstall_all ;;
-  needs-update) s="$(stale_files)"; [ -z "$s" ] && exit 0; printf '%s\n' "$s"; exit 1 ;;
+  needs-update) s="$(stale_files)"; [ -e "$LACTD_REVIEWED" ] || s="${s:+$s
+}graphics card service review (once)"
+                [ -z "$s" ] && exit 0; printf '%s\n' "$s"; exit 1 ;;
   status)
     s="$(stale_files)"
     if [ -z "$s" ]; then echo "Prime system pieces: installed and current"

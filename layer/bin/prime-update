@@ -403,7 +403,7 @@ unset u_gone
 for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
          prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
          prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
-         prime-control prime-gaming-check prime-switch prime-rea prime-import; do
+         prime-control prime-switch prime-import; do
     [ -x "$LAYER/bin/$c" ] && ln -sfn "$LAYER/bin/$c" "$HOME/.local/bin/$c"
 done
 for d in "$LAYER"/applications/*.desktop; do

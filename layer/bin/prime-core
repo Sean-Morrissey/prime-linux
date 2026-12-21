@@ -107,7 +107,24 @@ def main():
     action.add_argument("name")
     action.add_argument("action")
     action.add_argument("--preview", action="store_true")
+    create = commands.add_parser("create", help="make a personal add-on, initially off")
+    create.add_argument("name")
+    source = create.add_mutually_exclusive_group()
+    source.add_argument("--role", choices=ROLES, default="files")
+    source.add_argument("--command", nargs=argparse.REMAINDER, help="program followed by its arguments")
+    validate = commands.add_parser("validate", help="check a portable manifest without running it")
+    validate.add_argument("name")
     args = parser.parse_args()
+    if args.verb == "create":
+        initial = ["open", args.role] if args.command is None else ["exec", *args.command]
+        folder = prime_modules.create(args.name, initial, ROLES)
+        print(f"Created {folder}. Edit portable.json to change the action.")
+        print(f"Preview with prime-core run {args.name} start --preview")
+        return 0
+    if args.verb == "validate":
+        title, actions = prime_modules.read(args.name, ROLES)
+        print(f"{title} · valid portable actions · {', '.join(actions)}")
+        return 0
     if args.verb == "list":
         names = prime_modules.names()
         if not names:

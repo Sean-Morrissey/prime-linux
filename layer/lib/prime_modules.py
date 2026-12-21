@@ -29,8 +29,12 @@ def read(name, roles):
     path = directory(name) / "portable.json"
     if not path.is_file():
         raise ValueError(f"No portable actions for {name}. See prime-core list.")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("version") != 1:
+    return validate(json.loads(path.read_text(encoding="utf-8")), name, roles)
+
+
+def validate(data, name, roles):
+    path = f"{name}/portable.json"
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError(f"{name} needs a version 1 manifest.")
     title = data.get("title")
     actions = data.get("actions")
@@ -52,6 +56,37 @@ def read(name, roles):
             continue
         raise ValueError(f"Unsupported action {key!r} in {path}")
     return title, actions
+
+
+def create(name, action, roles):
+    # Reserve the bundled names even when only the Core archive is present.
+    target = directory(name)
+    if name in {"gaming", "creator", "coding", "student", "ai"} or target.parent == SHIPPED:
+        raise ValueError(f"{name} is a shipped add-on. Choose another name.")
+    title = name.replace("-", " ").replace("_", " ").title()
+    manifest = {"version": 1, "title": title, "actions": {"start": action}}
+    validate(manifest, name, roles)
+    menu = {"sections": [{"id": name, "label": title, "items": [
+        {"id": f"{name}.start", "label": title, "kind": "run",
+         "cmd": f"exec prime-core run {name} start"}]}]}
+    # Reserve the directory first. Write addon.conf last so the desktop only
+    # discovers the new entry once the menu and action are in place.
+    target.mkdir(mode=0o700, parents=True)
+    created = []
+    try:
+        for filename, content in [("menu.json", json.dumps(menu, indent=2)),
+                                  ("portable.json", json.dumps(manifest, indent=2)),
+                                  ("addon.conf", f'TITLE="{title}"\nDESCRIPTION="Personal Prime action"')]:
+            path = target / filename
+            with path.open("x", encoding="utf-8") as stream:
+                created.append(path)
+                stream.write(content + "\n")
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        target.rmdir()
+        raise
+    return target
 
 
 def command(action, desktop_command):

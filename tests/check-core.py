@@ -38,6 +38,35 @@ class CoreTests(unittest.TestCase):
         self.assertIn("manager", json.loads(self.cli("status", "--json")))
         self.cli("plan", "--bad-flag", ok=False)
 
+    def test_create_and_toggle(self):
+        addon = CORE.with_name("prime-addon")
+        menu = CORE.with_name("prime-menu")
+        self.env["PATH"] = f"{CORE.parent}:" + self.env["PATH"]
+        self.env["XDG_RUNTIME_DIR"] = str(self.home)
+        self.cli("create", "design", "--command", "xdg-open", "two words; $HOME", program=addon)
+        config = self.home / ".config/prime"
+        self.assertFalse((config / "addons").exists())
+        manifest = config / "addons.d/design/portable.json"
+        original = manifest.read_bytes()
+        self.cli("validate", "design", program=addon)
+        self.cli("create", "design", ok=False)
+        self.cli("create", "creator", ok=False)
+        self.cli("create", "../oops", ok=False)
+        self.cli("create", "empty", "--command", ok=False)
+        self.assertEqual(original, manifest.read_bytes())
+        self.assertEqual(self.cli("run", "design", "start"), "two words; $HOME")
+        self.cli("enable", "design", program=addon)
+        self.assertIn("design.start", self.cli("--list", "--section", "design", program=menu))
+        self.env["PRIME_MENU_DRY"] = "1"
+        self.assertEqual(self.cli("--run", "design.start", program=menu),
+                         "RUN: exec prime-core run design start")
+        self.cli("disable", "design", program=addon)
+        self.assertNotIn("design.start", self.cli("--json", program=menu))
+        self.assertEqual(original, manifest.read_bytes())
+        manifest.write_text('{"version":1,"title":"Broken","actions":{"start":["open","wrong"]}}')
+        self.cli("validate", "design", ok=False)
+        self.cli("run", "design", "start", ok=False)
+
     def test_main_addons(self):
         output = self.cli("list")
         for name in ("ai", "coding", "creator", "gaming", "student"):
@@ -46,7 +75,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.cli("run", "ai", "ask", "--preview"), "gtk-launch prime-ask.desktop")
         self.cli("run", "student", "missing", ok=False)
         self.cli("run", "../gaming", "steam", ok=False)
-        self.env["PATH"] = str(self.home) + ":/usr/bin"
         # Force a deterministic fallback even on a workstation with Blender.
         with patch("shutil.which", side_effect=[None, "/fake/flatpak"]), \
              patch("subprocess.run") as run:

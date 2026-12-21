@@ -606,6 +606,9 @@ fi
 if [ $DRY = 0 ] && [ "${addons_was_present:-0}" = 0 ]; then
     for a in "$HOME"/.config/prime/addons.d/*/addon.conf; do
         [ -f "$a" ] || continue
+        # Portable actions can predate the desktop. Their presence alone
+        # does not mean the user chose to add them to the Prime menu.
+        [ ! -f "${a%/*}/portable.json" ] || continue
         n="$(basename "$(dirname "$a")")"
         grep -qxF "$n" "$HOME/.config/prime/addons" 2>/dev/null && continue
         info "Your own add-on '$n' is here but switched off — switching it back on"

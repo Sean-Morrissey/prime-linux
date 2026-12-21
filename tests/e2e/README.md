@@ -8,7 +8,25 @@ bash ~/Projects/prime-linux/tests/e2e/run-all.sh
 
 `--fast` skips the journey layer (no windows are opened). `--layer journeys` runs
 one layer. Every layer prints a PASS/FAIL table, writes its own log and
-screenshots under `results/<timestamp>/`, and exits non-zero on failure.
+screenshots under `~/.local/state/prime/test-results/<timestamp>/<layer>/`
+(`$XDG_STATE_HOME` is honoured; set `PRIME_TEST_RESULTS` to choose the run
+folder), and exits non-zero on failure. Results never go inside the checkout:
+it may be the installed desktop, whose clean tree is itself a contract.
+
+## Optional components
+
+Some parts are optional: a person can leave them out or switch them off. The
+Whiteboard add-on is one. `lib/common.sh` reads each one's state and the layers
+assert what that state promises:
+
+| state | what is checked |
+|---|---|
+| enabled | it must work: service active, board answers, a keyboard path exists |
+| switched off (installed, disabled) | service inactive, and no shortcut or menu entry still opens it |
+| not installed | `SKIP` with the reason; nothing else |
+
+The tests never start, enable or re-enable an optional component.
+`tests/check-e2e-lib.sh` covers this logic with fixtures, without a desktop.
 
 Nothing here edits the desktop, restarts a bar or service, or needs sudo.
 Layer 3 opens its own windows and closes them again, including when it fails.

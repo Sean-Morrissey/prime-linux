@@ -3,7 +3,9 @@
 #
 # Each contract asserts one guarantee about the desktop that must not regress.
 # Run with:  bash contracts.sh
-# Results land in results/<timestamp>/contracts/ ; exit non-zero on any failure.
+# Results land in $PRIME_TEST_RESULTS/contracts/ (default
+# ~/.local/state/prime/test-results/<timestamp>/contracts/, never inside the
+# checkout; see lib/common.sh); exit non-zero on any failure.
 #
 # Contract 1  notifications-carry-actions : prime-notify's Notify call carries a
 #              non-empty actions array; bare notify-send sends an EMPTY one.
@@ -35,8 +37,9 @@ else
   CHECK_LAYER="$REPO_LAYER"
 fi
 TS="$(date +%Y%m%d-%H%M%S)"
-RESULTS="$SELF/results/$TS/contracts"
-mkdir -p "$RESULTS"
+# shellcheck source=lib/common.sh
+. "$SELF/lib/common.sh"
+RESULTS="$(e2e_results_dir contracts)" || exit 2
 
 LAYER_CSS="$LAYER/default/waybar/style.css"
 OVERRIDE_CSS="$HOME_DIR/.config/prime/addons.d/my-desktop/waybar.css"
@@ -375,18 +378,26 @@ contract_keyboard() {
   # typing box
   b="$(find_bind 'prime-spotlight')"
   if [ -n "$b" ]; then ok "typing box → $b (prime-spotlight)"; else bad "typing box has no keyboard path"; rc=1; fi
-  # whiteboard — no direct bind; reached through the Start menu (SUPER X)
-  b="$(find_bind 'prime-board|whiteboard')"
-  if [ -n "$b" ]; then
-    ok "whiteboard → $b"
-  elif grep -q '"prime.board"' "$HOME_DIR/.config/prime/menu.json" 2>/dev/null; then
-    ok "whiteboard → (indirect) SUPER X → Start menu → \"Whiteboard\" (menu.json: prime.board)"
-  elif ! [ -e "$HOME_DIR/.config/systemd/user/prime-whiteboard.service" ] && ! prime_cmd prime-board >/dev/null \
-       && ! grep -rqs 'prime-board\|whiteboard' "$HOME_DIR/.config/prime/addons.d" "$HOME_DIR/.config/waybar" 2>/dev/null; then
-    ok "whiteboard → n/a: not installed here (it ships in a personal add-on, not the layer)"
-  else
-    bad "whiteboard has no keyboard path"; rc=1
-  fi
+  # whiteboard — an optional personal add-on: enabled → it must have a keyboard
+  # path (a bind, or the Start menu on SUPER X); switched off → nothing may still
+  # open it; not installed → skipped, and said so
+  local wb_state; wb_state="$(optional_state whiteboard)"
+  case "$wb_state" in
+    enabled)
+      b="$(find_bind 'prime-board|whiteboard')"
+      if [ -n "$b" ]; then
+        ok "whiteboard → $b"
+      elif grep -q '"prime.board"' "$HOME_DIR/.config/prime/menu.json" 2>/dev/null; then
+        ok "whiteboard → (indirect) SUPER X → Start menu → \"Whiteboard\" (menu.json: prime.board)"
+      else
+        bad "whiteboard is enabled but has no keyboard path"; rc=1
+      fi ;;
+    disabled)
+      local wb_entries; wb_entries="$(optional_entry_points whiteboard)"
+      if [ -z "$wb_entries" ]; then ok "whiteboard → switched off here; no shortcut or menu entry opens it"
+      else bad "whiteboard is switched off but still reachable:"; printf '%s\n' "$wb_entries" | sed 's/^/    ✗   /'; rc=1; fi ;;
+    *) echo "    - SKIP whiteboard: not installed here (optional personal add-on, not in the layer)" ;;
+  esac
   # dock / minimised windows
   b="$(find_bind 'togglespecialworkspace|restore-minimised')"
   if [ -n "$b" ]; then ok "dock/minimised windows → $b"; else bad "dock/minimised windows has no keyboard path"; rc=1; fi

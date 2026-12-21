@@ -194,13 +194,12 @@ install_all() {
     if [ ! -e /etc/snapper/configs/root ] && snapper --no-dbus -c root create-config / >/dev/null 2>&1; then
       say "system snapshots: on (snapper root)"
     fi
-    if [ -e /etc/snapper/configs/root ] && pacman -Qq grub-btrfs >/dev/null 2>&1 && [ -d /boot/grub ]; then
-      systemctl enable --now grub-btrfsd.service >/dev/null 2>&1 || true
-    fi
     if [ -e /etc/snapper/configs/root ] && pacman -Qq limine-snapper-sync >/dev/null 2>&1; then
       systemctl enable --now limine-snapper-sync.service >/dev/null 2>&1 || true
     fi
   fi
+  # GRUB's snapshot watcher: only where it can work and Prime introduces it
+  if live; then review_grub_btrfsd "$fresh"; fi
   # File History: automatic snapshots of the home disk (btrfs only; says so otherwise)
   if live; then "$LIB/prime-file-history" setup ${USER_NAME:+--user "$USER_NAME"} | sed 's/^  /    /'; fi
   if [ "$SECURITY" = 1 ]; then
@@ -256,6 +255,35 @@ review_lactd() {
     say "Graphics card fans and power (LACT) switched off: it now comes with the Gaming pack and starts when you open it"
   fi
   mkdir -p "$(dirname "$LACTD_REVIEWED")" && : > "$LACTD_REVIEWED"
+}
+# The GRUB snapshot watcher (grub-btrfsd) lists new snapshots in the boot menu.
+# Prime switches it on only when it can work and only when Prime is the one
+# introducing it: a first Prime install on this computer, every prerequisite
+# present (the unit, inotifywait from inotify-tools, a GRUB install, a btrfs root
+# with snapper snapshots) and nobody has masked it. On a computer Prime is already
+# on, a disabled watcher is an administrator's choice and is left alone. Each skip
+# says why in one line. SYS is "" here; tests point it at a fake root.
+SYS=""
+review_grub_btrfsd() { # review_grub_btrfsd FRESH(0|1)
+  local state
+  pacman -Qq grub-btrfs >/dev/null 2>&1 || return 0            # not a GRUB snapshot setup
+  if [ ! -d "$SYS/boot/grub" ]; then say "GRUB snapshot watcher: skipped, GRUB is not installed in /boot/grub"; return 0; fi
+  if [ "$(findmnt -no FSTYPE / 2>/dev/null)" != btrfs ]; then say "GRUB snapshot watcher: skipped, the root disk is not btrfs"; return 0; fi
+  if [ ! -e "$SYS/etc/snapper/configs/root" ]; then say "GRUB snapshot watcher: skipped, system snapshots are not set up"; return 0; fi
+  state="$(systemctl is-enabled grub-btrfsd.service 2>/dev/null)"
+  case "$state" in
+    enabled|enabled-runtime|static|indirect|alias|linked|linked-runtime) return 0 ;;   # already decided
+    masked|masked-runtime) say "GRUB snapshot watcher: left masked, as set on this computer"; return 0 ;;
+    disabled) ;;
+    *) say "GRUB snapshot watcher: skipped, grub-btrfsd.service is not installed"; return 0 ;;
+  esac
+  if [ "${1:-0}" != 1 ]; then say "GRUB snapshot watcher: left off, it was switched off on this computer before this update"; return 0; fi
+  if ! command -v inotifywait >/dev/null 2>&1; then
+    say "GRUB snapshot watcher: not switched on, it needs inotifywait (package inotify-tools)"; return 0
+  fi
+  if systemctl enable --now grub-btrfsd.service >/dev/null 2>&1; then say "GRUB snapshot watcher: on (new snapshots appear in the boot menu)"
+  else say "GRUB snapshot watcher: could not be switched on. Check and fix shows the boot menu status"; fi
+  return 0
 }
 remember_user() { # remember_user NAME — once, kept sorted
   mkdir -p "$(dirname "$USERS_FILE")"

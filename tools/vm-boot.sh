@@ -3,7 +3,8 @@
 #
 # The point of this: nobody should need podman, the bluebuild CLI or sudo on their own
 # machine to see the real thing. CI builds the image and the disk; this fetches the
-# disk and boots it. Nothing here touches the host beyond writing a qcow2 into .vm/.
+# disk and boots it. Nothing here touches the host beyond writing a qcow2 into
+# ${PRIME_VM_BOOT_DIR:-~/.cache/prime/vm-boot} (never into this checkout).
 #
 #   tools/vm-boot.sh fetch [run-id]   download the newest qcow2 (default: latest good run)
 #   tools/vm-boot.sh boot             start it (KVM, UEFI, virtio, host :2222 -> guest :22)
@@ -18,8 +19,7 @@
 # of the unattended cycle against the real bootc backend.
 
 set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VM_DIR="$ROOT/.vm"
+VM_DIR="${PRIME_VM_BOOT_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/prime/vm-boot}"
 DISK="$VM_DIR/prime-linux.qcow2"
 VARS="$VM_DIR/OVMF_VARS.fd"
 WORKFLOW="build-disk.yml"

@@ -70,7 +70,7 @@ case "${1:-}" in
     snap-pac)    root "Snapshots before every install" pacman -S --needed --noconfirm snap-pac ;;
     boot-menu)   case "$(boot_menu)" in
                      limine) root "Snapshots in the boot menu" bash -c 'pacman -S --needed --noconfirm limine-snapper-sync && systemctl enable --now limine-snapper-sync.service' ;;
-                     grub)   root "Snapshots in the boot menu" bash -c 'pacman -S --needed --noconfirm grub-btrfs && systemctl enable --now grub-btrfsd.service' ;;
+                     grub)   root "Snapshots in the boot menu" bash -c 'pacman -S --needed --noconfirm grub-btrfs inotify-tools && systemctl enable --now grub-btrfsd.service' ;;
                      *)      echo "This computer's boot menu can't list snapshots — undo works from the desktop instead." >&2; exit 1 ;;
                  esac ;;
     undo-app)    root "Installing the undo app" pacman -S --needed --noconfirm btrfs-assistant ;;

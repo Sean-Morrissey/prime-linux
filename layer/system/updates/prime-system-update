@@ -299,7 +299,9 @@ snapshots_tsv() { # level<TAB>message<TAB>what to do, in words<TAB>prime-fix nam
       fi ;;
     grub)
       if pacman -Qq grub-btrfs >/dev/null 2>&1; then
-        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\t\n'
+        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1 && ! command -v inotifywait >/dev/null 2>&1; then
+          printf 'bad\tThe boot menu'"'"'s list of snapshots can'"'"'t update: a part it needs is missing\tShow them in the boot menu\tboot-menu\n'
+        elif systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\t\n'
         else printf 'bad\tNew snapshots don'"'"'t appear in the boot menu, so you can'"'"'t start from one\tShow them in the boot menu\tboot-menu\n'; fi
         grep -Eq '^[[:space:]]*HOOKS=.*grub-btrfs-overlayfs' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null \
           || printf 'warn\tStarting from a snapshot may stop with a read-only error\tA one-time start-up setting fixes it — whoever helps you can add it (Get help makes a report that names it)\t\n'

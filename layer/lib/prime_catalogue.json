@@ -4,20 +4,31 @@
   "apps": {
     "audacity": {"arch": "audacity", "debian": "audacity", "fedora": "audacity", "suse": "audacity", "flatpak": "org.audacityteam.Audacity"},
     "blender": {"arch": "blender", "debian": "blender", "fedora": "blender", "suse": "blender", "flatpak": "org.blender.Blender"},
+    "code": {"arch": "code", "debian": null, "fedora": null, "suse": null, "flatpak": "com.visualstudio.code",
+             "note": "Visual Studio Code comes from Microsoft's own repository, not the distribution's"},
     "firefox": {"arch": "firefox", "debian": "firefox-esr", "ubuntu": null, "fedora": "firefox", "suse": "MozillaFirefox", "flatpak": "org.mozilla.firefox",
                 "note": "Ubuntu's apt package only installs the Snap"},
     "flatpak": {"arch": "flatpak", "debian": "flatpak", "fedora": "flatpak", "suse": "flatpak"},
+    "gamemode": {"arch": "gamemode", "debian": "gamemode", "fedora": "gamemode", "suse": "gamemode"},
     "gimp": {"arch": "gimp", "debian": "gimp", "fedora": "gimp", "suse": "gimp", "flatpak": "org.gimp.GIMP"},
     "git": {"arch": "git", "debian": "git", "fedora": "git", "suse": "git"},
     "github-cli": {"arch": "github-cli", "debian": "gh", "fedora": "gh", "suse": "gh"},
+    "heroic": {"arch": null, "cachyos": "heroic-games-launcher", "debian": null, "fedora": null, "suse": null,
+               "opensuse-tumbleweed": "heroic-games-launcher", "flatpak": "com.heroicgameslauncher.hgl"},
     "inkscape": {"arch": "inkscape", "debian": "inkscape", "fedora": "inkscape", "suse": "inkscape", "flatpak": "org.inkscape.Inkscape"},
     "kdenlive": {"arch": "kdenlive", "debian": "kdenlive", "fedora": "kdenlive", "suse": "kdenlive", "flatpak": "org.kde.kdenlive"},
     "krita": {"arch": "krita", "debian": "krita", "fedora": "krita", "suse": "krita", "flatpak": "org.kde.krita"},
     "libreoffice": {"arch": "libreoffice-fresh", "debian": "libreoffice", "fedora": "libreoffice", "suse": "libreoffice", "flatpak": "org.libreoffice.LibreOffice"},
+    "lutris": {"arch": "lutris", "debian": null, "ubuntu": "lutris", "fedora": "lutris", "suse": "lutris", "flatpak": "net.lutris.Lutris"},
+    "mangohud": {"arch": "mangohud", "debian": "mangohud", "fedora": "mangohud", "suse": "mangohud"},
     "obs": {"arch": "obs-studio", "debian": "obs-studio", "fedora": "obs-studio", "suse": null, "flatpak": "com.obsproject.Studio",
             "note": "openSUSE ships OBS Studio in the separate Packman repository"},
     "podman": {"arch": "podman", "debian": "podman", "fedora": "podman", "suse": "podman"},
     "ripgrep": {"arch": "ripgrep", "debian": "ripgrep", "fedora": "ripgrep", "suse": "ripgrep"},
-    "xournalpp": {"arch": "xournalpp", "debian": "xournalpp", "fedora": "xournalpp", "suse": "xournalpp", "flatpak": "com.github.xournalpp.xournalpp"}
+    "steam": {"arch": null, "cachyos": "steam", "debian": null, "ubuntu": "steam-installer", "fedora": null, "suse": null,
+              "opensuse-tumbleweed": "steam", "flatpak": "com.valvesoftware.Steam",
+              "note": "Steam is in a repository that is off by default here (multilib, contrib, RPM Fusion or non-oss)"},
+    "xournalpp": {"arch": "xournalpp", "debian": "xournalpp", "fedora": "xournalpp", "suse": "xournalpp", "flatpak": "com.github.xournalpp.xournalpp"},
+    "zotero": {"arch": "zotero", "debian": null, "fedora": null, "suse": null, "flatpak": "org.zotero.Zotero"}
   }
 }

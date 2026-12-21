@@ -592,6 +592,13 @@ class Lifecycle(Sandbox):
         if "Core will run:" in out:
             self.assertIn("Nothing was changed", out)
 
+    def test_install_of_an_archive_points_to_addon_install(self):
+        result = subprocess.run([str(CORE), "install", "my-addon-1.0.0.tar.gz"], env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.strip(), "To install an add-on archive, use: prime-core addon install ARCHIVE")
+        self.assertEqual(result.stdout, "")
+
     def test_unknown_names_and_actions(self):
         self.cli("addon", "enable", "nope", ok=False)
         self.cli("addon", "disable", "nope", ok=False)

@@ -6,5 +6,5 @@ Comment=Everything about this computer — Wi-Fi, sound, display, mouse, keyboar
 Exec=@LAYER@/bin/prime-system-settings
 Icon=preferences-system
 Categories=Settings;System;
-Keywords=settings;preferences;control;panel;wifi;sound;display;mouse;keyboard;cpu;gpu;storage;gaming;ai;bluetooth;
+Keywords=settings;preferences;control;panel;wifi;sound;display;mouse;keyboard;cpu;gpu;storage;gaming;ai;bluetooth;default;browser;
 StartupWMClass=org.primelinux.Settings

@@ -93,7 +93,7 @@ for r in sorted(rows, key=lambda r:(r["page"], r["line"])):
     t = r["title"]
     r["tested"] = "yes" if ("{…}" not in t and "‹" not in t and len(t) > 3 and t in tests_text) else ""
     out.append(r)
-ROFI = {"prime-wifi", "prime-bluetooth", "prime-keyboard", "prime-default-apps", "prime-addon",
+ROFI = {"prime-wifi", "prime-bluetooth", "prime-keyboard", "prime-addon",
         "prime-file-history", "prime-webapp", "prime-desktop-backup", "prime-emoji", "prime-clip-picker"}
 EXTERNAL = {"blueman-manager", "nwg-displays", "pavucontrol", "nm-connection-editor", "system-config-printer",
             "gnome-software", "gnome-text-editor", "swaync-client"}

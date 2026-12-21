@@ -92,7 +92,7 @@ The ones still missing are listed at the bottom with an owner.
 |---|---|---|---|
 | Keyboard layouts | edit input.conf | `prime-keyboard` searchable list, Super+Ctrl+Space switches, bar shows layout when 2+; installer copies the layout chosen in the CachyOS installer | better |
 | Displays | `hw-display`, edit monitors.conf | nwg-displays (GUI) | better |
-| Default apps / browser | `default-browser` etc. | `prime-default-apps` | have |
+| Default apps / browser | `default-browser` etc. | Settings → Apps → Default apps | have |
 | Printers | cups + system-config-printer | same; installer turns printing on | built |
 | Timezone | `menu-timezone`, tzupdate | set by the CachyOS installer | have (no menu row) |
 | Fonts switcher | `font-set` | — | pack (style) |

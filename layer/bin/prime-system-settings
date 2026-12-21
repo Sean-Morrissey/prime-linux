@@ -4152,9 +4152,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             r.add_suffix(rm)
             gw.add(r)
         if not rules:
-            info(gw, "No app rules yet", "For example: always open the calculator floating, in the middle",
+            info(gw, "No app rules yet", "For example: music always opens on workspace 2, or the calculator floats in the middle",
                  "preferences-system-windows-symbolic")
-        buttons_row(gw, "Add a rule for an app", "Float it, centre it, keep it on every workspace or fade it",
+        buttons_row(gw, "Add a rule for an app", "Always open it on a chosen workspace, float it, centre it, keep it on every workspace or fade it",
                     [("Add…", lambda *_a: rule_dialog(win), "suggested")])
         return gw
 

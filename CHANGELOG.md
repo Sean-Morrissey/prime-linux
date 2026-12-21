@@ -3,6 +3,18 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.2 — 2026-12-21
+
+Release candidate. Everything from rc.1, plus the things the owner's desktop had that a fresh Prime did not: every computer now gets the same desktop, sized to its hardware.
+
+### New
+
+- **Windows open side by side.** Tidy is now the default window layout, so a new window snaps into place instead of opening at the app's own size. Free is still in Settings → Appearance.
+- **A sound panel under the volume icon.** Click the volume icon for every speaker, pair of headphones, screen and Bluetooth device as a button, with volume, mute and a test sound, and the microphone with its level. Choosing an output moves what is already playing. A headset or Bluetooth device appears as soon as it connects.
+- **Choose where the next window opens.** Press Super+Shift+=, then open an app any way you like. Prime asks which desktop it goes on. Enter takes you there with it, and Alt+Enter sends it while you stay.
+- **Five desktops, always there.** Desktops 1–5 show on the bar from the start, on whichever screen you use. Before, a new install showed a single dot until you used the others.
+- **Private browser window.** Super+Ctrl+B opens a private window in your default browser, whether it is Firefox, Chrome, Chromium, Brave or another of their family.
+
 ## v2026.12.3-rc.1 — 2026-12-21
 
 Release candidate. A quieter, sturdier desktop: the top bar stops waking the processor every second, and Prime's own tests can no longer change the account they run in.

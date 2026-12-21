@@ -83,6 +83,8 @@ sunset/location scheduling.
 | D67 | Bar watchers not checked under a real Waybar (Fable Phase A S5) | Seven items run `prime-bar-watch` in Waybar's continuous mode. Verified standalone and by reading Waybar's behaviour. Still to see on hardware: every item redraws, and `prime-bar reload` (SIGUSR2) leaves no orphan watcher/`playerctl`/`pactl` | Part of the Phase A hardware journey (needs a signed candidate on the machines) |
 | D68 | Bar watchers' memory (Fable Phase A N1) | Each watcher is a Python process of ~15 MB RSS (~7 MB private): seven per top bar plus four `playerctl` and one `pactl`, on each screen with a top bar. One shared watcher per bar could serve them all | CPU fell 92–93%; memory not yet measured on a small machine |
 | D69 | Small Phase A follow-ups (Fable N4–N8) | Pruning a dropped unit doesn't stop a timer that is still loaded (it fails until logout). Some bar-watch timing checks could flake on a loaded CI runner. The dnd notice marker isn't cleared when drift is fixed. The recovery rehearsal uses a dock-size change and an unsigned commit, not a broken setup or a wrongly-keyed tag. The `signal` keys and `pkill -RTMIN+N` calls for the converted items now do nothing | Polish |
+| D70 | Free window layout opens windows at the app's own (often tiny) size | Found on a fresh laptop install. Tidy is the default since rc.2, so this only affects people who choose Free. Free should open new windows at a sensible share of the screen | Polish |
+| D71 | The sound panel follows changes by polling while open | It re-reads `pactl` once a second, and only while the panel is open. A `pactl subscribe` watch, like the bar's, would be instant and do no work when idle | Polish |
 
 ## Clean-up
 

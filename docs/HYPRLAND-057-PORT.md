@@ -1,6 +1,15 @@
-# Hyprland 0.57 (Lua config) port — handoff
+# Hyprland 0.57 (Lua config) port
 
-Branch `feat/hyprland-lua`, worktree `~/Projects/prime-lua`. Not pushed or merged yet.
+## Status
+
+Merged. The port came in through `feat/hyprland-lua` (PR #15, merge `235ae8a`,
+2026-10-29) and the workspace-click workaround in `185d427` (2026-10-30). Both are
+in every release since `v2026.12.0`, and in this tree. Prime's `.conf` files
+are read through `layer/default/hypr/prime.lua`, loaded from the seeded
+`~/.config/hypr/hyprland.lua`, which Hyprland 0.57 and later require.
+`os/arch/tested-against.txt` records Hyprland and hyprpm as tested up to 0.57. Nothing in the repo pins Hyprland or
+asks for an `IgnorePkg` line. The rest of this file is the technical record of
+the port.
 
 ## Why
 
@@ -10,10 +19,10 @@ none exists. The desktop came up as bare Hyprland: no bar, dock, shortcuts or
 wallpaper. It also changed `hyprctl dispatch` to take Lua (`'hl.dsp.window.close()'`)
 and removed `hyprctl keyword` (use `hyprctl eval 'hl.config({...})'`).
 
-Stopgap on Sean's desktop: hyprland + hyprpm downgraded to 0.56.2-4.1 and pinned with
-`IgnorePkg = hyprland hyprpm` in `/etc/pacman.conf` (backup `/etc/pacman.conf.bak-hypr057`).
+At the time, the stopgap was to hold Hyprland at 0.56.2 until the port merged.
+That stopgap was never part of Prime, and none of Prime's files or steps depend on it.
 
-## What the branch does
+## What the port does
 
 - `layer/default/hypr/prime.lua` reads hyprlang `.conf` files and makes the same
   settings with `hl.*`, so no `.conf` was rewritten. One `D` table maps classic
@@ -24,7 +33,8 @@ Stopgap on Sean's desktop: hyprland + hyprpm downgraded to 0.56.2-4.1 and pinned
 - `layer/bin/prime-hypr dispatch|keyword|run-bind|lua`: passes classic syntax through on
   <0.57 and evals `prime.dispatch/prime.set/prime.run_bind` on 0.57+. All scripts,
   waybar scroll, hypridle, hyprbars buttons and elements.json use it.
-- `tests/check-hypr-lua.sh` (in CI, 34 checks): real .conf files through the loader with a stand-in `hl`.
+- `tests/check-hypr-lua.sh` (in CI): real .conf files through the loader with a stand-in `hl`,
+  including an add-on's shortcut replacing Prime's on the same key (`unbind` first).
 
 ## 0.57 facts learned (verified against the real binary)
 
@@ -46,14 +56,14 @@ mkdir -p /tmp/h057 && cd /tmp/h057 && bsdtar -xf /var/cache/pacman/pkg/hyprland-
 ```
 
 To check a whole config, use a throwaway HOME whose `.local/share/prime-linux` links to
-this worktree. For a live check, run a nested `Hyprland -c test.lua` inside the session
+this checkout. For a live check, run a nested `Hyprland -c test.lua` inside the session
 with a test.lua that ignores `hl.on("hyprland.start")`, so exec-once can't touch real
 services. Drive it with `./usr/bin/hyprctl -i <instance>`.
 
 ## Verified against the real binaries (2026-10-29)
 
 Both checks ran with a throwaway `HOME` whose `.local/share/prime-linux` links to this
-worktree, so the whole real stack was read: `hyprland.conf` → `prime.conf` → the layer's
+port's checkout, so the whole real stack was read: `hyprland.conf` → `prime.conf` → the layer's
 `.conf` files → `monitors.conf`, `keyboard.conf`, the theme and the add-ons.
 
 - **0.57.0**: `config ok`, and `$XDG_RUNTIME_DIR/prime-hypr-errors` was written and empty —
@@ -78,17 +88,18 @@ sed "s|^prefix=/usr/include|prefix=$PWD/usr/include|" usr/share/pkgconfig/hyprla
 PKG_CONFIG_PATH=$PWD/pc make -C hyprbars
 ```
 
-## Left to do, in order
+## What was left to do at merge time
 
-1. Review, then push `feat/hyprland-lua` and open a PR. Merge to main, then run `prime-update` on the desktop.
-2. Switch Sean's personal scripts from `hyprctl dispatch/keyword` to
-   `~/.local/share/prime-linux/layer/bin/prime-hypr`: `~/.config/prime/addons.d/my-desktop/bin/`
-   (minimise, minimise-watch, restore-minimised, send-to-workspace, open-on-workspace,
-   prime-checkup-extra), `~/.config/hypr/scripts/monitor-fallback.sh` (keyword workspace),
-   and `~/.hermes/scripts/{desktop-restart,prime-ptt-down}.sh`. Only after step 1, or they break.
-3. Remove the `IgnorePkg` line, `sudo pacman -S hyprland hyprpm`, then log out and back in.
+These were the steps after the merge. Steps 2 to 4 were for one machine and are not
+tracked in this repo. Prime itself needs none of them.
+
+1. ~~Review, push `feat/hyprland-lua` and merge it.~~ Done: PR #15.
+2. Switch personal scripts from `hyprctl dispatch/keyword` to `layer/bin/prime-hypr`. This
+   only matters for scripts outside Prime. Everything Prime ships already uses it.
+3. Remove any local version hold and upgrade Hyprland and hyprpm.
 4. Check after upgrading: `cat $XDG_RUNTIME_DIR/prime-hypr-errors` (should be empty),
    `hyprctl configerrors`, that the bar, dock and shortcuts work, and that the title bars rebuild.
+   Check and fix (`prime-doctor`) now does the first of these itself.
 
 ## Clicking a workspace in the bar: broken by 0.57, worked around in prime-bar
 
@@ -105,8 +116,8 @@ config: that module hardcodes the dispatch and has no `on-click` option. Scrolli
 right-click and Super+1…5 are unaffected — they already go through `prime-hypr`.
 
 Upstream fixed it in [Waybar#5013](https://github.com/Alexays/Waybar/pull/5013) (issue
-[#5008](https://github.com/Alexays/Waybar/issues/5008)), merged but **not in any tagged
-release** — 0.15.0 (Feb 2026) is still the newest, so the repos don't have it.
+[#5008](https://github.com/Alexays/Waybar/issues/5008)), merged upstream. When the port was written, no tagged release had it: 0.15.0 (Feb 2026)
+was the newest.
 
 `prime-bar` now works around it when building the config, and only then. It reads both
 versions and swaps `hyprland/workspaces` for `ext/workspaces` (`on-click: activate`,
@@ -140,10 +151,10 @@ against the real bar rather than reasoned about:
 
 ## Not yet tested / open
 
-- shellcheck wasn't run locally (it's not installed); CI runs it.
+- ~~shellcheck wasn't run locally.~~ `tests/check-shellcheck.sh` runs it on every shell script, in CI too.
 - ~~prime-doctor doesn't read `prime-hypr-errors` yet.~~ It does now: Check and fix names
   the settings that were dropped, says so when none were, and catches the case where the
   Lua loader never ran at all (`tests/check-doctor-hypr-errors.sh`).
-- `prime.lua:119` (`exec_rules`): `[float false]` yields the string `"false"`, which is
-  truthy, via the Lua `and`/`or` idiom. Unreachable with real hyprlang syntax — exec rules
-  are flags — so it was left alone rather than churn a merging branch.
+- `prime.lua` `exec_rules`: `[float false]` yields the string `"false"`, which is
+  truthy, via the Lua `and`/`or` idiom. Still true. Real hyprlang syntax can't reach it,
+  because exec rules are flags, so it is left alone.

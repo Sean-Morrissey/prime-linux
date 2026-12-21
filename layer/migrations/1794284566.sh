@@ -13,7 +13,7 @@
 LAYER="${PRIME_LAYER:?}"
 mkdir -p "$HOME/.local/bin" "$HOME/.config/environment.d"
 for c in prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
-         prime-control prime-gaming-check prime-switch prime-rea; do
+         prime-control prime-switch; do
     [ -x "$LAYER/bin/$c" ] && ln -sfn "$LAYER/bin/$c" "$HOME/.local/bin/$c"
 done
 ENVF="$HOME/.config/environment.d/60-prime-path.conf"

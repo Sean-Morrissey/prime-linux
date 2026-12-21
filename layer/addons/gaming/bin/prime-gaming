@@ -3,6 +3,7 @@
 #
 #   prime-gaming perf [on|off|toggle|status]  Performance mode (Super+Alt+P)
 #   prime-gaming hud  [on|off|toggle|status]  FPS overlay in games (Super+Alt+H)
+#   prime-gaming lact                         graphics card fans and power (LACT)
 #   prime-gaming tips                         how to get the most out of it
 #   prime-gaming setup | teardown | check     used by prime-addon
 set -u
@@ -103,6 +104,45 @@ hud() {
     esac
 }
 
+# ── Graphics card fans and power (LACT). Its service runs as administrator because
+# it changes fan speed and power limits, so the pack doesn't switch it on: opening
+# it the first time does, with one password prompt (docs/PACKS.md: no root daemons
+# by default). Prime's uninstall switches it back off (install.manifest).
+lact_on() { systemctl is-active --quiet lactd.service 2>/dev/null; }
+lact_open() {
+    local title="Graphics card fans and power" manifest
+    if ! have lact; then
+        if [ -n "${PRIME_PANEL:-}" ]; then echo "@bad LACT isn't installed. The Gaming pack adds it for AMD and Intel graphics and NVIDIA's own driver."
+        else notify "LACT isn't installed. The Gaming pack adds it for AMD and Intel graphics and NVIDIA's own driver (Settings → Gaming)." 8000 "$title"; fi
+        return 1
+    fi
+    if ! lact_on; then
+        # from a menu or a button there's no terminal: ask in a Prime window instead
+        if [ -z "${PRIME_PANEL:-}" ] && [ ! -t 0 ] && [ -z "${PRIME_NO_LIVE:-}" ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+            exec "$LAYER/bin/prime-panel" --title "$title" \
+                --subtitle "LACT changes fan speed and power limits, so its service runs as administrator." -- "$0" lact
+        fi
+        export PRIME_ASKPASS_REASON="LACT changes your graphics card's fan speed and power limits, so its service runs as administrator. Prime needs your password once to switch it on."
+        say "Switching on LACT's service (it changes fan speed and power limits, so it runs as administrator)…"
+        local was_enabled=0
+        systemctl is-enabled --quiet lactd.service 2>/dev/null && was_enabled=1
+        if ! sudo systemctl enable --now lactd.service >/dev/null 2>&1; then
+            warn "LACT's service didn't start, so nothing was changed. Restart the computer and try again."
+            return 1
+        fi
+        manifest="${XDG_STATE_HOME:-$HOME/.local/state}/prime/install.manifest"
+        [ $was_enabled = 1 ] || { [ -f "$manifest" ] && ! grep -qx 'service lactd.service' "$manifest" \
+                                   && echo 'service lactd.service' >> "$manifest"; }
+        [ -n "${PRIME_PANEL:-}" ] && echo "@ok LACT's service is on. It starts with the computer from now on."
+    fi
+    if ! setsid -f lact gui </dev/null >/dev/null 2>&1; then
+        warn "LACT didn't open. Try again from the Gaming menu."
+        return 1
+    fi
+    [ -n "${PRIME_PANEL:-}" ] && echo "@summary LACT opens in its own window."
+    return 0
+}
+
 setup() {
     # GameMode raises a game's priority; that needs the 'gamemode' group (safe —
     # it grants no admin rights).
@@ -188,6 +228,10 @@ check() {
     else ck_warn "Performance mode is unavailable. Open Settings → Power to turn power modes on."; fi
     [ -f "$HUDCONF" ] && ck_ok "FPS overlay set up (currently $(hud status) at game start)" \
                       || ck_warn "FPS overlay settings missing — fix: prime-addon enable gaming"
+    if have lact; then
+        if lact_on; then ck_ok "Graphics card fans and power: ready (Gaming menu)"
+        else ck_warn "Graphics card fans and power: LACT's service switches on the first time you open it from the Gaming menu (one password prompt)"; fi
+    fi
     if [ "$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)" -ge 1048576 ]; then ck_ok "Memory map limit is game-ready"
     else ck_warn "vm.max_map_count is low — some big games crash (CachyOS sets it; on Arch: install cachyos-settings or set 1048576)"; fi
 }
@@ -195,9 +239,10 @@ check() {
 case "${1:-}" in
     perf)     perf "${2:-toggle}" ;;
     hud)      hud "${2:-toggle}" ;;
+    lact)     lact_open ;;
     tips)     tips ;;
     setup)    setup ;;
     teardown) teardown ;;
     check)    check ;;
-    *)        sed -n '2,8p' "$0"; exit 2 ;;
+    *)        sed -n '2,9p' "$0"; exit 2 ;;
 esac

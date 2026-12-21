@@ -12,7 +12,8 @@
 #   · config files Prime replaced come back from its backup; files it created go
 #   · the GTK theme, icons, fonts and folder app go back to what they were
 #   · system services Prime switched on (login screen, Bluetooth, printing,
-#     power modes) are switched off again
+#     power modes, and the graphics card service if the Gaming pack's
+#     "Graphics card fans and power" switched it on) are switched off again
 #   · Prime's services, commands, app-list entries, web apps and update hook go
 # Your Prime settings (~/.config/prime) are moved into ~/.config-backups, and
 # your desktop-settings backups stay where they are.
@@ -28,7 +29,7 @@ for a in "$@"; do
         --yes|-y)   YES=1 ;;
         --packages) PKGS=1 ;;
         --dry-run)  DRY=1 ;;
-        -h|--help)  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done

@@ -68,7 +68,6 @@ bluez-utils
 # laptops: battery, power modes (CachyOS's tuned-ppd also counts as this)
 upower
 power-profiles-daemon
-cpupower
 
 # printing
 cups
@@ -143,8 +142,7 @@ dnsmasq
 # Settings → Camera & Microphone: test the camera
 snapshot
 
-# Accessibility (screen reader: Super+Alt+Escape) + GPU fan/power control (LACT)
+# Accessibility (screen reader: Super+Alt+Escape)
 orca
 espeak-ng
 speech-dispatcher
-lact

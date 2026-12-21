@@ -485,12 +485,12 @@ contract_portability() {
   # Also verify shipped workstream tools pass their non-interactive self-checks
   local t_rc=0
   if "$CHECK_LAYER/bin/prime-control" --check >/dev/null 2>&1; then
-    ok "prime-control --check passes (5 tabs, Quiet/Balanced/Gaming switch, LACT support)"
+    ok "prime-control --check passes (5 tabs, Quiet/Balanced/Gaming switch, graphics controls from the Gaming pack)"
   else
     bad "prime-control --check failed"; t_rc=1
   fi
-  if [ -x "$CHECK_LAYER/bin/prime-gaming-check" ] && bash -n "$CHECK_LAYER/bin/prime-gaming-check" 2>/dev/null; then
-    ok "prime-gaming-check is executable and valid bash"
+  if [ -x "$CHECK_LAYER/addons/gaming/bin/prime-gaming-check" ] && bash -n "$CHECK_LAYER/addons/gaming/bin/prime-gaming-check" 2>/dev/null; then
+    ok "prime-gaming-check (Gaming pack) is executable and valid bash"
   else
     bad "prime-gaming-check missing or invalid"; t_rc=1
   fi
@@ -498,11 +498,6 @@ contract_portability() {
     ok "prime-switch --check passes (Windows/macOS switching guide & keybind parity table)"
   else
     bad "prime-switch --check failed"; t_rc=1
-  fi
-  if "$CHECK_LAYER/bin/prime-rea" --check >/dev/null 2>&1; then
-    ok "prime-rea --check passes (Reverse engineering menu section & launcher)"
-  else
-    bad "prime-rea --check failed"; t_rc=1
   fi
   return $t_rc
 }

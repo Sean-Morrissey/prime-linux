@@ -1446,7 +1446,7 @@ PAGES = [
     ("mouse", "Mouse & Touchpad", "input-mouse-symbolic", "pointer speed acceleration scrolling natural tap click left handed trackpad touchpad"),
     ("keyboard", "Keyboard", "input-keyboard-symbolic", "layout language repeat shortcuts keys typing add shortcut remove shortcut"),
     ("processor", "Processor", "cpu-symbolic", "cpu cores speed temperature usage activity performance"),
-    ("graphics", "Graphics", "video-display-symbolic", "gpu graphics card driver nvidia amd intel vram"),
+    ("graphics", "Graphics", "video-display-symbolic", "gpu graphics card driver nvidia amd intel vram fans fan speed power limit lact"),
     ("storage", "Storage & Backup", "drive-harddisk-symbolic",
      "disk space free full trash file history snapshots cleanup backup back up time machine restore usb drive"),
     ("gaming", "Gaming", "input-gaming-symbolic", "steam games performance fps overlay mangohud gamemode proton"),
@@ -5405,6 +5405,17 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
              else "Automatic — apps use the graphics card for video when they can")
         if any("nvidia" in n.lower() for n, _ in cards):
             info(g2, "NVIDIA", "Prime set the NVIDIA options the desktop needs when it was installed")
+        # fan speed and power limits (LACT) come with the Gaming pack; its helper
+        # switches LACT's service on the first time, with one password prompt
+        g3 = group(page, "Fans and power")
+        tune = os.path.join(LAYER, "addons/gaming/bin/prime-gaming")
+        if has("lact") and os.access(tune, os.X_OK):
+            opener(g3, "Graphics card fans and power", "Fan speed, power limit and clock speeds", [tune, "lact"])
+        elif "gaming" in enabled_addons():
+            info(g3, "Graphics card fans and power", "Not installed. It works with AMD and Intel graphics and "
+                 "NVIDIA's own driver; Check my gaming setup says if it's missing")
+        else:
+            goto(win, g3, "Graphics card fans and power", "Comes with the Gaming pack", "gaming", "Gaming")
         return page
 
     def backup_tool(*args, timeout=30):

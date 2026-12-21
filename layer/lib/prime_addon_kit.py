@@ -812,6 +812,9 @@ def read_archive(path, prefix_rule):
     for m in entries:
         name = m.name
         parts = PurePosixPath(name).parts
+        if not name.isprintable():
+            bad.append(f"{name!r}: file names must be printable text")
+            continue
         if name.startswith("/") or "\\" in name or any(p in ("..", ".", "") for p in parts) or not parts:
             bad.append(f"{name}: path leaves the add-on folder")
             continue

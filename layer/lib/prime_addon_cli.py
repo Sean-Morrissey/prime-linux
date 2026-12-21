@@ -105,10 +105,10 @@ def set_enabled(name, on):
     temporary.replace(path)
 
 
-def target(spec):
-    """(name, folder) for an add-on name, or for a path to an add-on folder."""
+def target(spec, allow_path=False):
+    """(name, folder) for an add-on name, or (authoring only) a path to an add-on folder."""
     path = Path(spec)
-    if "/" in spec or spec in (".", ".."):
+    if allow_path and ("/" in spec or spec in (".", "..")):
         path = path.resolve()
         if not (path / kit.MANIFEST).is_file():
             raise ValueError(f"{spec} has no {kit.MANIFEST}. Make one with prime-core create.")
@@ -123,8 +123,8 @@ def target(spec):
     return spec, folder
 
 
-def load(spec, roles):
-    name, folder = target(spec)
+def load(spec, roles, allow_path=False):
+    name, folder = target(spec, allow_path)
     manifest = kit.read(name, roles, folder)
     return name, folder, manifest
 
@@ -198,7 +198,7 @@ def integrate_off(name):
         paths = []
     removed = []
     for rel in paths if isinstance(paths, list) else []:
-        if not isinstance(rel, str) or ".." in PurePosixPath(rel).parts:
+        if not isinstance(rel, str) or ".." in PurePosixPath(rel).parts or PurePosixPath(rel).is_absolute():
             continue
         path = data_home() / rel
         try:
@@ -412,7 +412,7 @@ def _untranslated(manifest, core):
 
 
 def cmd_validate(args, core):
-    name, folder, manifest = load(args.target, core["ROLES"])
+    name, folder, manifest = load(args.target, core["ROLES"], allow_path=True)
     say(f"{manifest['title']} · valid portable actions · {', '.join(manifest['actions'])}")
     refusal, warning = kit.compatibility(manifest)
     problems = kit.scan(folder, manifest)["problems"]
@@ -431,7 +431,7 @@ def cmd_validate(args, core):
 
 
 def cmd_test(args, core):
-    name, folder, manifest = load(args.target, core["ROLES"])
+    name, folder, manifest = load(args.target, core["ROLES"], allow_path=True)
     report = kit.scan(folder, manifest)
     say(f"{manifest['title']} {manifest['addon_version'] or ''} ({name}) — dry run, nothing is run or changed")
     for line in kit.summary_lines(manifest, report):
@@ -465,7 +465,7 @@ def cmd_test(args, core):
 
 
 def cmd_pack(args, core):
-    name, folder, manifest = load(args.target, core["ROLES"])
+    name, folder, manifest = load(args.target, core["ROLES"], allow_path=True)
     refuse_incompatible(manifest)
     archive, checksum, digest = kit.pack(folder, manifest, Path(args.output or "."))
     say(f"{archive}")

@@ -343,6 +343,7 @@ class Toolkit(Sandbox):
                            ("demo/addon.conf", "file", b'TITLE="$(touch /tmp/pwned)"\n')],
             "newer-core": [("demo/portable.json", "file", json.dumps(manifest(core_api=99)).encode())],
             "no-manifest": [("demo/readme", "file", b"x")],
+            "control-chars": [("demo/portable.json", "file", good), ("demo/a\nb", "file", b"x")],
             "invalid": [("demo/portable.json", "file", b'{"version": 2}')],
         }
         for label, entries in cases.items():
@@ -536,6 +537,8 @@ class Lifecycle(Sandbox):
         self.cli("addon", "disable", "nope", ok=False)
         self.cli("addon", "remove", "nope", "--yes", ok=False)
         self.cli("run", "coding", "nope", ok=False)
+        for verb in ("enable", "info", "config", "remove"):     # folders only for authoring
+            self.cli("addon", verb, str(EXAMPLE), ok=False)
         self.cli("addon", "install", str(self.home / "missing.tar.gz"), "--yes", ok=False)
         (self.home / "junk.tar.gz").write_bytes(b"not an archive")
         self.assertIn("isn't a readable", self.cli("addon", "install", str(self.home / "junk.tar.gz"), "--yes", ok=False))

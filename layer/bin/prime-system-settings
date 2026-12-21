@@ -4008,7 +4008,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         wall = wallpaper_group(win, page, now)
 
         layout = tile_picker([("free", "Free", draw_layout("free", accent_hex)), ("tidy", "Side by side", draw_layout("tidy", accent_hex))],
-                             st.get("window_layout", "free"),
+                             st.get("window_layout", "tidy"),
                              lambda v: toolbox_undoable(win, "Windows: " + ("free" if v == "free" else "side by side"),
                                                         tb("window_layout", v))[0], 150, 94)
         gl = tile_group(page, "Window layout", "Free: windows float and open in the middle, like a Mac. Side by side: "

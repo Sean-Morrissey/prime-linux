@@ -136,6 +136,53 @@ ck "a light button gets dark text"                  "grep -F 'bg_color=\"rgb(ff5
 ck "a dark button gets light text"                  "grep -F 'bg_color=\"rgb(1a1a1a)\"' $O | grep -q 'fg_color=\"rgba(ffffffff)\"'"
 ck "a colour that was named is left alone"          "grep -F 'bg_color=\"rgb(28c840)\"' $O | grep -qF 'fg_color=\"rgba(0, 0, 0, 0.65)\"'"
 
+echo; echo "== an add-on's shortcut on a key Prime uses replaces Prime's"
+# prime-addon --relink writes "unbind = MODS, KEY" into addons.conf before the
+# add-on's own file. This stand-in keeps a real table of bindings (bind adds,
+# unbind removes, and unbinding a key nobody bound does nothing, as hl.unbind is
+# documented: fun(key): nil), so what is counted is what Hyprland would hold.
+grep -v -e '^dofile(' -e '^print("errors=' -e '^for _, e in ipairs(prime.errors)' "$T/mock.lua" > "$T/mock-keys.lua"
+cat >> "$T/mock-keys.lua" <<'EOF'
+local held = {}
+local function count(keys)
+  local n, d = 0, nil
+  for _, b in ipairs(held) do if b.keys == keys then n = n + 1; d = b.d end end
+  return n, d
+end
+hl.bind = function(keys, d)
+  held[#held + 1] = { keys = keys:lower(), d = d }
+  return { modmask = keys:lower(), key = "" }
+end
+hl.unbind = function(keys)
+  local kept = {}
+  for _, b in ipairs(held) do if b.keys ~= keys:lower() then kept[#kept + 1] = b end end
+  held = kept
+end
+EOF
+cat >> "$T/mock-keys.lua" <<'EOF'
+dofile(os.getenv("HOME") .. "/.config/hypr/hyprland.lua")
+print("errors=" .. #prime.errors)
+for _, e in ipairs(prime.errors) do print("error: " .. e) end
+for _, k in ipairs({ "super + q", "super + shift + s", "super + ctrl + alt + f12" }) do
+  local n, d = count(k)
+  local reg = prime.bind_registry[k .. ":"]
+  print(string.format("held[%s]=%d %s registry=%s", k, n, d and d.args and tostring(d.args[1]) or "-",
+    reg and reg.args and tostring(reg.args[1]) or "-"))
+end
+EOF
+cp "$REPO/layer/seed/hypr/hyprland.conf" "$H/.config/hypr/hyprland.conf"
+mkdir -p "$T/addon"
+printf 'bindd = SUPER, Q, Mine: close, exec, mine-q\nbindd = SUPER SHIFT, S, Mine: snip, exec, mine-snip\n' > "$T/addon/hypr.conf"
+printf 'unbind = SUPER, Q\nunbind = SUPER SHIFT, S\nunbind = SUPER CTRL ALT, F12\nsource = %s/addon/hypr.conf\n' "$T" > "$H/.config/hypr/addons.conf"
+HOME="$H" XDG_RUNTIME_DIR="$T/run" "$LUA" "$T/mock-keys.lua" > "$O" 2>&1
+ck "Prime's Super+Q is really there to replace"      "grep -qF 'Close window' $REPO/layer/default/hypr/bindings.conf && grep -q '^bindd = SUPER, Q,' $REPO/layer/default/hypr/bindings.conf"
+ck "a plain key: exactly one binding, the add-on's"  "grep -qx 'held\\[super + q\\]=1 mine-q registry=mine-q' $O"
+ck "two modifiers: exactly one binding, the add-on's" "grep -qx 'held\\[super + shift + s\\]=1 mine-snip registry=mine-snip' $O"
+ck "unbinding a key never bound is not an error"     "grep -qx 'errors=0' $O && grep -qx 'held\\[super + ctrl + alt + f12\\]=0 - registry=-' $O"
+ck "…and nothing is left for prime-doctor to report" "[ ! -s $T/run/prime-hypr-errors ]"
+cp "$REPO/layer/seed/hypr/hyprland.conf" "$H/.config/hypr/hyprland.conf"
+printf 'source = %s/layer/addons/gaming/hypr.conf\n' "$REPO" > "$H/.config/hypr/addons.conf"
+
 echo; echo "== prime-hypr: the old words on old Hyprland, Lua on 0.57"
 F="$T/fake"; mkdir -p "$F"
 cat > "$F/hyprctl" <<EOF

@@ -174,6 +174,14 @@ def _version(text):
     return tuple(int(g or 0) for g in m.groups()) if m else ()
 
 
+def _waybar_version(text):
+    """Waybar's own version from `waybar --version`. It logs a timestamped line first
+    ("[2026-12-20 23:11:43.690] [info] …"), so read the "Waybar vX.Y.Z" line, not the
+    first number."""
+    m = re.search(r"Waybar v(\d+\.\d+(?:\.\d+)?)", text or "")
+    return _version(m.group(1)) if m else ()
+
+
 def _cmd(*argv):
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=3)
@@ -185,10 +193,75 @@ def _cmd(*argv):
 _clicks_broken = None
 
 
-def waybar_bin():
+PACMAN_LOCAL = os.environ.get("PRIME_PACMAN_LOCAL", "/var/lib/pacman/local")
+DND_NOTICE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"),
+                          "prime", "waybar-dnd-drift")
+
+
+def _system_waybar():
+    """("0.16.0-3.1", install time) of the distro's waybar package, or ("", 0) if unknown."""
+    try:
+        for d in os.listdir(PACMAN_LOCAL):
+            m = re.fullmatch(r"waybar-(\d[^-]*-[^-]+)", d)
+            if m:
+                return m.group(1), os.stat(os.path.join(PACMAN_LOCAL, d)).st_mtime
+    except OSError:
+        pass
+    return "", 0
+
+
+def dnd_drift(dnd):
+    """Why the drag-and-drop bar copy is out of date, or "" if it matches (D63).
+
+    The copy is built from upstream Waybar plus layer/patches/waybar-dnd-*.patch, so
+    fixes in the distro's package never reach it. Use it only while it is the same
+    Waybar version and was built after the system package was installed."""
+    sysver, installed = _system_waybar()
+    if not sysver:
+        return ""                                   # can't tell: keep it
+    mine = _waybar_version(_cmd(dnd, "--version"))
+    if mine and mine != _version(sysver):
+        return f"it is Waybar {'.'.join(map(str, mine))} and the system now has {sysver}"
+    try:
+        if installed > os.stat(dnd).st_mtime:
+            return f"the system Waybar was updated to {sysver} after it was built"
+    except OSError:
+        return ""
+    return ""
+
+
+def _notify(title, body):
+    try:
+        subprocess.Popen([os.path.join(LAYER, "bin/prime-notify"), "-t", title, "-b", body, "-T", "12000"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def waybar_bin(notice=False):
+    """The drag-and-drop bar copy when it is usable and current, else the system waybar."""
     dnd = os.path.join(HOME, ".local/lib/waybar-dnd/waybar")
-    if os.access(dnd, os.X_OK) and "not found" not in _cmd("ldd", dnd):
+    if not (os.access(dnd, os.X_OK) and "not found" not in _cmd("ldd", dnd)):
+        return "waybar"
+    why = dnd_drift(dnd)
+    if not why:
         return dnd
+    if notice:                                      # once per reason, not every bar start
+        try:
+            seen = open(DND_NOTICE, encoding="utf-8").read()
+        except OSError:
+            seen = ""
+        if seen != why:
+            _notify("Bar drag-and-drop is off for now",
+                    f"Your drag-and-drop bar copy is out of date ({why}), so Prime is using the "
+                    "standard bar. Everything else works; rebuild ~/.local/lib/waybar-dnd to turn "
+                    "drag-and-drop back on.")
+            try:
+                os.makedirs(os.path.dirname(DND_NOTICE), exist_ok=True)
+                with open(DND_NOTICE, "w", encoding="utf-8") as f:
+                    f.write(why)
+            except OSError:
+                pass
     return "waybar"
 
 
@@ -204,7 +277,7 @@ def workspace_clicks_broken():
     global _clicks_broken
     if _clicks_broken is None:
         hypr = _version(_cmd("hyprctl", "version"))
-        bar = _version(_cmd(waybar_bin(), "--version"))
+        bar = _waybar_version(_cmd(waybar_bin(), "--version"))
         _clicks_broken = bool(hypr and bar and hypr >= (0, 57) and bar <= (0, 15, 0))
     return _clicks_broken
 
@@ -526,7 +599,7 @@ def main():
     _, cfg_out, css_out = build(arg)
     if arg == "side" and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         wait_for_top_bar()
-    wb = waybar_bin()
+    wb = waybar_bin(notice=True)
     os.execvp(wb, [wb, "-c", cfg_out, "-s", css_out])
 
 

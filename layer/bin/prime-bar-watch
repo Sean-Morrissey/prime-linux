@@ -1,0 +1,256 @@
+#!/usr/bin/python3
+# prime:summary=redraws a bar item only when something changes, instead of every second
+"""Run a bar item's status command only when what it shows can have changed.
+
+  prime-bar-watch [--on SOURCE]... [--every N] [--every-shown N] -- COMMAND [ARG...]
+
+Waybar keeps this running (an item with no "interval"); each line it prints is a
+new state. COMMAND is the item's usual status command: it runs once at start,
+then again after an event, and its last line is printed only if it changed.
+
+Sources (repeat --on for several):
+  mpris                any media player starts, stops, pauses or changes track (playerctl)
+  pulse                sound output, volume or mute changes (pactl subscribe)
+  hypr:EV[,EV...]      a Hyprland event, e.g. hypr:activelayout,configreloaded
+  file:PATH            PATH appears, disappears or is rewritten (checked in-process
+                       every second, no programs started)
+
+--every N         also run every N seconds regardless (a safety net)
+--every-shown N   run every N seconds while the item is showing something (a timer)
+
+A source that can't start (tool missing, no Hyprland) falls back to running every
+2 seconds, so the item stays correct, just less cheaply. Stops when the bar does.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+DEBOUNCE = 0.15          # events come in bursts (a track change fires several)
+FALLBACK = 2.0           # how often to run when a source is unavailable
+RETRY = 5.0              # how soon to restart a source that stopped
+
+
+def _die_with_parent() -> None:
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+    except OSError:
+        pass
+
+
+class Source:
+    """An event stream: a child process's output lines, or a Hyprland socket."""
+
+    def __init__(self, spec: str):
+        self.spec = spec
+        self.proc: subprocess.Popen | None = None
+        self.sock: socket.socket | None = None
+        self.buf = b""
+        self.down_since: float | None = None
+        self.kind, _, self.arg = spec.partition(":")
+        self.events = tuple(e for e in self.arg.split(",") if e) if self.kind == "hypr" else ()
+        self.path = os.path.expanduser(os.path.expandvars(self.arg)) if self.kind == "file" else ""
+        self.stamp = self._stat() if self.kind == "file" else None
+
+    # file: no stream, compared on each tick
+    def _stat(self):
+        try:
+            st = os.stat(self.path)
+            return (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return None
+
+    def file_changed(self) -> bool:
+        now = self._stat()
+        if now != self.stamp:
+            self.stamp = now
+            return True
+        return False
+
+    def start(self) -> object | None:
+        """Open the stream; returns the file object to watch, or None if unavailable."""
+        self.buf = b""
+        try:
+            if self.kind == "mpris":
+                cmd = ["playerctl", "--all-players", "--follow", "metadata", "--format",
+                       "{{playerName}}\x1f{{status}}\x1f{{title}}\x1f{{artist}}"]
+            elif self.kind == "pulse":
+                cmd = ["pactl", "subscribe"]
+            elif self.kind == "hypr":
+                sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+                rt = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+                if not sig:
+                    return None
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(os.path.join(rt, "hypr", sig, ".socket2.sock"))
+                self.sock = s
+                return s
+            else:
+                return None
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         stdin=subprocess.DEVNULL, preexec_fn=_die_with_parent)
+            return self.proc.stdout
+        except OSError:
+            self.stop()
+            return None
+
+    def stop(self) -> None:
+        if self.sock:
+            self.sock.close(); self.sock = None
+        if self.proc:
+            try:
+                self.proc.terminate(); self.proc.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    self.proc.kill()
+                except OSError:
+                    pass
+            if self.proc.stdout:
+                self.proc.stdout.close()
+            self.proc = None
+
+    def read(self) -> tuple[bool, bool]:
+        """(relevant event seen, stream still open)."""
+        fd = self.sock.fileno() if self.sock else self.proc.stdout.fileno()
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            return False, False
+        self.buf += chunk
+        *lines, self.buf = self.buf.split(b"\n")
+        hit = False
+        for raw in lines:
+            line = raw.decode("utf-8", "replace")
+            if self.kind == "hypr":
+                hit |= line.split(">>", 1)[0] in self.events
+            elif self.kind == "pulse":
+                hit |= any(w in line for w in (" sink ", " server ", " card "))
+            else:
+                hit = True
+        return hit, True
+
+
+def main(argv: list[str]) -> int:
+    specs: list[str] = []
+    every = every_shown = 0.0
+    i = 0
+    while i < len(argv) and argv[i] != "--":
+        a = argv[i]
+        if a in ("--on", "--every", "--every-shown") and i + 1 < len(argv):
+            v = argv[i + 1]
+            if a == "--on":
+                specs.append(v)
+            elif a == "--every":
+                every = float(v)
+            else:
+                every_shown = float(v)
+            i += 2
+        elif a in ("-h", "--help"):
+            print(__doc__.strip()); return 0
+        else:
+            print(f"prime-bar-watch: unknown option {a}", file=sys.stderr); return 2
+    cmd = argv[i + 1:]
+    if not cmd:
+        print("prime-bar-watch: give the status command after --", file=sys.stderr); return 2
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)          # the bar went away: stop quietly
+
+    sel = selectors.DefaultSelector()
+    sources = [Source(s) for s in specs]
+    streams = [s for s in sources if s.kind != "file"]
+    files = [s for s in sources if s.kind == "file"]
+
+    def open_stream(s: Source) -> None:
+        f = s.start()
+        if f is None:
+            s.down_since = time.monotonic()
+        else:
+            s.down_since = None
+            sel.register(f, selectors.EVENT_READ, s)
+
+    for s in streams:
+        open_stream(s)
+
+    last_out: str | None = None
+    shown = False
+    pending = True                      # render once at start
+    due = 0.0
+    last_run = 0.0
+
+    def render() -> None:
+        nonlocal last_out, shown, last_run
+        last_run = time.monotonic()
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        if line != last_out:
+            sys.stdout.write(line + "\n"); sys.stdout.flush()
+            last_out = line
+        try:
+            shown = bool(json.loads(line).get("text")) if line.startswith("{") else bool(line)
+        except ValueError:
+            shown = bool(line)
+
+    try:
+        while True:
+            now = time.monotonic()
+            if pending and now >= due:
+                pending = False
+                render()
+                now = time.monotonic()
+            # when must we wake up next?
+            waits = [1.0] if files else []
+            if pending:
+                waits.append(max(0.0, due - now))
+            if every:
+                waits.append(max(0.0, last_run + every - now))
+            if every_shown and shown:
+                waits.append(max(0.0, last_run + every_shown - now))
+            if any(s.down_since is not None for s in streams):
+                waits.append(min(FALLBACK, RETRY))
+            timeout = min(waits) if waits else None
+            for key, _ in sel.select(timeout):
+                s: Source = key.data
+                hit, alive = s.read()
+                if not alive:
+                    sel.unregister(key.fileobj); s.stop(); s.down_since = time.monotonic()
+                    hit = True                     # a player/bar state may have vanished with it
+                if hit and not pending:
+                    pending, due = True, time.monotonic() + DEBOUNCE
+            now = time.monotonic()
+            if any(f.file_changed() for f in files) and not pending:
+                pending, due = True, now
+            for s in streams:
+                if s.down_since is not None:
+                    if now - s.down_since >= RETRY:
+                        open_stream(s)
+                        if s.down_since is None:
+                            pending, due = True, now
+                    elif now - last_run >= FALLBACK and not pending:
+                        pending, due = True, now
+            if not pending and ((every and now - last_run >= every) or
+                                (every_shown and shown and now - last_run >= every_shown)):
+                pending, due = True, now
+    finally:
+        for s in streams:
+            s.stop()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (BrokenPipeError, KeyboardInterrupt):
+        sys.exit(0)

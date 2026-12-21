@@ -346,7 +346,7 @@ PY
     esac
 fi
 
-# 7b — the timetable, backups, night light and quiet hours each run on a timer that is
+# 7c — the timetable, backups, night light and quiet hours each run on a timer that is
 # switched on only while you use them (prime-timers). One that should be running and
 # isn't is a schedule that silently never happens, so put it back. Nothing to ask (no
 # user service manager): say nothing.

@@ -59,8 +59,8 @@ ask_yes() {   # ask_yes "question" → 0 for yes; --yes and dry runs answer yes
     local ans; read -rp "    $1 [Y/n] " ans </dev/tty || return 0; [ -z "$ans" ] || [ "${ans,,}" = y ] || [ "${ans,,}" = yes ]
 }
 
-# what this computer has (read-only tests; docs/PACKS.md)
-. "$SRC/layer/addons/_lib/detect.sh"
+# what this computer has (read-only tests; docs/PACKS.md). detect.sh is loaded after the
+# preflight: an old clone that hands over must not need anything but this file
 browser_pkg() {   # firefox when this computer has no web browser at all. Not in packages.txt:
     detect_test browser || echo firefox   # a browser of yours stays the one; prime-update never adds it
 }
@@ -102,6 +102,7 @@ if [ "$SRC" != "$PRIME_HOME" ] && [ -f "$PRIME_HOME/install.sh" ] && [ "${PRIME_
     fi
 fi
 command -v pacman >/dev/null || { echo "Prime Linux needs CachyOS or Arch Linux (pacman not found)." >&2; exit 1; }
+. "$SRC/layer/addons/_lib/detect.sh"
 
 # a finished install is redone in full (that's an update/repair); an unfinished one resumes
 RESUME=0

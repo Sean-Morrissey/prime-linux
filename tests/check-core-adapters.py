@@ -432,6 +432,7 @@ class Removal(Base):
         managed = self.home / ".local/share/prime-linux"
         managed.parent.mkdir(parents=True)
         folder.rename(managed)
+        (managed / ".git").mkdir()   # the desktop's copy is a git checkout too
         result = subprocess.run([str(managed / "layer/bin/prime-core"), "remove-core"], env=self.env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)

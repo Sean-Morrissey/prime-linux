@@ -34,10 +34,10 @@ def removal_plan(root, personal, with_personal=False):
     root = Path(root).resolve()
     home = Path.home().resolve()
     managed = (home / ".local/share/prime-linux").resolve()
-    if (root / ".git").exists():
-        raise CoreError(f"{root} is a source checkout, not an extracted Core folder. Nothing removed.")
     if root == managed or managed in root.parents:
         raise CoreError("This Core belongs to the Prime desktop. Use prime-uninstall to remove the desktop.")
+    if (root / ".git").exists():
+        raise CoreError(f"{root} is a source checkout, not an extracted Core folder. Nothing removed.")
     if root in (home, Path("/")) or root in home.parents or not (root / "layer/bin/prime-core").is_file():
         raise CoreError(f"{root} does not look like an extracted Core folder. Nothing removed.")
     extra = unexpected(root)

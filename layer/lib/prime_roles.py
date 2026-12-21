@@ -91,7 +91,7 @@ def _desktop_file(app_id):
 
 def command(role, path=None):
     if path is not None and role != "files":
-        raise CoreError(f"Only the files role opens a path.")
+        raise CoreError("Only the files role opens a path.")
     if path is not None:
         path = Path(path).expanduser()
         if not path.exists():

@@ -9,7 +9,7 @@ set -eu
 umask 022
 cd "$(dirname "$0")/.."
 manifest="$PWD/docs/audits/phase1-close/tests.tsv"
-groups=(phase2-gate rc5-supplement rc7-supplement release-gate)
+groups=(phase2-gate rc5-supplement rc7-supplement release-gate phase-a)
 logs=$(mktemp -d /tmp/prime-gate.XXXX)
 printf "Evidence in %s\n" "$logs"
 git rev-parse HEAD
@@ -22,7 +22,7 @@ run_prime_suite() {
   log="$logs/${suite##*/}.log"
   if [[ $suite == *.py ]]; then runner=python3; fi
   case $suite in
-    tests/install-in-container.sh)   # docker, not a sandboxed HOME; ~10 min on a cold cache
+    tests/install-in-container.sh|tests/packs-in-container.sh)   # docker, not a sandboxed HOME; ~10 min on a cold cache
       if command -v docker >/dev/null && timeout 2700 bash "$suite" >"$log" 2>&1 </dev/null
       then rc=0; else rc=$?; failed=1; fi ;;
     *)
@@ -43,7 +43,7 @@ for group in "${groups[@]}"; do
     run_prime_suite "$suite"
     count=$((count + 1))
   done < "$manifest"
-  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; esac
+  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; phase-a) expected=5 ;; esac
   if (( count != expected )); then echo "Incomplete group $group ($count of $expected)"; failed=1; fi
 done
 echo "gate failed=$failed"

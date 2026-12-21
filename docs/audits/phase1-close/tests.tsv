@@ -57,7 +57,7 @@ phase2-gate	tests/check-first-session.py	12
 phase2-gate	tests/check-recovery.py	36
 phase2-gate	tests/check-touchpad.sh	9
 phase2-gate	tests/check-foundation-ui.sh	15
-phase2-gate	tests/check-hypr-lua.sh	52
+phase2-gate	tests/check-hypr-lua.sh	59
 phase2-gate	tests/check-installer-exit.sh	8
 phase2-gate	tests/check-menus.sh	18
 phase2-gate	tests/check-no-rewind.sh	10
@@ -80,7 +80,7 @@ phase2-gate	tests/check-row-text.py	30
 phase2-gate	tests/check-settings-display.sh	27
 phase2-gate	tests/check-settings-notifications.sh	27
 phase2-gate	tests/check-settings-accounts.sh	28
-phase2-gate	tests/check-settings-apps.sh	23
+phase2-gate	tests/check-settings-apps.sh	24
 phase2-gate	tests/check-settings-datetime.sh	36
 phase2-gate	tests/check-lock-clock.sh	4
 phase2-gate	tests/check-settings-region.sh	21
@@ -110,3 +110,10 @@ phase-a	tests/check-sound-panel.sh	28
 phase-a	tests/check-browser.sh	14
 phase-a	tests/check-open-app.sh	24
 phase-a	tests/check-personal-addons.sh	23
+rc3	tests/check-gaming-tools.sh	32
+rc3	tests/check-timers.sh	54
+rc3	tests/check-detect.sh	64
+rc3	tests/check-blueman-tray.sh	21
+rc3	tests/check-bar-clock.sh	11
+rc3	tests/check-toggle-signal.sh	14
+rc3	tests/check-retired-commands.sh	22

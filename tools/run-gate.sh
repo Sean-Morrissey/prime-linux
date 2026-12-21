@@ -9,7 +9,7 @@ set -eu
 umask 022
 cd "$(dirname "$0")/.."
 manifest="$PWD/docs/audits/phase1-close/tests.tsv"
-groups=(phase2-gate rc5-supplement rc7-supplement release-gate phase-a)
+groups=(phase2-gate rc5-supplement rc7-supplement release-gate phase-a rc3)
 logs=$(mktemp -d /tmp/prime-gate.XXXX)
 printf "Evidence in %s\n" "$logs"
 git rev-parse HEAD
@@ -43,7 +43,7 @@ for group in "${groups[@]}"; do
     run_prime_suite "$suite"
     count=$((count + 1))
   done < "$manifest"
-  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; phase-a) expected=10 ;; esac
+  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; phase-a) expected=10 ;; rc3) expected=7 ;; esac
   if (( count != expected )); then echo "Incomplete group $group ($count of $expected)"; failed=1; fi
 done
 echo "gate failed=$failed"

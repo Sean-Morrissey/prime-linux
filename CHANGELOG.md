@@ -3,6 +3,32 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.3 — 2026-12-21
+
+Release candidate. Base Prime for any computer: it looks at the hardware and suggests what fits, and it stops installing or running things most people never use.
+
+### New
+
+- **Prime looks at your computer and suggests what fits.** It detects whether this is a laptop or a desktop, the graphics card, Bluetooth, a camera and more. Welcome says what it found and ticks the packs that suit it, each with the reason; you can untick any of them. The installer lists the same suggestions, and Settings → Apps has a "Suggested for this computer" list. Nothing is switched on by itself.
+- **A web browser when there is none.** If the computer has no browser, the installer adds Firefox and Welcome offers it ticked.
+
+### Changed
+
+- **Graphics card fans and power moved to the Gaming pack.** The fan and power tool (LACT) and the processor speed tool now come with the Gaming pack instead of every install. LACT's background service starts the first time you open "Graphics card fans and power", after one password prompt. On computers updated from earlier versions, the update switches that service off once if nobody uses the Gaming pack; the app stays installed.
+- **Timers run only for what you use.** The timetable, backup, night light and quiet hours checks now run only while you use them, so a computer that uses none of them no longer wakes up every minute. Check and fix puts one back if it has stopped.
+- **The bar is quieter.** The clock updates once a minute (every second only when it shows seconds), and Quick Settings updates the moment something changes instead of every five seconds.
+- **The Steam and Proton report** moved from the main menu into the Gaming menu.
+
+### Fixed
+
+- **One Bluetooth icon.** Blueman's own tray icon is hidden; it still answers pairing requests. If you switched its icon on yourself, it stays.
+
+### Removed
+
+- The reverse-engineering tools and their menu.
+- Four old commands nothing opened, and the separate "Default Apps" entry (default apps are in Settings → Apps).
+- btop is no longer installed with Prime; Activity is Prime's task manager. Computers that already have it keep it.
+
 ## v2026.12.3-rc.2 — 2026-12-21
 
 Release candidate. Everything from rc.1, plus the things the owner's desktop had that a fresh Prime did not: every computer now gets the same desktop, sized to its hardware.

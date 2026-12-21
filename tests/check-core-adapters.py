@@ -458,5 +458,25 @@ class Catalogue(unittest.TestCase):
                         self.assertRegex(value, r"^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$")
 
 
+class CompatibilityPage(unittest.TestCase):
+    def test_cells_come_only_from_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tsv = Path(folder) / "results.tsv"
+            rows = ["distro\timage\tcheck\tresult\tdetail",
+                    "fedora\tfedora:latest\tdetection\tpass\tok", "fedora\tfedora:latest\tstatus_text\tpass\tok",
+                    "fedora\tfedora:latest\tinstall_native\tfail\tboom",
+                    "fedora\tfedora:latest\tplan_folder\tpass\tok"]
+            tsv.write_text("\n".join(rows) + "\n")
+            page = subprocess.run([sys.executable, str(ROOT / "tools/core-compatibility.py"), str(tsv), "abc"],
+                                  capture_output=True, text=True, check=True).stdout
+        line = next(l for l in page.splitlines() if l.startswith("| Fedora |"))
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        self.assertEqual(cells[2], "pass")
+        self.assertTrue(cells[4].startswith("fail (install_native"))
+        self.assertEqual(cells[5], "not tested")
+        self.assertNotIn("verified", cells[6])
+        self.assertEqual(cells[7], "no")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

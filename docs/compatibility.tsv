@@ -1,0 +1,177 @@
+distro	image	check	result	detail
+arch	archlinux:latest	container	pass	Arch Linux; python 3.14.10
+arch	archlinux:latest	offline_install	pass	exit 27: Prime Core — Couldn't read the pacman package lists. You may be offline, or they were never downloaded. Connect, run `sudo pacman -Syu`, then try again.
+arch	archlinux:latest	detection	pass	{"distribution": "arch", "name": "Arch Linux", "version": "20260927.0.600689", "like": [], "family": "arch", "manager": "pacman", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown", "desktop_adapter": 
+arch	archlinux:latest	status_text	pass	exit 0: arch · unknown · pacman
+arch	archlinux:latest	plan_blender	pass	exit 0: sudo pacman -S --needed blender
+arch	archlinux:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+arch	archlinux:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+arch	archlinux:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+arch	archlinux:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+arch	archlinux:latest	install_native	pass	sudo pacman -S --needed --noconfirm ripgrep; ripgrep 16.0.0
+arch	archlinux:latest	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+arch	archlinux:latest	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+arch	archlinux:latest	catalogue_audit	pass	15 native names checked
+arch	archlinux:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+arch	archlinux:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+arch	archlinux:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+arch	archlinux:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
+arch	archlinux:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+arch	archlinux:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+arch	archlinux:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+arch	archlinux:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+arch	archlinux:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+cachyos	cachyos/cachyos:latest	container	pass	CachyOS; python 3.14.10
+cachyos	cachyos/cachyos:latest	offline_install	pass	exit 27: Prime Core — Couldn't read the pacman package lists. You may be offline, or they were never downloaded. Connect, run `sudo pacman -Syu`, then try again.
+cachyos	cachyos/cachyos:latest	detection	pass	{"distribution": "cachyos", "name": "CachyOS", "version": "20261213.0.638843", "like": ["arch"], "family": "arch", "manager": "pacman", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown", "desktop_adap
+cachyos	cachyos/cachyos:latest	status_text	pass	exit 0: cachyos · unknown · pacman
+cachyos	cachyos/cachyos:latest	plan_blender	pass	exit 0: sudo pacman -S --needed blender
+cachyos	cachyos/cachyos:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+cachyos	cachyos/cachyos:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+cachyos	cachyos/cachyos:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+cachyos	cachyos/cachyos:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+cachyos	cachyos/cachyos:latest	install_native	pass	sudo pacman -S --needed --noconfirm ripgrep; ripgrep 16.0.0
+cachyos	cachyos/cachyos:latest	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+cachyos	cachyos/cachyos:latest	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+cachyos	cachyos/cachyos:latest	catalogue_audit	pass	15 native names checked
+cachyos	cachyos/cachyos:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+cachyos	cachyos/cachyos:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+cachyos	cachyos/cachyos:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+cachyos	cachyos/cachyos:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
+cachyos	cachyos/cachyos:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+cachyos	cachyos/cachyos:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+cachyos	cachyos/cachyos:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+cachyos	cachyos/cachyos:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+cachyos	cachyos/cachyos:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+debian	debian:stable-slim	container	pass	Debian GNU/Linux 13 (trixie); python 3.13.5
+debian	debian:stable-slim	offline_install	pass	exit 27: Prime Core — Couldn't read the APT package lists. You may be offline, or they were never downloaded. Connect, run `sudo apt-get update`, then try again.
+debian	debian:stable-slim	detection	pass	{"distribution": "debian", "name": "Debian GNU/Linux 13 (trixie)", "version": "13", "like": [], "family": "debian", "manager": "apt-get", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown", "desktop_ad
+debian	debian:stable-slim	status_text	pass	exit 0: debian · unknown · apt-get
+debian	debian:stable-slim	plan_blender	pass	exit 0: sudo apt-get install blender
+debian	debian:stable-slim	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+debian	debian:stable-slim	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+debian	debian:stable-slim	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+debian	debian:stable-slim	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+debian	debian:stable-slim	install_native	pass	sudo apt-get install -y ripgrep; ripgrep 14.1.1
+debian	debian:stable-slim	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+debian	debian:stable-slim	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+debian	debian:stable-slim	catalogue_audit	pass	15 native names checked
+debian	debian:stable-slim	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+debian	debian:stable-slim	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+debian	debian:stable-slim	addon_validate	pass	exit 0: Hello · valid portable actions · start
+debian	debian:stable-slim	addon_run	pass	exit 0: ripgrep 14.1.1  features:+pcre2
+debian	debian:stable-slim	shipped_preview	pass	exit 0: xdg-open /home/tester
+debian	debian:stable-slim	addon_install	pending integration	add-on install is built on the add-ons branch
+debian	debian:stable-slim	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+debian	debian:stable-slim	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+debian	debian:stable-slim	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+ubuntu	ubuntu:26.04	container	pass	Ubuntu 26.04.1 LTS; python 3.14.4
+ubuntu	ubuntu:26.04	offline_install	pass	exit 27: Prime Core — Couldn't read the APT package lists. You may be offline, or they were never downloaded. Connect, run `sudo apt-get update`, then try again.
+ubuntu	ubuntu:26.04	detection	pass	{"distribution": "ubuntu", "name": "Ubuntu 26.04.1 LTS", "version": "26.04", "like": ["debian"], "family": "debian", "manager": "apt-get", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown", "desktop_a
+ubuntu	ubuntu:26.04	status_text	pass	exit 0: ubuntu · unknown · apt-get
+ubuntu	ubuntu:26.04	plan_blender	pass	exit 0: sudo apt-get install blender
+ubuntu	ubuntu:26.04	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+ubuntu	ubuntu:26.04	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+ubuntu	ubuntu:26.04	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+ubuntu	ubuntu:26.04	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+ubuntu	ubuntu:26.04	install_native	pass	sudo apt-get install -y ripgrep; ripgrep 15.1.0
+ubuntu	ubuntu:26.04	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+ubuntu	ubuntu:26.04	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+ubuntu	ubuntu:26.04	catalogue_audit	pass	14 native names checked
+ubuntu	ubuntu:26.04	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+ubuntu	ubuntu:26.04	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+ubuntu	ubuntu:26.04	addon_validate	pass	exit 0: Hello · valid portable actions · start
+ubuntu	ubuntu:26.04	addon_run	pass	exit 0: ripgrep 15.1.0  features:+pcre2
+ubuntu	ubuntu:26.04	shipped_preview	pass	exit 0: xdg-open /home/tester
+ubuntu	ubuntu:26.04	addon_install	pending integration	add-on install is built on the add-ons branch
+ubuntu	ubuntu:26.04	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+ubuntu	ubuntu:26.04	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+ubuntu	ubuntu:26.04	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+fedora	fedora:latest	container	pass	Fedora Linux 45 (Container Image); python 3.15.3
+fedora	fedora:latest	offline_install	pass	exit 27: Prime Core — Couldn't read the DNF package lists. You may be offline, or they were never downloaded. Connect, run `sudo dnf makecache`, then try again.
+fedora	fedora:latest	detection	pass	{"distribution": "fedora", "name": "Fedora Linux 45 (Container Image)", "version": "45", "like": [], "family": "fedora", "manager": "dnf", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown", "desktop_a
+fedora	fedora:latest	status_text	pass	exit 0: fedora · unknown · dnf
+fedora	fedora:latest	plan_blender	pass	exit 0: sudo dnf install blender
+fedora	fedora:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+fedora	fedora:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+fedora	fedora:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+fedora	fedora:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+fedora	fedora:latest	install_native	pass	sudo dnf install -y ripgrep; ripgrep 15.2.0
+fedora	fedora:latest	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+fedora	fedora:latest	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+fedora	fedora:latest	catalogue_audit	pass	15 native names checked
+fedora	fedora:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+fedora	fedora:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+fedora	fedora:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+fedora	fedora:latest	addon_run	pass	exit 0: ripgrep 15.2.0  features:+pcre2
+fedora	fedora:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+fedora	fedora:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+fedora	fedora:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+fedora	fedora:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+fedora	fedora:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+leap	opensuse/leap:latest	container	pass	openSUSE Leap 16.1; python 3.13.13
+leap	opensuse/leap:latest	offline_install	pass	exit 27: Prime Core — Couldn't read the zypper package lists. You may be offline, or they were never downloaded. Connect, run `sudo zypper refresh`, then try again.
+leap	opensuse/leap:latest	detection	pass	{"distribution": "opensuse-leap", "name": "openSUSE Leap 16.1", "version": "16.1", "like": ["suse", "opensuse"], "family": "suse", "manager": "zypper", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop": "unknown
+leap	opensuse/leap:latest	status_text	pass	exit 0: opensuse-leap · unknown · zypper
+leap	opensuse/leap:latest	plan_blender	pass	exit 0: sudo zypper install blender
+leap	opensuse/leap:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+leap	opensuse/leap:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+leap	opensuse/leap:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+leap	opensuse/leap:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+leap	opensuse/leap:latest	install_native	pass	sudo zypper --non-interactive install ripgrep; ripgrep 14.1.1
+leap	opensuse/leap:latest	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+leap	opensuse/leap:latest	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+leap	opensuse/leap:latest	catalogue_audit	pass	14 native names checked
+leap	opensuse/leap:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+leap	opensuse/leap:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+leap	opensuse/leap:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+leap	opensuse/leap:latest	addon_run	pass	exit 0: ripgrep 14.1.1  features:+pcre2
+leap	opensuse/leap:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+leap	opensuse/leap:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+leap	opensuse/leap:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+leap	opensuse/leap:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+leap	opensuse/leap:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+tumbleweed	opensuse/tumbleweed:latest	container	pass	openSUSE Tumbleweed; python 3.13.18
+tumbleweed	opensuse/tumbleweed:latest	offline_install	pass	exit 27: Prime Core — Couldn't read the zypper package lists. You may be offline, or they were never downloaded. Connect, run `sudo zypper refresh`, then try again.
+tumbleweed	opensuse/tumbleweed:latest	detection	pass	{"distribution": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed", "version": "20261220", "like": ["opensuse", "suse"], "family": "suse", "manager": "zypper", "available": true, "immutable": null, "flatpak": false, "notes": [], "desktop
+tumbleweed	opensuse/tumbleweed:latest	status_text	pass	exit 0: opensuse-tumbleweed · unknown · zypper
+tumbleweed	opensuse/tumbleweed:latest	plan_blender	pass	exit 0: sudo zypper install blender
+tumbleweed	opensuse/tumbleweed:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+tumbleweed	opensuse/tumbleweed:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+tumbleweed	opensuse/tumbleweed:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+tumbleweed	opensuse/tumbleweed:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+tumbleweed	opensuse/tumbleweed:latest	install_native	pass	sudo zypper --non-interactive install ripgrep; ripgrep 16.0.0
+tumbleweed	opensuse/tumbleweed:latest	install_needs_confirm	pass	exit 28: Prime Core — There is no terminal to confirm the install. Run it in a terminal, or add --yes to let the package manager proceed without asking.
+tumbleweed	opensuse/tumbleweed:latest	install_no_sudo	pass	exit 25: Prime Core — sudo needs a password and there is no terminal to ask in. Run the install in a terminal.
+tumbleweed	opensuse/tumbleweed:latest	catalogue_audit	pass	14 native names checked
+tumbleweed	opensuse/tumbleweed:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+tumbleweed	opensuse/tumbleweed:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+tumbleweed	opensuse/tumbleweed:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+tumbleweed	opensuse/tumbleweed:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
+tumbleweed	opensuse/tumbleweed:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+tumbleweed	opensuse/tumbleweed:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+tumbleweed	opensuse/tumbleweed:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+tumbleweed	opensuse/tumbleweed:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
+tumbleweed	opensuse/tumbleweed:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains
+alpine	alpine:latest	container	pass	Alpine Linux v3.25; python 3.14.11
+alpine	alpine:latest	offline_install	not tested	no package adapter on this distribution
+alpine	alpine:latest	detection	pass	{"distribution": "alpine", "name": "Alpine Linux v3.25", "version": "3.25.1", "like": [], "family": null, "manager": null, "available": false, "immutable": null, "flatpak": false, "notes": ["No package adapter: package requests explain what
+alpine	alpine:latest	status_text	pass	exit 0: alpine · unknown · no adapter No package adapter: package requests explain what to do; desktop actions work.
+alpine	alpine:latest	plan_blender	pass	exit 22: Prime Core — No package adapter for Alpine Linux v3.25 (alpine). Install apps with this system's own software tool. Desktop actions (prime-core open) still work.
+alpine	alpine:latest	plan_unknown_app	pass	exit 20: Prime Core — photoshop is not in Core's app list. Known apps: audacity, blender, firefox, flatpak, gimp, git, github-cli, inkscape, kdenlive, krita, libreoffice, obs, podman, ripgrep, xournalpp.
+alpine	alpine:latest	plan_folder	pass	exit 0: xdg-open '/home/tester/Documents/Two words'
+alpine	alpine:latest	plan_terminal	pass	exit 24: Prime Core — No terminal tool found for this session. Core looks for: xdg-terminal-exec, x-terminal-emulator, kitty, konsole, gnome-terminal, kgx, ptyxis, xfce4-terminal, alacritty, foot, xterm.
+alpine	alpine:latest	plan_display	pass	GNOME=graceful(24) KDE=graceful(24) XFCE=graceful(24) Hyprland=graceful(24) 
+alpine	alpine:latest	install_native	pass	exit 22: Prime Core — No package adapter for Alpine Linux v3.25 (alpine). Install apps with this system's own software tool. Desktop actions (prime-core open) still work.
+alpine	alpine:latest	install_needs_confirm	not tested	no package adapter
+alpine	alpine:latest	install_no_sudo	not tested	no package adapter
+alpine	alpine:latest	catalogue_audit	not tested	no package adapter
+alpine	alpine:latest	blender_absent_preview	pass	exit 1: Prime Core — Install blender or the Flatpak org.blender.Blender to use this action.
+alpine	alpine:latest	addon_create	pass	exit 0: Edit the new action in /home/tester/.config/prime/addons.d/hello/portable.json Preview with prime-core run hello start --preview
+alpine	alpine:latest	addon_validate	pass	exit 0: Hello · valid portable actions · start
+alpine	alpine:latest	addon_run	pass	exit 0: xdg-open /home/tester
+alpine	alpine:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
+alpine	alpine:latest	addon_install	pending integration	add-on install is built on the add-ons branch
+alpine	alpine:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-5319bf502b6d Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to remove them too. Apps you installed stay installed. Remove them with your package manager 
+alpine	alpine:latest	remove_core	pass	folder gone; personal add-on kept; nothing else changed in HOME or /tmp
+alpine	alpine:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains

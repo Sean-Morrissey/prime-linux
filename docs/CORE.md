@@ -8,23 +8,41 @@ Extract the Core archive in an empty folder. Open the resulting `prime-…` fold
 
 ```sh
 ./layer/bin/prime-core status
-./layer/bin/prime-core open files
+./layer/bin/prime-core open files ~/Documents
 ./layer/bin/prime-core open terminal --preview
 ./layer/bin/prime-core open display --preview
 ./layer/bin/prime-core plan blender libreoffice
 ```
 
-`plan` prints a proposed command. `install` runs it with the native package manager's prompts and uses sudo when needed. Package availability depends on enabled repositories. See `prime-core plan --help` for supported apps. Unsupported distributions can still use desktop actions.
+`plan` prints the proposed commands. `install` checks the enabled repositories, then runs the native package manager with its own prompts and uses sudo when needed. Without a terminal, add `--yes` to let the package manager proceed without asking; Core never answers for you otherwise. `prime-core plan --help` lists the supported apps. [Compatibility](COMPATIBILITY.md) shows what was tested on each distribution.
 
 | Request | How Core handles it |
 | --- | --- |
-| Applications | pacman on CachyOS and Arch, apt-get on Ubuntu and Debian, dnf on Fedora, zypper on openSUSE Leap and Tumbleweed |
-| Files | Open your home folder with xdg-open |
-| Terminal | Try xdg-terminal-exec, x-terminal-emulator, then installed emulators |
-| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE and Xfce |
-| Music, notes, mail, chat, calculator | Reuse the app choices from Prime Settings, then local desktop entries and gtk-launch |
+| Applications | pacman on Arch, CachyOS and other Arch derivatives; apt-get on Debian, Ubuntu and their derivatives; dnf on Fedora (RHEL-compatible systems often need EPEL or a Flatpak); zypper on openSUSE Leap and Tumbleweed. Core reads `ID` and `ID_LIKE` from os-release. |
+| Apps without a native package | The Flatpak from Flathub, installed for your account. Install Flatpak first with `prime-core install flatpak` |
+| Image-based systems | Fedora Silverblue, Kinoite and openSUSE MicroOS get Flatpaks. Core does not change the system image |
+| Other distributions | Desktop actions work. Package requests explain what to do |
+| Files | Open a folder (your home folder by default) with xdg-open, gio or the desktop's file manager |
+| Terminal | xdg-terminal-exec, then the desktop's terminal (kitty on Hyprland, Ptyxis or Console on GNOME, Konsole on KDE, the Xfce terminal), then other installed emulators |
+| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE and Xfce. Elsewhere Core says it has none |
+| Music, notes, mail, chat, calculator | Reuse the app choices from Prime Settings, then local desktop entries, opened with gtk-launch or gio |
 
-These are adapter targets. The full Prime desktop installer, updates, recovery and pack setup still target CachyOS and Arch. The portable archives run in their own folder. Keep them outside the desktop's managed checkout.
+These are adapter targets. The full Prime desktop installer, updates, recovery and pack setup still target CachyOS and Arch. The portable archives run in their own folder. Keep them outside the desktop's managed checkout. Core runs only when you call it and starts nothing in the background.
+
+When Core can't do something it says why and exits with its own code:
+
+| Code | Meaning |
+| --- | --- |
+| 20 | The app name is not in Core's list |
+| 22 | No package adapter for this distribution |
+| 23 | The package is not in the enabled repositories |
+| 24 | A program Core needs is missing (the role's tool, the package manager, Flatpak) |
+| 25 | No administrator rights: no sudo, or sudo needs a password and there is no terminal |
+| 26 | Image-based system and the app has no Flatpak |
+| 27 | Package lists unreadable: offline, or never downloaded |
+| 28 | No terminal to confirm and `--yes` not given |
+
+Other non-zero codes come from the package manager itself.
 
 ## Add the main collection
 
@@ -65,8 +83,17 @@ This creates `~/.config/prime/addons.d/studio/`. Use `--role files` in place of 
 
 On a Prime Desktop build that includes Core, `prime-addon create` and `prime-addon validate` use the same commands. Use `prime-addon enable studio` to add the menu entry and `prime-addon disable studio` to hide it. Explicit `prime-core run` works independently of menu visibility. See [desktop pack fields](PACKS.md) for shortcuts, bar items, setup and teardown.
 
-To remove the portable preview, move its extracted folder to Trash. Personal add-ons and apps installed with your package manager are separate. Disable a personal menu entry before moving its folder to Trash.
+## Remove Core
+
+The Core archive contains `LICENSE`, `docs/CORE.md`, `docs/COMPATIBILITY.md`, `layer/bin/prime-core` and the `layer/lib/prime_*` files; the add-ons archive adds `docs/PACKS.md` and `layer/addons/`. Core writes nothing else unless you ask: personal add-ons go in `~/.config/prime/addons.d/`, and apps belong to your package manager or Flatpak.
+
+```sh
+./layer/bin/prime-core remove-core --preview
+./layer/bin/prime-core remove-core
+```
+
+This deletes the extracted folder. It refuses if the folder holds files Core didn't ship, or if it is a source checkout or the Prime desktop's own copy (use `prime-uninstall` there). Personal add-ons stay unless you add `--personal-addons`. Installed apps always stay; remove them with your package manager. Disable a personal menu entry on Prime Desktop before removing its add-on.
 
 ## Build
 
-From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision. Test the portable actions with `python3 tests/check-core.py` in an isolated home.
+From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision. Test the portable actions with `python3 tests/check-core.py` and `python3 tests/check-core-adapters.py` in an isolated home. `tests/core-matrix-in-container.sh` runs the packaged archives in a container per distribution (needs Docker) and `WRITE_DOCS=1` regenerates [Compatibility](COMPATIBILITY.md).

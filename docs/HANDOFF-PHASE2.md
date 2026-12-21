@@ -9,7 +9,7 @@ Claude Code owns everyday design, implementation, tests, evidence and progress r
 - Work in `~/Projects/prime-linux.foundation` on **`settings/phase-2`**. The source baseline immediately before this document was **`f5e204506776acae57f6ad9d14aaee789882be29`**. The tree was clean, including staged and untracked files. The only addition in the handoff commit is this file. Recheck with `git status --short --branch`, `git rev-parse HEAD` and `git diff --stat f5e2045..HEAD`. Preserve subsequent work.
 - The Settings implementation is `6814d3e`. The following commit `f5e2045` documents the stock boot loader limitation. The signed builds predate both. No Phase 2 changes have been deployed.
 - **First action** — check the desktop receipt below, then inventory the Settings controls and start Wi-Fi. No waiting for an overnight run.
-- Read `~/AGENTS.md`, `~/Prime-Workspace.md`, `~/Prime-Product-Constitution.md`, [README](README.md) and [desktop sync](docs/DESKTOP-SYNC.md). Append a dated entry to the workstation AI work log for changes, with agent, paths, outcome, verification and pending items. Keep private content and raw logs out.
+- Read `~/AGENTS.md`, `~/Prime-Workspace.md`, `~/Prime-Product-Constitution.md`, [README](../README.md) and [desktop sync](DESKTOP-SYNC.md). Append a dated entry to the workstation AI work log for changes, with agent, paths, outcome, verification and pending items. Keep private content and raw logs out.
 
 ### Operating rules
 
@@ -27,22 +27,22 @@ On the **desktop**, read `~/.local/state/prime/phase1-overnight/result.json` bef
 
 ## Phase 1 gate and limits
 
-Use the [closing report](docs/audits/phase1-close/README.md) over older interim “open” reports. Sean moved the live overnight observation out of the gate. This is a private development decision. Public release remains unauthorized.
+Use the [closing report](audits/phase1-close/README.md) over older interim “open” reports. Sean moved the live overnight observation out of the gate. This is a private development decision. Public release remains unauthorized.
 
 | Evidence | What was proved and where it stops |
 |---|---|
-| [Physical machines and build history](docs/audits/phase1-rc2/README.md) | Both passed signed updates, reboot, authenticated unlock, three deep sleeps each on rc.2, automatic network return, title bars, top bar and dock. Desktop now runs rc.3. Snapshot #278 booted once with older packages and returned to the newer root via Finish recovery. Avoid Keep on this multi-kernel desktop. #274 lacks verified boot images and stays blocked. ProBook now runs rc.2. Its earlier #52 trial, Keep, reboot and forward update passed. **Neither physical machine runs rc.5.** |
+| [Physical machines and build history](audits/phase1-rc2/README.md) | Both passed signed updates, reboot, authenticated unlock, three deep sleeps each on rc.2, automatic network return, title bars, top bar and dock. Desktop now runs rc.3. Snapshot #278 booted once with older packages and returned to the newer root via Finish recovery. Avoid Keep on this multi-kernel desktop. #274 lacks verified boot images and stays blocked. ProBook now runs rc.2. Its earlier #52 trial, Keep, reboot and forward update passed. **Neither physical machine runs rc.5.** |
 | Update controls | Dock, search, pending packages, snapshots, update and supported recovery paths exercised. Ten ProBook policy/hour/pause changes matched backend reads with the admin connection and the original configuration was restored. One native password run passed, a repeat timed out. Recheck native prompts and state after reload. |
 | ProBook input | HP ProBook 450 G3, Synaptics, libinput 1.33.1-1.1. Tap-to-click is disabled locally after a driver abort. Pointer, physical clicks and two-finger scroll passed. Keep taps off. rc.5 guards login, reset and Settings on matching hardware. The isolated match passed. The driver defect remains unresolved. |
-| [Fresh install and controlled nightly run](docs/audits/phase1-followup/README.md) | Stock CachyOS VM install with Prime installed via command line. A controlled nightly upgrade ran in a VM. Signed rc.4 passed login, locked wake and real Pause/Resume with the accepted 2D path. Stock VM accepted signed rc.5, seven file hashes and controls passed, no package updates were needed. No post-rc.5 reboot there. Native single-adapter VirGL and a fully graphical Prime installation remain unproven. |
+| [Fresh install and controlled nightly run](audits/phase1-followup/README.md) | Stock CachyOS VM install with Prime installed via command line. A controlled nightly upgrade ran in a VM. Signed rc.4 passed login, locked wake and real Pause/Resume with the accepted 2D path. Stock VM accepted signed rc.5, seven file hashes and controls passed, no package updates were needed. No post-rc.5 reboot there. Native single-adapter VirGL and a fully graphical Prime installation remain unproven. |
 | Stock systemd-boot `default @saved` | Snapshot #4 was recognized. Only manual recovery via Btrfs Assistant was offered because the fallback was unpinned. No restore performed. Preserve the refusal of Try once. Never bypass it or change the boot default to make a test pass. |
 | Changed kernel | A separate explicit-default UEFI VM ran the two rc.5 helpers with LTS present. 7.3.9-1 → -2 → #15 trial on -1 with read-only boot partition → automatic return to -2 → Finish. Seven hashes matched, timer active, Keep and ordinary restore refused. Requires verified pre-update images and a successful boot of the updated default. First-boot failure, real power loss and enforced Secure Boot with changed kernels remain unproven. |
 
-Sean signed private `v2026.12.2-rc.4` at `f0cace05eca47b14bd1f2d5ab331c24fa8bd3bb6` and `v2026.12.2-rc.5` at `f11a8d4301a1e20be4cf3f414eaec61919a99fc7`. Both verified against existing public trust. See the closing report for bundle hashes, [changes since v2026.12.1](docs/audits/phase1-close/files-from-v2026.12.1.txt) and [nine paths since rc.4](docs/audits/phase1-close/files-from-rc4.txt). Private tags may be absent from this checkout.
+Sean signed private `v2026.12.2-rc.4` at `f0cace05eca47b14bd1f2d5ab331c24fa8bd3bb6` and `v2026.12.2-rc.5` at `f11a8d4301a1e20be4cf3f414eaec61919a99fc7`. Both verified against existing public trust. See the closing report for bundle hashes, [changes since v2026.12.1](audits/phase1-close/files-from-v2026.12.1.txt) and [nine paths since rc.4](audits/phase1-close/files-from-rc4.txt). Private tags may be absent from this checkout.
 
 ## Phase 2 baseline
 
-[Navigation report](docs/audits/phase2-settings/README.md) · [Grouped sidebar](docs/audits/phase2-settings/grouped.png) · [Focused schedule row](docs/audits/phase2-settings/schedule.png)
+[Navigation report](audits/phase2-settings/README.md) · [Grouped sidebar](audits/phase2-settings/grouped.png) · [Focused schedule row](audits/phase2-settings/schedule.png)
 
 `6814d3e` changed `layer/bin/prime-system-settings` and `tests/check-update-ui.sh`. Home sits above five groups. Enter or a filtered page selection opens the matching page, highlights and focuses the row without activating it. Clearing search clears the highlight. Unavailable targets show a message. All registered titles and aliases were checked against page routing, and Xvfb verified focus on 15 actual widgets with fixtures. Keep live network, user and device names out of the index.
 
@@ -104,7 +104,7 @@ For every item, inspect existing handlers first. Complete the action in Settings
 
 ## Test record and commands
 
-These are historical runs. Always report the revision you actually tested. [Per-suite results and relative script paths](docs/audits/phase1-close/tests.tsv) are the executable list for the first three rows.
+These are historical runs. Always report the revision you actually tested. [Per-suite results and relative script paths](audits/phase1-close/tests.tsv) are the executable list for the first three rows.
 
 | Build or run | Recorded result |
 |---|---|
@@ -115,7 +115,7 @@ These are historical runs. Always report the revision you actually tested. [Per-
 
 ### Repeat the gate or run just Settings
 
-Run Bash from the repository root as a non-root test user. For Fish, start `bash` before pasting. See the Tools step in [desktop CI](.github/workflows/desktop-layer.yml) for GTK 3/4, Adwaita, PyGObject, Cairo, Xvfb, icons, jq, Lua, fd, ShellCheck and mock application setup. Also use Git, GnuPG, coreutils and Python 3. Signing tests use only generated disposable identities in temporary repositories. Never supply Sean's key.
+Run Bash from the repository root as a non-root test user. For Fish, start `bash` before pasting. See the Tools step in [desktop CI](../.github/workflows/desktop-layer.yml) for GTK 3/4, Adwaita, PyGObject, Cairo, Xvfb, icons, jq, Lua, fd, ShellCheck and mock application setup. Also use Git, GnuPG, coreutils and Python 3. Signing tests use only generated disposable identities in temporary repositories. Never supply Sean's key.
 
 The following block runs all 34 gate and supplemental commands on the checkout under test. It keeps separate temporary homes and logs. To reproduce a historical result, use a disposable checkout at that exact commit and point `manifest` at the absolute TSV path in this handoff checkout. Use `groups=(rc4-verified)` for rc.4 and `groups=(rc5-gate rc5-supplement)` for rc.5. `phase2-gate` is the current Settings branch baseline (59 update and navigation checks since `6814d3e`). Changing the group alone does not change source revisions.
 
@@ -196,8 +196,8 @@ GDK_BACKEND=x11 xvfb-run -a layer/bin/prime-quick-settings --selftest
 | Environment | Commands and scope |
 |---|---|
 | Docker, disposable Arch containers | `bash tests/install-in-container.sh` runs install, second-account and uninstall checks. `bash tests/packs-in-container.sh` runs pack checks. `bash backends/arch/test-system-in-container.sh` runs system install checks. Its optional `FULL=1` performs a package update inside the container. Never run those inner install/uninstall helpers on a daily machine. |
-| [Installed test desktop](tests/e2e/README.md) | `make check` for structural and contract checks. `bash tests/e2e/run-all.sh --layer journeys` opens windows. `bash tests/e2e/run-all.sh` runs all three. See `tests/e2e/results/<timestamp>/`. Verify which build is installed before attributing results. |
-| [Headless Arch guest](tests/vm/README.md) | Use a dedicated prepared guest with QEMU/KVM and the documented seed and disk. In order run `bash tests/vm/start-vm.sh`, `bash tests/vm/provision-vm.sh`, then `make check-vm` (equivalent to `bash tests/vm/run-suite.sh`). Provision only from a clean test copy with no private assets. |
+| [Installed test desktop](../tests/e2e/README.md) | `make check` for structural and contract checks. `bash tests/e2e/run-all.sh --layer journeys` opens windows. `bash tests/e2e/run-all.sh` runs all three. See `tests/e2e/results/<timestamp>/`. Verify which build is installed before attributing results. |
+| [Headless Arch guest](../tests/vm/README.md) | Use a dedicated prepared guest with QEMU/KVM and the documented seed and disk. In order run `bash tests/vm/start-vm.sh`, `bash tests/vm/provision-vm.sh`, then `make check-vm` (equivalent to `bash tests/vm/run-suite.sh`). Provision only from a clean test copy with no private assets. |
 | CachyOS boot harness | With QEMU, OVMF, bsdtar, curl and SSH in a fresh test checkout run `PRIME_VM_GL=0 bash tests/vm/run.sh all` for the accepted 2D path. This runs fetch, base and prime. See `tests/vm/.work/`. The custom stock Calamares, signed upgrade, changed-kernel and physical tests require separate evidence. |
 | Public delivery guard | Only for a separately approved release review with a known trusted base, `bash tools/check-beta.sh REPO TRUSTED_STABLE_COMMIT CANDIDATE_TAG` is read-only. No publication is authorized here. |
 
@@ -206,5 +206,5 @@ GDK_BACKEND=x11 xvfb-run -a layer/bin/prime-quick-settings --selftest
 - **Application** — `layer/bin/prime-system-settings` (GTK4/Libadwaita). Start at `PAGES`, `SIDEBAR_GROUPS`, `ROW_TARGETS`, `DEEP_SETTINGS`, `row_target`, `Settings.focus_target`, `p_*` and `BUILDERS`. Use `layer/bin/prime-settings` for the settings command layer and `layer/lib/prime_tokens.py` for shared design tokens.
 - **Routes and desktop** — `layer/applications/prime-settings.desktop`, `layer/default/prime-tools.json`, `layer/default/menu.json`, `layer/default/hypr/prime.lua`, `layer/default/waybar/`, `layer/bin/prime-{spotlight,dock,start,bar,quick-settings,wifi,bluetooth,keyboard}`.
 - **Update safety** — `layer/bin/prime-{update,update-policy,snapshots,auth-agent}`, `layer/system/updates/prime-{system-update,recovery}`, `backends/arch/test-system-update.sh`, `tests/check-recovery.py`, `tests/check-touchpad.sh` and `tests/check-update-ui.sh`.
-- **Evidence** — #278 desktop review (screenshot withdrawn: it showed a real desktop), [Phase 1 screenshots and hashes](docs/audits/phase1-close/SHA256SUMS), [Phase 2 images and hashes](docs/audits/phase2-settings/SHA256SUMS). Verify with `sha256sum -c SHA256SUMS` from each report directory. Local-only VM evidence is under `tests/vm/.work/stock4/evidence/` and `tests/vm/.work/guard-qa/kernel-frozen/evidence/`. Keep raw files local.
+- **Evidence** — #278 desktop review (screenshot withdrawn: it showed a real desktop), [Phase 1 screenshots and hashes](audits/phase1-close/SHA256SUMS), [Phase 2 images and hashes](audits/phase2-settings/SHA256SUMS). Verify with `sha256sum -c SHA256SUMS` from each report directory. Local-only VM evidence is under `tests/vm/.work/stock4/evidence/` and `tests/vm/.work/guard-qa/kernel-frozen/evidence/`. Keep raw files local.
 - **Next report** — extend `docs/audits/phase2-settings/` with a dated control matrix, screenshots, checksums, build IDs, commands, results, limitations and spend per gate. Mark fixture, VM and physical evidence separately. Never capture passwords, network names, personal files or unrelated windows.

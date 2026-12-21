@@ -15,6 +15,41 @@ Release candidate. A quieter, sturdier desktop: the top bar stops waking the pro
 - **Updates tidy up after themselves.** A background service that Prime no longer ships is removed from your account on the next update, instead of leaving a broken link behind.
 - **Tests never touch the real account.** The pack tests refuse to run outside a throwaway account, and git settings always go to a temporary file. They once replaced the owner's git name and email.
 
+## v2026.12.2 — 2026-12-20
+
+The Settings release. Everything you would look for in a computer's settings is now in one app, and each page was tested against the real thing it controls.
+
+### New
+
+- **Settings is complete.** A Home page, a grouped sidebar and a search that takes you to the exact row. Pages for Wi-Fi & Network, Bluetooth, Printers, Sound, Displays, Mouse & Touchpad, Keyboard, Camera & Microphone, Power & Battery, Appearance, Dock, Top Bar, Notifications, Accessibility, Apps, Users & Accounts, Date & Time, Language & Region, Storage & Backup, Privacy & Security, Updates and About.
+- **Wi-Fi and Bluetooth inside Settings.** Choose, join and forget networks, start a hotspot, and pair, connect and forget Bluetooth devices without leaving the window.
+- **Sound and displays.** A test sound, live level meters and a microphone test. Arrange and rotate screens, and give night light a schedule.
+- **Back up to a drive.** Pick an external drive and Prime keeps hourly dated copies you can open in Files. FAT and exFAT drives keep one copy.
+- **Keyboard.** Add layouts and change any desktop shortcut by pressing the new keys. Prime says what already uses them.
+- **Power & Battery.** Keep awake, lid choices on battery and plugged in, and power modes the computer actually offers.
+- **Privacy & Security.** One page shows whether the computer is protected and offers one button to put it right. The firewall and remote sign-in are read from the system itself.
+- **Appearance applies at once**, with Undo. Dark, light and high contrast, with a choice of accent colour and wallpaper.
+- **A Prime login screen**, with other accounts by name and by keyboard.
+- **A calmer Welcome.** Six plain steps, and a summary that says only what really happened.
+
+### Fixed
+
+- A switch or button reports success only once the change is real. This covers sound, backup, security, Undo and Welcome.
+- Remote sign-in limited to the home network stays limited when the firewall has logged rules or rules for a VPN.
+- Uninstalling Prime puts back any file that was there before Prime.
+- Keep awake no longer lets a laptop sleep unlocked.
+
+### Upgrading
+
+Open Settings › Updates and choose **Update everything**. Prime takes a snapshot first, so the update can be undone. For a new install, follow the [README](README.md).
+
+### Known issues
+
+- With stock systemd-boot set to remember the last entry, Prime won't offer to try an older snapshot once. Recover with Btrfs Assistant instead.
+- On an HP ProBook 450 G3 touchpad, tap to click is left off because of a driver fault.
+- A firewall rule made with `ufw allow SSH` is noticed but not removed, so turning on home-only remote sign-in is refused until you delete that rule.
+- Dialogs show their title twice under the title-bar plugin.
+
 ## v2026.12.1 — 2026-12-17
 
 Fixes graphical updates launched from the top bar so the update window survives desktop reloads, community apps install cleanly without a terminal, and the bar counter refreshes immediately after an update.

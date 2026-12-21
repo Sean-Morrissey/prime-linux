@@ -38,7 +38,7 @@ stamp=$(git -C "$REPO" rev-parse HEAD | cut -c1-12)
 ( cd "$OUT/dist" && sha256sum -c --quiet "SHA256SUMS-$stamp" )
 mkdir -p "$OUT/extract"
 tar -xzf "$OUT/dist/prime-core-$stamp.tar.gz" -C "$OUT/extract"
-tar -xzf "$OUT/dist/prime-addons-$stamp.tar.gz" -C "$OUT/extract"
+tar -xzf "$(ls "$OUT/dist/"prime-addons-*"$stamp.tar.gz")" -C "$OUT/extract"
 folder="prime-$stamp"
 
 prep() {   # prep <family> : install Python (Core's one requirement), sudo and xdg-utils

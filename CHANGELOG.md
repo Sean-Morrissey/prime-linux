@@ -13,6 +13,8 @@ Release candidate. Everything from rc.1, plus the things the owner's desktop had
 - **A sound panel under the volume icon.** Click the volume icon for every speaker, pair of headphones, screen and Bluetooth device as a button, with volume, mute and a test sound, and the microphone with its level. Choosing an output moves what is already playing. A headset or Bluetooth device appears as soon as it connects.
 - **Choose where the next window opens.** Press Super+Shift+=, then open an app any way you like. Prime asks which desktop it goes on. Enter takes you there with it, and Alt+Enter sends it while you stay.
 - **Five desktops, always there.** Desktops 1–5 show on the bar from the start. Before, a new install showed a single dot until you used the others.
+- **App shortcuts that open your own apps.** Super+M opens your music app, Super+N your notes, Super+Shift+D your chat app, Super+Ctrl+M your email and Super+Ctrl+C the calculator. Prime picks the best one you have installed, and Settings → Apps → Shortcut apps lets you choose. With none installed, the shortcut offers the App Store.
+- **Your add-ons' shortcuts win.** If an add-on puts its own shortcut on a key Prime also uses, only the add-on's runs. Before, one press did both.
 - **Private browser window.** Super+Ctrl+B opens a private window in your default browser, whether it is Firefox, Chrome, Chromium, Brave, Edge, Opera or another of their family.
 
 ## v2026.12.3-rc.1 — 2026-12-21

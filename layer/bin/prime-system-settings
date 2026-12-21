@@ -44,6 +44,7 @@ CFG = os.path.join(HOME, ".config/prime")
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(LAYER, "lib"))
 import prime_tokens  # noqa: E402
+import prime_apps  # noqa: E402
 
 ACCENTS = [("Rose", "f87171"), ("Ember", "fb923c"), ("Amber", "fbbf24"), ("Emerald", "34d399"),
            ("Teal", "2dd4bf"), ("Sapphire", "60a5fa"), ("Amethyst", "c084fc"), ("Silver", "d4d4d8")]
@@ -5783,6 +5784,31 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                     return False, "Couldn't save that"
                 return done(read(tl).splitlines()[0] == app_id, "Terminal changed")
             choice(win, g2, "Terminal", "", [(a.get_display_name(), a.get_id()) for a in terms], first, set_terminal)
+
+        gs = group(page, "Shortcut apps", "What each app shortcut opens. Automatic picks the best one you have installed")
+        have = prime_apps.installed()
+        picked = prime_apps.chosen()
+        for kind, spec in prime_apps.KINDS.items():
+            found = prime_apps.choices(kind, have)
+            label = f"{spec['label']}  ·  {spec['keys']}"
+            auto = prime_apps.resolve(kind, have, use_choice=False)
+            if not found and not auto:
+                opener(gs, label, "None installed yet", ["gnome-software", "--mode=overview"], "Find one")
+                continue
+            if auto and auto not in found:
+                found = [auto] + found          # e.g. webmail: the browser is the email app
+            auto_name = have.get(auto, {}).get("name", "")
+            options = [(f"Automatic ({auto_name})" if auto_name else "Automatic", "")]
+            options += [(have[i]["name"], i) for i in found]
+
+            def pick(v, kind=kind):
+                try:
+                    prime_apps.choose(kind, v)
+                except OSError:
+                    return False, "Couldn't save that"
+                return done(prime_apps.chosen().get(kind, "") == v,
+                            f"{prime_apps.KINDS[kind]['keys']} opens {have[v]['name'] if v else 'the best app you have'}")
+            choice(win, gs, label, "", options, picked.get(kind, "") if picked.get(kind, "") in have else "", pick)
 
         g3 = group(page, "Open at login", "Apps that open by themselves when you sign in")
         items = login_items()

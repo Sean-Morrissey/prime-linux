@@ -108,3 +108,5 @@ phase-a	tests/packs-in-container.sh	104
 phase-a	tests/recovery-in-container.sh	3 (3 explained skips: v2026.10.0 baseline gone)
 phase-a	tests/check-sound-panel.sh	28
 phase-a	tests/check-browser.sh	14
+phase-a	tests/check-open-app.sh	24
+phase-a	tests/check-personal-addons.sh	23

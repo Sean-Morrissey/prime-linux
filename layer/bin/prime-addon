@@ -61,6 +61,13 @@ load() {   # load <dir> — read addon.conf into fresh variables
     SUGGEST_WHEN=""; SUGGEST_WHY=""
     . "$1/addon.conf"
     [ -n "$TITLE" ] || TITLE="$(basename "$1")"
+    # text from an add-on is printed: no control characters reach the terminal
+    TITLE="${TITLE//[[:cntrl:]]/?}"; DESCRIPTION="${DESCRIPTION//[[:cntrl:]]/?}"
+    ICON="${ICON//[[:cntrl:]]/?}"; SUGGEST_WHY="${SUGGEST_WHY//[[:cntrl:]]/?}"
+}
+printable() {   # a filter: control characters, C1 controls and bidi overrides become ?
+    LC_ALL=C sed -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' -e 's/\xc2[\x80-\x9f]/?/g' \
+        -e 's/\xe2\x80[\x8b-\x8f\xaa-\xae]/?/g' -e 's/\xe2\x81[\xa6-\xa9]/?/g'
 }
 need() {   # need <name> — sets D to the add-on's folder (shipped, else personal), or explains and exits
     D="$(addon_dir "${1:-}")" || { echo "No pack or add-on called '${1:-}'. These exist:"; list_all; exit 1; }
@@ -276,9 +283,9 @@ binds_of() {   # "Super+Alt+G   Gaming menu" for each bindd line
         m=tolower($1); n=split(m, w, " "); keys="";
         for (i=1;i<=n;i++) keys = keys toupper(substr(w[i],1,1)) substr(w[i],2) "+";
         k=$2; if (length(k)==1) k=toupper(k);
-        printf "      %-18s %s\n", keys k, $3 }'
+        printf "      %-18s %s\n", keys k, $3 }' | printable
 }
-menu_of() { [ -f "$1/menu.json" ] && jq -r '.sections[] | "      \(.icon // "") \(.label): \([.items[].label] | join(" · "))"' "$1/menu.json" 2>/dev/null; return 0; }
+menu_of() { [ -f "$1/menu.json" ] && jq -r '.sections[] | "      \(.icon // "") \(.label): \([.items[].label] | join(" · "))"' "$1/menu.json" 2>/dev/null | printable; return 0; }
 
 # ── list / pick ──────────────────────────────────────────────────────────────
 list_all() {

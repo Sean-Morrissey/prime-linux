@@ -108,6 +108,7 @@ unset PRIME_WINDOW_EVENTS PRIME_WINDOW_WAIT
 
 echo "== it is wired into the desktop"
 ck "Super+Shift+= asks for the next window"     "grep -q 'SUPER SHIFT, equal, .*prime-window next' $L/default/hypr/bindings.conf"
+ck "desktops 1–5 are always there, on any screen" "[ \$(grep -cE '^workspace = [1-5], persistent:true\$' $L/default/hypr/windows.conf) = 5 ]"
 ck "Super+minus minimises through it"          "grep -q 'SUPER, minus, Minimise window, exec, \$bin/prime-window minimise' $L/default/hypr/bindings.conf"
 ck "the title bar's − button too"              "grep -q 'prime-window minimise' $L/default/hypr/plugins.conf"
 ck "bringing one back has a shortcut"          "grep -q 'prime-window restore' $L/default/hypr/bindings.conf"

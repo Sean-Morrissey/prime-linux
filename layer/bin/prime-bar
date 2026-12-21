@@ -285,7 +285,7 @@ def workspace_clicks_broken():
 def ensure_persistent(spec):
     """ext/workspaces shows the workspaces the compositor has, so a dot the old
     config only drew in the bar (`persistent-workspaces`) has to become a real
-    persistent workspace — the same thing Prime's hyprland.conf already does for
+    persistent workspace — the same thing Prime's windows.conf already does for
     1-5. waybar's two spellings: a count for every output, or names per output."""
     if not isinstance(spec, dict):
         return
@@ -310,7 +310,7 @@ def ensure_persistent(spec):
 def use_ext_workspaces(cfg):
     """Swap hyprland/workspaces for ext/workspaces, which activates a workspace over
     the Wayland ext-workspace protocol instead of Hyprland IPC. Prime's dots are real
-    persistent workspaces in hyprland.conf, so the protocol lists all five."""
+    persistent workspaces in windows.conf, so the protocol lists all five."""
     mod = cfg.pop(LEGACY_WS, None)
     if mod is None:
         return

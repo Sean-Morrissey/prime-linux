@@ -6,7 +6,8 @@
 #   prime-student setup | teardown | check     used by prime-addon
 #
 # Focus mode: notifications paused, a countdown in the bar, a nudge to take a break
-# at the end. Length: PRIME_FOCUS_MINUTES (default 25).
+# at the end. Length: PRIME_FOCUS_MINUTES, else `prime-core addon config student
+# focus_minutes N`, else 25.
 set -u
 . "$(dirname "$(readlink -f "$0")")/../../_lib/pack.sh"
 SELF="$(readlink -f "$0")"
@@ -14,6 +15,12 @@ STUDY="$HOME/Study"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
 FOCUS="$STATE_DIR/focus"
 AI_ASK="$LAYER/addons/ai/bin/prime-ask"
+
+# the Focus length from the add-on's settings: a whole number of minutes, 5 to 180
+focus_default() {
+    local m; m="$(addon_setting student focus_minutes 25)"; m="${m%%.*}"
+    [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -ge 5 ] && [ "$m" -le 180 ] && echo "$m" || echo 25
+}
 
 # ── Focus mode ───────────────────────────────────────────────────────────────
 focus_load() {
@@ -42,7 +49,7 @@ focus() {
             else printf '{"text":"","class":"off"}\n'; fi ;;
         start)
             focus_on && { notify "Focus mode is already on ($(focus status))."; return 0; }
-            local min="${2:-${PRIME_FOCUS_MINUTES:-25}}" prev pid
+            local min="${2:-${PRIME_FOCUS_MINUTES:-$(focus_default)}}" prev pid
             [[ "$min" =~ ^[0-9]+$ ]] && [ "$min" -gt 0 ] || min=25
             prev="$(swaync-client -D 2>/dev/null || echo false)"
             notify "Focus for $min minutes. Notifications are paused until then — Super+Alt+F stops early." 4000 "󰀠 Focus mode"
@@ -108,7 +115,7 @@ setup() {
     bookmark_add "$STUDY" Study
     say "Your Study folder: Notes, Classes, Reading (PDFs) and Assignments — in the file manager's sidebar."
     lang_packs
-    say "Focus mode (Super+Alt+F): $(echo "${PRIME_FOCUS_MINUTES:-25}") minutes, notifications paused, a timer in the bar."
+    say "Focus mode (Super+Alt+F): ${PRIME_FOCUS_MINUTES:-$(focus_default)} minutes, notifications paused, a timer in the bar."
     if grep -qx ai "$HOME/.config/prime/addons" 2>/dev/null; then say "AI tutor ready: Super+Alt+T"
     else note "AI tutor: switch on the AI add-on to use it (Settings → Apps → Packs and add-ons)."; fi
 }

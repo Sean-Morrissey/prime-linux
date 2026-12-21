@@ -147,6 +147,14 @@ units_unlink() { # units_unlink <dir> — stop its services and remove only the 
     user_bus && systemctl --user daemon-reload
     return 0
 }
+# core_files <dir> <name> on|off — the file-manager actions ("Open in…") and
+# "Open with" entries a portable.json declares; Prime Core writes and removes them.
+core_files() {
+    [ -f "$1/portable.json" ] && [ -x "$LAYER/bin/prime-core" ] || return 0
+    "$LAYER/bin/prime-core" addon integrate "$2" "$3" >/dev/null 2>&1 \
+        || warn "its file-manager actions couldn't be $([ "$3" = on ] && echo added || echo removed) (prime-core addon integrate $2 $3)"
+    return 0
+}
 desktop_files() { # desktop_files <dir> install|remove — app-list entries
     local f
     mkdir -p "$HOME/.local/share/applications"
@@ -377,6 +385,7 @@ cmd_enable() {
     step "Switching it on"
     enabled "$n" || echo "$n" >> "$LIST"
     desktop_files "$d" install
+    core_files "$d" "$n" on
     units_link "$d"
     reload
     say "Menu, shortcuts and bar updated."
@@ -399,6 +408,7 @@ cmd_disable() {
     grep -vx "$n" "$LIST" > "$list_tmp" 2>/dev/null || true
     mv -f "$list_tmp" "$LIST"
     desktop_files "$d" remove
+    core_files "$d" "$n" off
     units_unlink "$d"
     reload
     printf '\n  %s%s is off.%s Its menu, shortcuts and bar items are gone.\n' "$_B" "$TITLE" "$_R"

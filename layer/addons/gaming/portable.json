@@ -1,9 +1,94 @@
 {
-  "version": 1,
+  "version": 2,
+  "name": "gaming",
   "title": "Gaming",
+  "description": "Lutris and Heroic, GameMode, an FPS overlay and a Performance mode switch",
+  "addon_version": "2026.12.3",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "kind": "pack",
+  "license": "MIT",
   "actions": {
-    "lutris": ["launch", "lutris", "net.lutris.Lutris"],
-    "heroic": ["launch", "heroic", "com.heroicgameslauncher.hgl"],
-    "steam": ["launch", "steam", "com.valvesoftware.Steam"]
+    "lutris": [
+      "launch",
+      "lutris",
+      "net.lutris.Lutris"
+    ],
+    "heroic": [
+      "launch",
+      "heroic",
+      "com.heroicgameslauncher.hgl"
+    ],
+    "steam": [
+      "launch",
+      "steam",
+      "com.valvesoftware.Steam"
+    ]
+  },
+  "dependencies": [
+    {
+      "app": "lutris",
+      "flatpak": "net.lutris.Lutris",
+      "optional": true,
+      "why": "Battle.net, EA, emulators and everything else"
+    },
+    {
+      "app": "heroic",
+      "flatpak": "com.heroicgameslauncher.hgl",
+      "optional": true,
+      "why": "Epic, GOG and Amazon games"
+    },
+    {
+      "app": "steam",
+      "flatpak": "com.valvesoftware.Steam",
+      "optional": true,
+      "why": "Steam games"
+    },
+    {
+      "app": "gamemode",
+      "command": "gamemoderun",
+      "optional": true,
+      "why": "raises a game's priority while it runs"
+    },
+    {
+      "app": "mangohud",
+      "optional": true,
+      "why": "the FPS overlay"
+    }
+  ],
+  "hardware": {
+    "suggest_when": "gpu:discrete|app:steam|app:com.valvesoftware.Steam",
+    "why": "This computer has a graphics card for games (or Steam): game launchers, an FPS overlay and a performance mode"
+  },
+  "menu": [
+    {
+      "action": "lutris",
+      "label": "Lutris",
+      "hint": "Battle.net, EA, emulators, everything else"
+    },
+    {
+      "action": "heroic",
+      "label": "Heroic",
+      "hint": "Epic, GOG and Amazon games"
+    },
+    {
+      "action": "steam",
+      "label": "Steam"
+    }
+  ],
+  "enables": {
+    "hooks": {
+      "setup": "bin/prime-gaming setup",
+      "teardown": "bin/prime-gaming teardown",
+      "check": "bin/prime-gaming check"
+    },
+    "services": [],
+    "changes": [
+      "Prime Desktop: may switch on 32-bit packages (multilib) after asking, with a backup of /etc/pacman.conf",
+      "Prime Desktop: installs the Vulkan driver for this graphics card, GameMode, MangoHud and LACT; Lutris and Heroic from Flathub",
+      "Prime Desktop: adds you to the gamemode group (no admin rights) and writes ~/.config/MangoHud/MangoHud.conf once",
+      "Prime Desktop: Gaming menu, Super+Alt+G/P/H shortcuts, a Performance mode bar item and game window rules",
+      "LACT's system service stays off until you open it from the menu"
+    ]
   }
 }

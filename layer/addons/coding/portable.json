@@ -1,9 +1,80 @@
 {
-  "version": 1,
+  "version": 2,
+  "name": "coding",
   "title": "Coding",
+  "description": "Code - OSS editor, git with a friendly setup, any language on request (mise), containers (Podman), a Projects folder",
+  "addon_version": "2026.12.3",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "kind": "pack",
+  "license": "MIT",
   "actions": {
-    "terminal": ["open", "terminal"],
-    "editor": ["launch", "code", "com.visualstudio.code"],
-    "files": ["open", "files"]
+    "terminal": [
+      "open",
+      "terminal"
+    ],
+    "editor": [
+      "launch",
+      "code",
+      "com.visualstudio.code"
+    ],
+    "files": [
+      "open",
+      "files"
+    ]
+  },
+  "dependencies": [
+    {
+      "app": "git",
+      "optional": true,
+      "why": "version control"
+    },
+    {
+      "app": "github-cli",
+      "command": "gh",
+      "optional": true,
+      "why": "Sign in to GitHub"
+    },
+    {
+      "app": "podman",
+      "optional": true,
+      "why": "rootless containers"
+    },
+    {
+      "app": "ripgrep",
+      "command": "rg",
+      "optional": true,
+      "why": "fast search in code"
+    },
+    {
+      "app": "code",
+      "flatpak": "com.visualstudio.code",
+      "optional": true,
+      "why": "the editor"
+    }
+  ],
+  "menu": [
+    {
+      "action": "editor",
+      "label": "Code editor"
+    },
+    {
+      "action": "terminal",
+      "label": "Terminal"
+    }
+  ],
+  "enables": {
+    "hooks": {
+      "setup": "bin/prime-coding setup",
+      "teardown": "bin/prime-coding teardown",
+      "check": "bin/prime-coding check"
+    },
+    "services": [],
+    "changes": [
+      "Prime Desktop: installs Code - OSS, git, GitHub CLI, mise, Podman and terminal tools",
+      "Prime Desktop: sets git defaults you haven't chosen (main branch, merge on pull, delta) and asks your name and email once",
+      "Prime Desktop: one marked line in ~/.bashrc and ~/.zshrc (or a fish conf.d file), removed when switched off",
+      "Prime Desktop: makes ~/Projects with a file-manager bookmark; Docker only on request"
+    ]
   }
 }

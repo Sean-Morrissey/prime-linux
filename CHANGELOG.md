@@ -3,6 +3,10 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.5 — 2026-12-21
+
+- Timetable reminders, automatic backups, night light and quiet hours can be switched back on after an upgrade or a change in Settings. Turning them off keeps their timer files available.
+
 ## v2026.12.3-rc.4 — 2026-12-21
 
 - Previewing setup and checking for Steam now leave an empty home folder empty, even when Flatpak is installed.

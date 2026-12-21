@@ -63,8 +63,15 @@ sync_one() {   # sync_one <feature> — 0 when the timer now matches
         running "$t" && return 0
         systemctl --user enable --now "$t" >/dev/null 2>&1
     else
-        systemctl --user is-enabled --quiet "$t" 2>/dev/null || systemctl --user is-active --quiet "$t" 2>/dev/null || return 0
-        systemctl --user disable --now "$t" >/dev/null 2>&1
+        # The old session started timers directly, without enabling them.
+        # Stop first. Disabling a linked timer also unlinks its unit file,
+        # so a reload while it is running can leave it failed and missing.
+        if systemctl --user is-active --quiet "$t" 2>/dev/null; then
+            systemctl --user stop "$t" >/dev/null 2>&1 || return 1
+        fi
+        systemctl --user is-enabled --quiet "$t" 2>/dev/null || return 0
+        systemctl --user disable --no-reload "$t" >/dev/null 2>&1 || return 1
+        systemctl --user link "${BIN%/bin}/systemd/$t" >/dev/null 2>&1
     fi
 }
 

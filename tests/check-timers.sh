@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/check-timers.sh — the timetable, backup, night light and quiet hours timers
 # run only while their feature is in use. Every writer of each setting switches the
-# timer on (enable --now) or off (disable --now) through prime-timers; the update's
+# timer on or off through prime-timers; the update's
 # migration does it once for existing installs; Check and fix and the session start
 # put back one that should be running. A pretend systemctl keeps which timers are
 # switched on and records every call; a throwaway HOME; no display, no root, no real
@@ -24,10 +24,16 @@ case "$v" in
   show-environment) [ ! -e "$SD/nobus" ] ;;
   is-enabled) grep -qxF "${args[0]}" "$SD/enabled" 2>/dev/null ;;
   is-active)  grep -qxF "${args[0]}" "$SD/active" 2>/dev/null ;;
-  enable)  for u in "${args[@]}"; do echo "$u" >> "$SD/enabled"; [[ " $* " == *" --now "* ]] && echo "$u" >> "$SD/active"; done; exit 0 ;;
+  enable)  for u in "${args[@]}"; do
+               [ ! -e "$SD/$u.missing" ] || exit 1
+               echo "$u" >> "$SD/enabled"; [[ " $* " == *" --now "* ]] && echo "$u" >> "$SD/active"
+           done; exit 0 ;;
+  stop) grep -vxF "${args[0]}" "$SD/active" > "$SD/a"; mv "$SD/a" "$SD/active" ;;
+  link) [ -f "${args[0]}" ] || exit 1; rm -f "$SD/${args[0]##*/}.missing" ;;
   disable) for u in "${args[@]}"; do
                grep -vxF "$u" "$SD/enabled" > "$SD/e" 2>/dev/null; mv "$SD/e" "$SD/enabled"
-               [[ " $* " == *" --now "* ]] && { grep -vxF "$u" "$SD/active" > "$SD/a" 2>/dev/null; mv "$SD/a" "$SD/active"; }
+               grep -qxF "$u" "$SD/active" && exit 1
+               touch "$SD/$u.missing"
            done; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -53,8 +59,8 @@ C="$HOME/.config/prime"
 on()      { grep -qxF "prime-$1.timer" "$SD/enabled" && grep -qxF "prime-$1.timer" "$SD/active"; }
 off()     { ! grep -qxF "prime-$1.timer" "$SD/enabled" && ! grep -qxF "prime-$1.timer" "$SD/active"; }
 started() { grep -qxF -- "--user enable --now prime-$1.timer" "$SD/calls"; }
-stopped() { grep -qxF -- "--user disable --now prime-$1.timer" "$SD/calls"; }
-switched() { grep -qE -- '--user (enable|disable)' "$SD/calls"; }
+stopped() { grep -qxF -- "--user stop prime-$1.timer" "$SD/calls" && [ ! -e "$SD/prime-$1.timer.missing" ]; }
+switched() { grep -qE -- '--user (enable|disable|stop|link)' "$SD/calls"; }
 running() { echo "prime-$1.timer" >> "$SD/enabled"; echo "prime-$1.timer" >> "$SD/active"; }
 PT="$L/bin/prime-timers"
 setting() { "$L/bin/prime-settings" run change_setting "{\"setting\":\"$1\",\"value\":\"$2\"}"; }
@@ -77,7 +83,7 @@ echo '{"classes":[{"name":"Maths","day":0,"start":"09:00","end":"10:00"}],"remin
 ck "timetable with a class: enable --now"                  "$PT sync timetable && started timetable && on timetable"
 ck "already right: asked again, nothing changes"           ": > '$SD/calls'; $PT sync timetable && ! switched"
 echo '{"classes":[{"name":"Maths","day":0,"start":"09:00"}],"reminders":[],"remind_before":0}' > "$C/timetable.json"
-ck "notes before classes off, no reminders: disable --now" "$PT sync timetable && stopped timetable && off timetable"
+ck "notes off: stop before disabling and keep the unit linked" "$PT sync timetable && stopped timetable && off timetable"
 echo '{"classes":[],"reminders":[{"text":"x","at":"2026-10-05T08:00","done":false}]}' > "$C/timetable.json"
 ck "a reminder still to come: on"                          "$PT sync timetable && on timetable"
 echo '{"classes":[],"reminders":[{"text":"x","at":"2026-10-05T08:00","done":true}]}' > "$C/timetable.json"

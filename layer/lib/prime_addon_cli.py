@@ -957,10 +957,10 @@ def cmd_install_collection(args, core):
         say("  Nothing is enabled. Settings, personal add-ons and their data are kept.")
         confirm("Install this collection?", args.yes)
         previous = LAYER / ".addons-previous"
-        if previous.exists():
-            shutil.rmtree(previous)
         moved = False
         try:
+            if previous.exists():
+                shutil.rmtree(previous)
             if (LAYER / "addons").exists():
                 (LAYER / "addons").rename(previous)
                 moved = True

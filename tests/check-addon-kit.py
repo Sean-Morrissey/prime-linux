@@ -1200,6 +1200,20 @@ class Archives(Sandbox):
                                                hashlib.sha256(hostile.read_bytes()).hexdigest(),
                                                program=alone, ok=False))
         self.assertTrue((unpacked / "layer/addons/gaming/portable.json").is_file())
+        # If the new add-ons can't be put in place, the installed ones stay.
+        if os.geteuid() == 0:
+            print("SKIP  collection rollback: root ignores folder permissions", file=sys.stderr)
+            return
+        (unpacked / "layer").chmod(0o555)
+        try:
+            self.assertIn("the previous add-ons were restored",
+                          self.cli("addon", "install-collection", str(lone / addons.name), "--yes",
+                                   "--sha256", digest, program=alone, ok=False))
+        finally:
+            (unpacked / "layer").chmod(0o755)
+        self.assertTrue((unpacked / "layer/addons/gaming/portable.json").is_file())
+        self.assertEqual(list(unpacked.glob(".collection-*")), [])
+        self.assertIn("gaming (", self.cli("list", program=alone))
 
     def test_remove_core_after_the_collection_and_an_enabled_add_on(self):
         """remove-core on a freshly extracted Core with the collection installed twice

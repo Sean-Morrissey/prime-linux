@@ -3,6 +3,8 @@
 # prime-addon — packs and optional extras for Prime Linux.
 #
 #   prime-addon                    list packs and add-ons, and whether they're on
+#   prime-addon create <name>      make a personal add-on (see prime-core create --help)
+#   prime-addon validate <name>    check the portable actions without running them
 #   prime-addon enable <name>      install what it needs, set it up, switch it on (safe to repeat)
 #   prime-addon disable <name>     switch it off: its menu, shortcuts and bar items go (apps stay)
 #   prime-addon info <name>        what it would install and add, before you turn it on
@@ -29,7 +31,11 @@
 # PRIME_DETECT="laptop gpu:discrete"  what detection finds (tests); PRIME_SYS_ROOT re-roots /sys
 set -u
 LAYER="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
-case "${1:-}" in detect|suggest) _ADDON_RO=1 ;; *) _ADDON_RO=0 ;; esac   # these only read
+case "${1:-}" in
+    create|validate) exec "$LAYER/bin/prime-core" "$@" ;;
+    detect|suggest) _ADDON_RO=1 ;;
+    *) _ADDON_RO=0 ;;
+esac
 . "$LAYER/addons/_lib/pack.sh"
 . "$LAYER/addons/_lib/resolve.sh"
 . "$LAYER/addons/_lib/detect.sh"

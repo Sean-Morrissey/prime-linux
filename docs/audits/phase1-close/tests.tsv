@@ -117,3 +117,4 @@ rc3	tests/check-blueman-tray.sh	21
 rc3	tests/check-bar-clock.sh	11
 rc3	tests/check-toggle-signal.sh	14
 rc3	tests/check-retired-commands.sh	22
+core	tests/check-core.py	4

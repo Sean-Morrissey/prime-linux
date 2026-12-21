@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# prime:summary=open desktop tools and translate app requests for this Linux system
+"""Prime Core works in place, with or without a Prime desktop installation."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import subprocess
+import sys
+
+LAYER = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(LAYER / "lib"))
+import prime_apps
+import prime_modules
+
+MANAGERS = {
+    "arch": ["pacman", "-S", "--needed"],
+    "cachyos": ["pacman", "-S", "--needed"],
+    "debian": ["apt-get", "install"],
+    "ubuntu": ["apt-get", "install"],
+    "fedora": ["dnf", "install"],
+    "opensuse-leap": ["zypper", "install"],
+    "opensuse-tumbleweed": ["zypper", "install"],
+}
+
+# Logical app names are independent of distribution package names.
+PACKAGES = {
+    "blender": {}, "krita": {}, "gimp": {}, "git": {}, "kdenlive": {},
+    "firefox": {}, "podman": {}, "audacity": {}, "inkscape": {},
+    "github-cli": {"apt-get": "gh", "dnf": "gh", "zypper": "gh"},
+    "libreoffice": {"pacman": "libreoffice-fresh"},
+    "ripgrep": {}, "xournalpp": {},
+}
+ROLES = ["files", "terminal", "display", *prime_apps.KINDS]
+
+
+def distro():
+    try:
+        return platform.freedesktop_os_release()["ID"]
+    except (OSError, KeyError):
+        return "unknown"
+
+
+def package_command(system, apps):
+    manager = MANAGERS.get(system)
+    if not manager:
+        raise ValueError(f"No native package adapter for {system}. Use your system's software manager.")
+    packages = [PACKAGES[app].get(manager[0], app) for app in apps]
+    return [*manager, *dict.fromkeys(packages)]
+
+
+def desktop_command(role):
+    if role in prime_apps.KINDS:
+        app = prime_apps.resolve(role)
+        if app:
+            return ["gtk-launch", app]
+        raise ValueError(f"No desktop app found for {role}.")
+    if role == "files":
+        return ["xdg-open", str(Path.home())]
+    if role == "terminal":
+        terminals = ("xdg-terminal-exec", "x-terminal-emulator", "kitty", "konsole",
+                     "gnome-terminal", "kgx", "alacritty", "foot", "xterm")
+        choices = [[program] for program in terminals]
+    else:
+        desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+        choices = []
+        if "kde" in desktops:
+            choices.append(["systemsettings", "kcm_kscreen"])
+        if "gnome" in desktops:
+            choices.append(["gnome-control-center", "display"])
+        if "xfce" in desktops:
+            choices.append(["xfce4-display-settings"])
+        if "hyprland" in desktops or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            settings = Path.home() / ".local/share/prime-linux/layer/bin/prime-system-settings"
+            choices.extend([[str(settings), "--page", "display"], ["nwg-displays"]])
+    for command in choices:
+        if shutil.which(command[0]):
+            return command
+    raise ValueError(f"No supported {role} tool found for this session.")
+
+
+def execute(command, preview=False):
+    if preview:
+        print(shlex.join(command))
+        return 0
+    if not shutil.which(command[0]):
+        raise ValueError(f"{command[0]} is unavailable on this computer.")
+    return subprocess.run(command).returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="verb", required=True)
+    status = commands.add_parser("status", help="show host and package adapter")
+    status.add_argument("--json", action="store_true")
+    launch = commands.add_parser("open", help="open the host's tool for a role")
+    launch.add_argument("role", choices=ROLES)
+    launch.add_argument("--preview", action="store_true")
+    for verb in ("plan", "install"):
+        apps = commands.add_parser(verb, help="preview native packages" if verb == "plan"
+                                   else "ask the native package manager to install apps")
+        apps.add_argument("apps", nargs="+", choices=sorted(PACKAGES))
+    commands.add_parser("list", help="show portable add-ons and their actions")
+    action = commands.add_parser("run", help="run an add-on action")
+    action.add_argument("name")
+    action.add_argument("action")
+    action.add_argument("--preview", action="store_true")
+    create = commands.add_parser("create", help="make a personal add-on, initially off")
+    create.add_argument("name")
+    source = create.add_mutually_exclusive_group()
+    source.add_argument("--role", choices=ROLES, default="files")
+    source.add_argument("--command", nargs=argparse.REMAINDER, help="program followed by its arguments")
+    validate = commands.add_parser("validate", help="check a portable manifest without running it")
+    validate.add_argument("name")
+    args = parser.parse_args()
+    if args.verb == "create":
+        initial = ["open", args.role] if args.command is None else ["exec", *args.command]
+        folder = prime_modules.create(args.name, initial, ROLES)
+        print(f"Edit the new action in {folder / 'portable.json'}")
+        print(f"Preview with prime-core run {args.name} start --preview")
+        return 0
+    if args.verb == "validate":
+        title, actions = prime_modules.read(args.name, ROLES)
+        print(f"{title} · valid portable actions · {', '.join(actions)}")
+        return 0
+    if args.verb == "list":
+        names = prime_modules.names()
+        if not names:
+            print("No portable add-ons yet. Unpack the main add-ons beside Core.")
+        failed = False
+        for name in names:
+            try:
+                title, actions = prime_modules.read(name, ROLES)
+                print(f"{name} ({title})  {'  '.join(actions)}")
+            except (OSError, ValueError) as error:
+                print(f"{name} — {error}", file=sys.stderr)
+                failed = True
+        return int(failed)
+    if args.verb == "run":
+        _, actions = prime_modules.read(args.name, ROLES)
+        if args.action not in actions:
+            raise ValueError(f"Choose an action from {', '.join(actions)}.")
+        return execute(prime_modules.command(actions[args.action], desktop_command), args.preview)
+    system = distro()
+    if args.verb == "status":
+        manager = MANAGERS.get(system, [None])[0]
+        info = {"distribution": system, "desktop": os.getenv("XDG_CURRENT_DESKTOP") or "unknown",
+                "manager": manager, "available": bool(manager and shutil.which(manager))}
+        if args.json:
+            print(json.dumps(info))
+        else:
+            print(f"{system} · {info['desktop']} · {manager or 'no adapter'}")
+            if manager and not info["available"]:
+                print(f"{manager} is missing.")
+        return 0
+    if args.verb == "open":
+        return execute(desktop_command(args.role), args.preview)
+    command = package_command(system, args.apps)
+    if args.verb == "plan":
+        return execute(command, preview=True)
+    if not shutil.which(command[0]):
+        raise ValueError(f"{command[0]} is missing. Check the detected distribution.")
+    if os.geteuid() != 0:
+        command.insert(0, "sudo")
+    print(shlex.join(command), flush=True)
+    return execute(command)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(f"Prime Core — {error}")

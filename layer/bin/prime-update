@@ -400,7 +400,7 @@ for u_dst in "$HOME/.config/systemd/user"/*.wants/*; do
 done
 unset u_gone
 # <<< prune dropped units
-for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
+for c in prime-update prime-uninstall prime-core prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
          prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
          prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
          prime-control prime-switch prime-import; do

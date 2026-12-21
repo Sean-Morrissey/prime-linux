@@ -414,7 +414,7 @@ else
     for u in prime-text-sync.path prime-hyprpm-watch.timer; do
         run systemctl --user enable --now "$u" 2>/dev/null || info "($u switches on at next login)"
     done
-    for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
+    for c in prime-update prime-uninstall prime-core prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
              prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
              prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
              prime-control prime-switch prime-import; do
@@ -609,6 +609,9 @@ fi
 if [ $DRY = 0 ] && [ "${addons_was_present:-0}" = 0 ]; then
     for a in "$HOME"/.config/prime/addons.d/*/addon.conf; do
         [ -f "$a" ] || continue
+        # Portable actions can predate the desktop. Their presence alone
+        # does not mean the user chose to add them to the Prime menu.
+        [ ! -f "${a%/*}/portable.json" ] || continue
         n="$(basename "$(dirname "$a")")"
         grep -qxF "$n" "$HOME/.config/prime/addons" 2>/dev/null && continue
         info "Your own add-on '$n' is here but switched off — switching it back on"

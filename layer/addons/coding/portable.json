@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "title": "Coding",
+  "actions": {
+    "terminal": ["open", "terminal"],
+    "editor": ["launch", "code", "com.visualstudio.code"],
+    "files": ["open", "files"]
+  }
+}

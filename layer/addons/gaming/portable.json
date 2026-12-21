@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "title": "Gaming",
+  "actions": {
+    "lutris": ["launch", "lutris", "net.lutris.Lutris"],
+    "heroic": ["launch", "heroic", "com.heroicgameslauncher.hgl"],
+    "steam": ["launch", "steam", "com.valvesoftware.Steam"]
+  }
+}

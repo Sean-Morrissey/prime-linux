@@ -5,6 +5,10 @@ You keep your CachyOS kernel, packages, hardware support and original desktop.
 
 **Public beta — v2026.12.2, signed public release (MIT).** Prime is verified on stock CachyOS in a VM and on physical hardware (login, Wi-Fi, audio, GPU, sleep/wake, lock/unlock, reboot, title bars), including an existing-machine upgrade and snapshot recovery. It is still a beta: back up first, and keep your original desktop available on the login screen.
 
+## Modular preview
+
+[Prime Core](docs/CORE.md) opens your desktop tools, translates application requests for several Linux package managers, and runs portable add-on actions. Start with Core alone, add the five-pack collection, or create a personal action with `prime-core create`. The full desktop installer targets CachyOS and Arch.
+
 ## Screenshots
 
 | Desktop | Login |

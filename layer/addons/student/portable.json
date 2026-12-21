@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "title": "Student",
+  "actions": {
+    "notes": ["open", "notes"],
+    "writer": ["launch", "libreoffice", "org.libreoffice.LibreOffice"],
+    "zotero": ["launch", "zotero", "org.zotero.Zotero"],
+    "calculator": ["open", "calculator"]
+  }
+}

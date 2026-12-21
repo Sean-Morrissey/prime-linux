@@ -143,7 +143,7 @@ def remove(targets, personal=None):
 def kept(personal, with_personal):
     lines = []
     if not with_personal and personal.is_dir() and any(personal.glob("*/portable.json")):
-        lines.append(f"Personal add-ons stay in {personal}. Add --personal-addons to remove them too.")
+        lines.append(f"Personal add-ons stay in {personal}. Add --personal-addons to move them to a backup as well.")
     lines.append("Apps you installed stay installed. Remove them with your package manager or Flatpak.")
     return lines
 

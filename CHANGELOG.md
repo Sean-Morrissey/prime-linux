@@ -5,6 +5,8 @@ Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE
 
 ## v2026.12.3-rc.4 — 2026-12-21
 
+- Previewing setup and checking for Steam now leave an empty home folder empty, even when Flatpak is installed.
+
 - Desktop setup can finish offline when the required packages are already installed. Prime reuses an existing Flathub remote and explains how to retry if Flathub is unavailable.
 
 ## v2026.12.3-rc.3 — 2026-12-21

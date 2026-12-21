@@ -174,7 +174,8 @@ def integration_files(manifest, desktop_entries):
                 f"MimeType={';'.join(fa['mime_types'])};", "NoDisplay=true", "Terminal=false",
                 f"X-Prime-Addon={name}"]) + "\n"
     if desktop_entries:
-        for item in manifest["menu"]:
+        # only for actions whose program is here: no dead entries in the app menu
+        for item in (m for m in manifest["menu"] if kit.runnable(manifest, m["action"])):
             out[f"applications/prime-addon-{name}--menu-{item['action']}.desktop"] = marker + "\n".join([
                 "[Desktop Entry]", "Type=Application", f"Name={item['label']}",
                 f"Comment={item['hint'] or manifest['description'] or manifest['title']}",
@@ -635,6 +636,10 @@ def cmd_enable(args, core):
     say(f"{manifest['title']} is on.")
     for rel in written:
         say(f"  added {data_home() / rel}")
+    absent = [m["label"] for m in manifest["menu"] if not kit.runnable(manifest, m["action"])]
+    if absent:
+        say(f"  Not in the app menu until its app is installed: {', '.join(absent)} "
+            f"(then run: prime-core addon enable {name})")
     if manifest["file_actions"] and not have_nemo():
         say("  Nemo isn't installed, so there is no right-click action; files open with: "
             f"prime-core run {name} {manifest['file_actions'][0]['action']} FILE")

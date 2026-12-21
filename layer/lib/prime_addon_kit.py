@@ -698,6 +698,16 @@ def available(action):
     return False
 
 
+def runnable(manifest, key):
+    """Whether the action's program is here (open: always; steps: all; first: any)."""
+    verb, *rest = manifest["actions"][key]
+    if verb == "steps":
+        return all(available(manifest["actions"][r]) for r in rest)
+    if verb == "first":
+        return any(available(manifest["actions"][r]) for r in rest)
+    return available(manifest["actions"][key])
+
+
 def commands(manifest, key, files, desktop_command):
     """The argument lists the action runs, in order. No shell is involved."""
     action = manifest["actions"][key]

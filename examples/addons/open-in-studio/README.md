@@ -4,9 +4,11 @@ Right-click a 3D file in the file manager and choose **Open in Prime Studio**.
 The add-on passes the selected files to Prime Studio when a `prime-studio`
 command is installed, and to Blender otherwise.
 
-It is a *portable* add-on: one `portable.json`, no scripts, no services. Prime
-Core shows that before it is installed, and everything it can run is in the
-`actions` below.
+It is one `portable.json`: no scripts, no services, no Prime Desktop files.
+Its Blender fallback runs a line of Python inside Blender (`--python-expr`), so
+Prime Core labels it honestly as an add-on that **runs its own code**, shows
+that line in the install summary, and installs it only with `--allow-code`.
+Everything it can run is in the `actions` below.
 
 | File | What it is |
 |---|---|
@@ -44,7 +46,7 @@ for the import fallback, because the sandbox needs its own file access setup.
 prime-core validate examples/addons/open-in-studio
 prime-core test examples/addons/open-in-studio
 prime-core pack examples/addons/open-in-studio -o /tmp/addons
-prime-core addon install /tmp/addons/open-in-studio-1.0.0.tar.gz
+prime-core addon install /tmp/addons/open-in-studio-1.0.0.tar.gz --allow-code
 prime-core addon enable open-in-studio
 prime-core run open-in-studio open ~/Models/part.stl --preview
 prime-core addon disable open-in-studio

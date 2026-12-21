@@ -38,7 +38,7 @@ The official add-ons (Gaming, Coding, Creator, Student and Ask Prime) come in th
 ./layer/bin/prime-core run creator blender --preview
 ```
 
-Core verifies the archive against the `SHA256SUMS-…` file beside it, shows the collection's version and add-ons, and asks before installing. Installing enables nothing. Installing a newer collection keeps the previous one in `layer/.addons-previous`. Extracting the archive by hand in the same parent folder still works.
+Core verifies the archive against the `SHA256SUMS-…` file beside it (or the checksum you pass with `--sha256`; without either it refuses), accepts only the official add-ons, their shared `_lib` shell helpers and `docs/PACKS.md` in it, shows the collection's version and add-ons, says that it contains code, and asks before installing. If it can't put the new add-ons in place, the previous ones are restored. Installing enables nothing. Installing a newer collection keeps the previous one in `layer/.addons-previous`. Extracting the archive by hand in the same parent folder still works.
 
 `info` shows what each add-on does, its dependencies and whether they are installed, whether it is suggested for this computer (Gaming is, with a graphics card of its own), and its settings. `prime-core addon enable gaming` adds its actions to the app menu and shows how to install the apps it uses. Ask Prime and Tutor open desktop entries that Prime Desktop installs. Full desktop packs, with GPU-specific packages, setup, shortcuts and bar items, use Settings → Apps → Packs and add-ons on Prime Desktop. Each pack is optional.
 
@@ -53,7 +53,7 @@ Core verifies the archive against the `SHA256SUMS-…` file beside it, shows the
 
 This creates `~/.config/prime/addons.d/studio/`. Use `--role files` in place of `--command blender` to open the host's file manager, or `--template file-action` / `--template workflow` for an add-on that opens the files you right-click, or runs several steps. Existing folders and shipped names are protected.
 
-`prime-core test studio` is a dry run, `prime-core pack studio` makes a shareable archive with a checksum, and `prime-core addon install` shows what an archive can run before installing it. [ADDON-DEVELOPMENT.md](ADDON-DEVELOPMENT.md) is the tutorial and the full manifest reference; [examples/addons/open-in-studio](../examples/addons/open-in-studio/) is a complete example.
+`prime-core test studio` is a dry run, `prime-core pack studio` makes a shareable archive with a checksum, and `prime-core addon install` shows what an archive can run before installing it; one that runs its own code also needs `--allow-code`. [ADDON-DEVELOPMENT.md](ADDON-DEVELOPMENT.md) is the tutorial and the full manifest reference; [examples/addons/open-in-studio](../examples/addons/open-in-studio/) is a complete example.
 
 ```json
 {
@@ -72,7 +72,7 @@ This creates `~/.config/prime/addons.d/studio/`. Use `--role files` in place of 
 }
 ```
 
-`open` uses a desktop role. `launch` names a native executable and its optional Flatpak fallback. `exec` takes a program name followed by individual arguments. `steps` and `first` run other actions in order, or the first one that is installed. Core passes the arguments literally, never through a shell. Validation checks the format without executing anything. Desktop packs can also contain executable shell code in `addon.conf`; the install summary lists every such command.
+`open` uses a desktop role. `launch` names a native executable and its optional Flatpak fallback. `exec` takes a program name followed by individual arguments. `steps` and `first` run other actions in order, or the first one that is installed. Core passes the arguments literally, never through a shell. Validation checks the format without executing anything. Desktop packs can also carry Prime Desktop files that run code (hooks, `hypr.conf`, `.desktop` entries, bar and menu commands, `bin/`, `systemd/`, packages); the install summary names each file and shows its lines, and Core keeps only its own rewritten, data-only copy of `addon.conf`.
 
 On a Prime Desktop build that includes Core, `prime-addon create` and `prime-addon validate` use the same commands, and `prime-core addon enable` and `disable` go through `prime-addon`. Explicit `prime-core run` works independently of menu visibility. See [desktop pack fields](PACKS.md) for shortcuts, bar items, setup and teardown.
 

@@ -5749,6 +5749,22 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
     def p_apps(win):
         page = Adw.PreferencesPage()
+        try:                                     # packs that fit this computer and are off (docs/PACKS.md)
+            fits = json.loads(sh("prime-addon", "suggest", "--json", timeout=10) or "[]")
+        except ValueError:
+            fits = []
+        if isinstance(fits, list) and fits:
+            gf = group(page, "Suggested for this computer", "Nothing changes until you switch one on")
+            for x in fits:
+                r = Adw.ActionRow(title=GLib.markup_escape_text(x.get("title", "")),
+                                  subtitle=GLib.markup_escape_text(x.get("why", "")))
+                r.set_subtitle_lines(0)
+                b = Gtk.Button(label="Switch on", valign=Gtk.Align.CENTER)
+                b.update_property([Gtk.AccessibleProperty.LABEL], [f"Switch on: {x.get('title', '')}"])
+                b.connect("clicked", lambda *_a, x=x: win.toast(pack(True, x.get("name", ""), x.get("title", ""))[1]))
+                r.add_suffix(b)
+                r.set_activatable_widget(b)
+                gf.add(r)
         g = group(page, "Getting apps")
         opener(g, "App Store", "Install apps with a click", ["gnome-software"])
         opener(g, "Packs and add-ons", "Gaming, coding, creating, studying, the AI assistant", ["prime-addon", "pick"], "Choose")

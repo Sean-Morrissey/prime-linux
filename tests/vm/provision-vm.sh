@@ -9,7 +9,9 @@ VM_USER="${PRIME_VM_USER:-sean}"
 [ -f "$SCRIPT_DIR/id_ed25519" ] && VM_DIR="$SCRIPT_DIR"
 cd "$VM_DIR"
 
-LOG="$VM_DIR/provision.log"
+# the log goes outside any checkout (VM_DIR can be this folder)
+LOG="${PRIME_TEST_RESULTS:-${XDG_STATE_HOME:-$HOME/.local/state}/prime/test-results/$(date +%Y%m%d-%H%M%S)}/vm/provision.log"
+mkdir -p "$(dirname "$LOG")"
 SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes "$VM_USER@127.0.0.1")
 
 say() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }

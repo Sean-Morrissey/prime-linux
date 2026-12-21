@@ -46,9 +46,14 @@ if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -d "$XDG_RUNTIME_DIR/hypr" ]; 
   export HYPRLAND_INSTANCE_SIGNATURE
 fi
 
+# One run folder for every layer, outside the checkout (lib/common.sh): the
+# installed checkout must stay clean, and the contracts layer checks that it is.
 STAMP="$(date +%Y%m%d-%H%M%S)"
-OUT="$HERE/results/$STAMP"
-mkdir -p "$OUT"
+# shellcheck source=lib/common.sh
+. "$HERE/lib/common.sh"
+PRIME_TEST_RESULTS="${PRIME_TEST_RESULTS:-${XDG_STATE_HOME:-$HOME/.local/state}/prime/test-results/$STAMP}"
+export PRIME_TEST_RESULTS
+OUT="$(e2e_results_dir run-all)" || exit 2
 
 declare -a NAMES=("structural" "contracts" "journeys")
 declare -a CODES=()
@@ -82,9 +87,7 @@ for i in "${!CODES[@]}"; do
   if [ "${CODES[$i]}" -eq 0 ]; then s="PASS"; else s="FAIL"; FAILED=1; fi
   printf '%-5s %-12s %6s ms\n' "$s" "${NAMES[$i]}" "${TIMES[$i]}"
 done
-if [ -d "$HERE/results/$STAMP" ]; then
-  echo "results: $OUT"
-fi
+echo "results: $PRIME_TEST_RESULTS"
 echo "═══════════════════════════════════════════════════════════════"
 
 # A run that never executed a layer is not a pass.

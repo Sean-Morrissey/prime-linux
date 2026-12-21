@@ -105,3 +105,4 @@ phase-a	tests/check-bar-watch.sh	23
 phase-a	tests/check-bar-dnd.sh	4
 phase-a	tests/check-public-units.sh	6
 phase-a	tests/packs-in-container.sh	104
+phase-a	tests/recovery-in-container.sh	3 (3 explained skips: v2026.10.0 baseline gone)

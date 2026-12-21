@@ -3,7 +3,11 @@
 # account. Only the local test origin gets a disposable tag and key.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-base=v2026.10.0
+# v2026.10.0 is the baseline whose accounts get the desktop-upgrade migration; it was
+# removed from history by the D57 rewrite, so newer baselines (PRIME_UPGRADE_BASE)
+# skip the checks that need that migration, and say so.
+base="${PRIME_UPGRADE_BASE:-v2026.10.0}"
+legacy=0; [ "$base" = v2026.10.0 ] && legacy=1
 T="$(mktemp -d)"
 trap 'gpgconf --homedir "$T/gpg" --kill all >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 export HOME="$T/home" GNUPGHOME="$T/gpg" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$T/gitconfig"
@@ -42,11 +46,15 @@ update || { tail -15 "$T/log"; exit 1; }
 test "$(git -C "$P" rev-parse HEAD)" = "$draft"
 "$B/prime-migrate" --pending
 sha256sum -c "$T/custom"
+jq -e '.settings.dock_position=="right"' .config/prime/settings.json
+if [ "$legacy" = 1 ]; then
 jq -e '.settings.window_layout=="tidy" and .settings.dock_position=="right"' .config/prime/settings.json
-grep -Fx "Exec=$B/prime-timetable" .local/share/applications/prime-timetable.desktop
-test -s .config/hypr/hyprland.lua
+test -s .config/hypr/hyprland.lua      # made by the 0.57 migration
 if grep -q 'float on, match:class .*' .config/prime/theme/hyprland.conf; then exit 1; fi
+else echo "SKIP  layout, Hyprland 0.57 and window-rule migrations (need the v2026.10.0 baseline)"; fi
+grep -Fx "Exec=$B/prime-timetable" .local/share/applications/prime-timetable.desktop
 echo "PASS  published updater keeps the layout and customizations"
+if [ "$legacy" = 1 ]; then
 backup=(.config-backups/desktop/*_before-desktop-upgrade.tar.gz)
 test "${#backup[@]}" = 1 && test -s "${backup[0]}" || exit 1
 tar -xOf "${backup[0]}" .config/prime/settings.json | jq -e '.settings.window_layout == null'
@@ -55,6 +63,7 @@ echo "PASS  pre-migration backup includes the original settings and pins"
 update
 test "$(find .config-backups/desktop -name '*before-desktop-upgrade*' | wc -l)" = 1
 echo "PASS  repeated update leaves one recovery point"
+else echo "SKIP  pre-migration backup and single recovery point (needs the v2026.10.0 baseline)"; fi
 # Rehearse recovery using a later signed tag that restores the tested tree.
 # Only the throwaway local origin gets the test change and the two tags.
 release() {
@@ -82,6 +91,7 @@ test "$(git -C "$P" rev-parse HEAD)" = "$(git -C "$P" rev-parse 'v-trial-recover
 sha256sum -c "$T/state"
 echo "PASS  unsigned follow-up stops before setup"
 
+if [ "$legacy" = 1 ]; then
 # Pick the old copy through the same menu path as Settings, then undo it.
 cat > "$T/bin/rofi" <<'ROFI'
 #!/bin/sh
@@ -109,3 +119,4 @@ if "$B/prime-settings" run restore_desktop '{"backup":"20000101_000000_broken"}'
 grep -q 'damaged' "$T/error"
 sha256sum -c "$T/newer"
 echo "PASS  damaged backup leaves current settings untouched"
+else echo "SKIP  restoring the pre-migration settings copy (needs the v2026.10.0 baseline)"; fi

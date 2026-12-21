@@ -47,6 +47,11 @@ and authenticity have been confirmed by the release team.
    new desktop. When you see **Prime Linux is installed**, follow the sign-out
    or restart instructions.
 
+Prime looks at your computer while it installs. If there is no web browser yet,
+it adds Firefox. At the end it lists the packs **suggested for this computer**
+(Gaming, for a computer with a graphics card for games) and why. It switches
+none of them on: Welcome offers them at your first login.
+
 If you cancel the password prompt, select **Try again** when ready. For an
 interrupted install, reopen the same setup folder. **Open logs** shows the
 installation record. If setup cannot verify a release, wait for a trusted
@@ -72,6 +77,11 @@ Three keys to remember — *Super* is the Windows key:
 | **Super + Space** | Search: apps, files, sums (type `12*7`), the web |
 | **Super + I** | Settings: Wi-Fi, sound, display, mouse, gaming, updates, everything |
 | **Super + /** | Every keyboard shortcut, searchable |
+
+The first time, **Welcome** opens to set the computer up in about two minutes.
+On *What will you use this computer for?* it says what it found in this
+computer, and the packs that fit it are already ticked, each with the reason.
+Untick anything you don't want: nothing is installed until you finish.
 
 Everything in this guide is also in Settings or Prime Search, so you never *need* a terminal.
 

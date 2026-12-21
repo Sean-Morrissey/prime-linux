@@ -59,6 +59,21 @@ ask_yes() {   # ask_yes "question" → 0 for yes; --yes and dry runs answer yes
     local ans; read -rp "    $1 [Y/n] " ans </dev/tty || return 0; [ -z "$ans" ] || [ "${ans,,}" = y ] || [ "${ans,,}" = yes ]
 }
 
+# what this computer has (read-only tests; docs/PACKS.md)
+. "$SRC/layer/addons/_lib/detect.sh"
+browser_pkg() {   # firefox when this computer has no web browser at all. Not in packages.txt:
+    detect_test browser || echo firefox   # a browser of yours stays the one; prime-update never adds it
+}
+suggest_report() {   # the packs that fit this computer, and why. Lists only: Welcome offers them
+    local s
+    s="$(bash "$SRC/layer/bin/prime-addon" suggest 2>/dev/null)" || return 0
+    s="$(grep -v 'Nothing to suggest' <<<"$s" | sed -E 's/^ +[a-z0-9_-]+ +//' | grep . || true)"
+    [ -n "$s" ] || return 0
+    info "Suggested for this computer:"
+    while IFS= read -r line; do info "  $line"; done <<<"$s"
+    info "Welcome offers these at your first login. Nothing is switched on until you choose it."
+}
+
 # ── preflight ────────────────────────────────────────────────────────────────
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user, not root (it uses sudo when it needs to)." >&2; exit 1; }
 [ -n "${HOME:-}" ] && [ "$HOME" != / ] && [ -d "$HOME" ] || { echo "HOME is not set." >&2; exit 1; }
@@ -151,7 +166,11 @@ fi
 
 # packages: what's missing decides whether we need internet and room
 missing=()
-if [ $PKGS = 1 ]; then mapfile -t missing < <(bash "$SRC/layer/bin/prime-missing-packages" "$SRC/os/arch/packages.txt"); fi
+BROWSER_PKG=""
+if [ $PKGS = 1 ]; then
+    mapfile -t missing < <(bash "$SRC/layer/bin/prime-missing-packages" "$SRC/os/arch/packages.txt")
+    BROWSER_PKG="$(browser_pkg)"; [ -z "$BROWSER_PKG" ] || missing+=("$BROWSER_PKG")
+fi
 avail_root="$(df -k --output=avail / 2>/dev/null | tail -n 1 | tr -dc '0-9')"
 avail_home="$(df -k --output=avail "$HOME" 2>/dev/null | tail -n 1 | tr -dc '0-9')"
 free_root=$(( ${avail_root:-0} / 1024 ))
@@ -195,6 +214,7 @@ elif [ $PKGS = 0 ]; then info "skipped (--no-packages)"; done_step 1
 else
     if [ ${#missing[@]} -eq 0 ]; then ok "All of Prime's packages are already installed"
     else
+        [ -z "$BROWSER_PKG" ] || info "No web browser on this computer: adding Firefox (Settings → Apps can change it later)"
         info "${#missing[@]} to install: ${missing[*]}"
         info "(this also brings the rest of the system up to date — a few minutes on a fresh install)"
         if [ $DRY = 0 ]; then
@@ -591,6 +611,7 @@ printf '\n  %s%sPrime Linux is installed.%s\n\n' "$B" "$A" "$R"
 if [ -n "$dm" ]; then info "Log out, pick ${B}Prime${R} on the login screen ($dm: the session menu), and log in."
 else info "Restart the computer, choose ${B}Prime${R} on the login screen, and log in."; fi
 info "Then:  click the P logo (or Super+X) for the Start menu · Super+Space search · Super+/ every shortcut"
+suggest_report
 [ -d "$BACKUP" ] && info "Your previous settings are saved in ${BACKUP/#$HOME/\~}"
 info "Changed your mind? prime-uninstall puts everything back."
 echo

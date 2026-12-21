@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/check-detect.sh — what Prime finds in a computer (layer/addons/_lib/detect.sh),
-# the packs it suggests for it (SUGGEST_WHEN in addon.conf, prime-addon suggest). Fake /sys trees (PRIME_SYS_ROOT), a throwaway
+# the packs it suggests for it (SUGGEST_WHEN in addon.conf, prime-addon suggest), and
+# what the installer says about them. Fake /sys trees (PRIME_SYS_ROOT), a throwaway
 # HOME and a PATH of plain tools only: nothing on this machine is read or changed.
 #   bash tests/check-detect.sh
 set -u
@@ -141,6 +142,21 @@ ck "a personal add-on can be suggested too"            "[ \"\$(PRIME_DETECT='cam
 ck "a rule isn't carried over to the next add-on (load resets it)" "! PRIME_DETECT='gpu:discrete camera laptop' $A suggest | grep -E '^ +(plain|student|coding|ai|creator) '"
 ck "Coding, Student, Creator and AI have no rule (they are choices)" "for a in coding student creator ai; do ! grep -q '^SUGGEST_WHEN' $L/addons/\$a/addon.conf || exit 1; done"
 ck "suggest never installs or switches on"             "PRIME_DETECT=gpu:discrete $A suggest >/dev/null && ! grep -qx gaming $HOME/.config/prime/addons && [ ! -e $HOME/.local/state/prime/packs/gaming.installed ]"
+
+echo "== the installer (its functions; install.sh itself is never run here)"
+# shellcheck disable=SC2034  # suggest_report (from install.sh) reads it
+SRC="$REPO"
+info() { printf '    %s\n' "$*"; }
+eval "$(sed -n '/^browser_pkg() {/,/^}/p; /^suggest_report() {/,/^}/p' "$REPO/install.sh")"
+. "$L/addons/_lib/detect.sh"
+ck "no browser: the packages step adds firefox"        "[ \"\$(PRIME_DETECT=gpu:amd browser_pkg)\" = firefox ]"
+ck "a browser here: nothing added"                     "[ -z \"\$(PRIME_DETECT='gpu:amd browser' browser_pkg)\" ]"
+ck "firefox stays out of the base package list"        "! grep -qx firefox $REPO/os/arch/packages.txt"
+ck "install says it in one line, and adds it to the list" "grep -q 'No web browser on this computer: adding Firefox' $REPO/install.sh && grep -q 'missing+=(\"\$BROWSER_PKG\")' $REPO/install.sh"
+ck "suggestions: heading, each with why, Welcome offers them" "out=\$(PRIME_DETECT=gpu:discrete suggest_report); echo \"\$out\"; [ \"\$(head -1 <<<\"\$out\")\" = '    Suggested for this computer:' ] && grep -qx '      Gaming — This computer has a graphics card for games.*' <<<\"\$out\" && tail -1 <<<\"\$out\" | grep -q 'Welcome offers these at your first login'"
+ck "…nothing to suggest: nothing printed"              "[ -z \"\$(PRIME_DETECT=laptop suggest_report)\" ]"
+ck "…and nothing switched on"                          "! grep -qx gaming $HOME/.config/prime/addons"
+ck "the report is printed after a finished install, dry run too" "awk '/Prime Linux is installed/{f=1} f && /^suggest_report\$/{ok=1} END{exit !ok}' $REPO/install.sh"
 
 echo
 echo "$pass passed, $fail failed"

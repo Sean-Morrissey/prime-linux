@@ -194,13 +194,10 @@ install_all() {
     if [ ! -e /etc/snapper/configs/root ] && snapper --no-dbus -c root create-config / >/dev/null 2>&1; then
       say "system snapshots: on (snapper root)"
     fi
-    if [ -e /etc/snapper/configs/root ] && pacman -Qq grub-btrfs >/dev/null 2>&1 && [ -d /boot/grub ]; then
-      systemctl enable --now grub-btrfsd.service >/dev/null 2>&1 || true
-    fi
-    if [ -e /etc/snapper/configs/root ] && pacman -Qq limine-snapper-sync >/dev/null 2>&1; then
-      systemctl enable --now limine-snapper-sync.service >/dev/null 2>&1 || true
-    fi
   fi
+  # the boot menu's snapshot list (Limine's or GRUB's): only for the boot menu in
+  # use, only where it can work and only when Prime introduces it
+  if live; then review_limine_snapper_sync "$fresh"; review_grub_btrfsd "$fresh"; fi
   # File History: automatic snapshots of the home disk (btrfs only; says so otherwise)
   if live; then "$LIB/prime-file-history" setup ${USER_NAME:+--user "$USER_NAME"} | sed 's/^  /    /'; fi
   if [ "$SECURITY" = 1 ]; then
@@ -256,6 +253,96 @@ review_lactd() {
     say "Graphics card fans and power (LACT) switched off: it now comes with the Gaming pack and starts when you open it"
   fi
   mkdir -p "$(dirname "$LACTD_REVIEWED")" && : > "$LACTD_REVIEWED"
+}
+# The boot menu in use comes from the updater's own detection, the one the health
+# check and Check and fix's boot-menu repair use, so the three always agree. A
+# /boot/grub folder or the grub package proves nothing: grub-btrfs pulls grub onto
+# every Prime computer, and old GRUB files stay behind on systemd-boot and Limine.
+bootloader_in_use() {
+  local b; b="$(bash "$LAYER/system/updates/prime-system-update" bootloader 2>/dev/null)"
+  case "$b" in limine|systemd-boot|grub|refind) echo "$b" ;; *) echo unknown ;; esac
+}
+starts_with() { # starts_with LOADER -> the end of a one-line reason
+  case "$1" in
+    systemd-boot) echo "this computer starts with systemd-boot" ;;
+    limine) echo "this computer starts with Limine" ;;
+    grub)   echo "this computer starts with GRUB" ;;
+    refind) echo "this computer starts with rEFInd" ;;
+    *)      echo "Prime could not tell which boot menu this computer starts with" ;;
+  esac
+}
+# A snapshot service for the boot menu (GRUB's grub-btrfsd, Limine's
+# limine-snapper-sync) is switched on only when Prime is the one introducing it:
+# a first Prime install on this computer, that boot menu is the one in use,
+# every prerequisite is present (the unit, a btrfs root with snapper snapshots,
+# for GRUB inotifywait from inotify-tools) and nobody has masked it. On a
+# computer Prime is already on, a disabled service is an administrator's choice
+# and is left alone. A service that won't start is switched back off, so no
+# failed unit stays behind. Each skip says why in one line. SYS is "" here;
+# tests point it at a fake root.
+SYS=""
+boot_unit_state() { # boot_unit_state LABEL UNIT FRESH -> 0 when the caller may switch it on
+  local state; state="$(systemctl is-enabled "$2" 2>/dev/null)"
+  case "$state" in
+    enabled|enabled-runtime|static|indirect|alias|linked|linked-runtime) return 1 ;;   # already decided
+    masked|masked-runtime) say "$1: left masked, as set on this computer"; return 1 ;;
+    disabled) ;;
+    *) say "$1: skipped, $2 is not installed"; return 1 ;;
+  esac
+  if [ "${3:-0}" != 1 ]; then say "$1: left off, it was switched off on this computer before this update"; return 1; fi
+  return 0
+}
+boot_unit_on() { # boot_unit_on LABEL UNIT WHAT-IT-DOES
+  if systemctl enable --now "$2" >/dev/null 2>&1; then say "$1: on ($3)"; return 0; fi
+  systemctl disable --now "$2" >/dev/null 2>&1; systemctl reset-failed "$2" >/dev/null 2>&1
+  say "$1: could not be started, so it was left off. Check and fix shows the boot menu status"
+}
+snapshots_ready() { # snapshots_ready LABEL -> btrfs root with snapper's root config, or says why not
+  if [ "$(findmnt -no FSTYPE / 2>/dev/null)" != btrfs ]; then say "$1: skipped, the root disk is not btrfs"; return 1; fi
+  if [ ! -e "$SYS/etc/snapper/configs/root" ]; then say "$1: skipped, system snapshots are not set up"; return 1; fi
+}
+review_limine_snapper_sync() { # review_limine_snapper_sync FRESH(0|1)
+  local L="Limine snapshot entries" loader
+  pacman -Qq limine-snapper-sync >/dev/null 2>&1 || return 0   # not a Limine snapshot setup
+  loader="$(bootloader_in_use)"
+  if [ "$loader" != limine ]; then say "$L: skipped, $(starts_with "$loader")"; return 0; fi
+  snapshots_ready "$L" || return 0
+  boot_unit_state "$L" limine-snapper-sync.service "${1:-0}" || return 0
+  boot_unit_on "$L" limine-snapper-sync.service "new snapshots appear in the boot menu"
+  return 0
+}
+# rc.5 and older switched the watcher on wherever grub-btrfs and a /boot/grub
+# folder were present, which includes systemd-boot and Limine computers with GRUB
+# files left over. Once per computer, on an update (never a first install), when
+# the boot menu in use is known not to be GRUB and that old condition still
+# holds, switch it back off and say so. Done once, so a later choice stands.
+GRUB_REVIEWED="var/lib/prime-linux/grub-btrfsd-reviewed"
+undo_old_grub_watcher() { # undo_old_grub_watcher FRESH LOADER -> 0 when it switched the watcher off
+  [ -e "$SYS/$GRUB_REVIEWED" ] && return 1
+  mkdir -p "$(dirname "$SYS/$GRUB_REVIEWED")" && : > "$SYS/$GRUB_REVIEWED"
+  [ "${1:-0}" = 1 ] && return 1                                   # Prime never switched it on here
+  case "$2" in systemd-boot|limine|refind) ;; *) return 1 ;; esac  # only when the answer is sure
+  [ -d "$SYS/boot/grub" ] || return 1                             # not what the old installer keyed on
+  [ "$(systemctl is-enabled grub-btrfsd.service 2>/dev/null)" = enabled ] || return 1
+  systemctl disable --now grub-btrfsd.service >/dev/null 2>&1 || return 1
+  systemctl reset-failed grub-btrfsd.service >/dev/null 2>&1
+  say "GRUB snapshot watcher: switched off, $(starts_with "$2") (an earlier Prime switched it on because GRUB files were left on the disk)"
+}
+review_grub_btrfsd() { # review_grub_btrfsd FRESH(0|1)
+  local L="GRUB snapshot watcher" loader
+  pacman -Qq grub-btrfs >/dev/null 2>&1 || return 0            # not a GRUB snapshot setup
+  loader="$(bootloader_in_use)"
+  if [ "$loader" != grub ]; then
+    undo_old_grub_watcher "${1:-0}" "$loader" || say "$L: skipped, $(starts_with "$loader")"
+    return 0
+  fi
+  snapshots_ready "$L" || return 0
+  boot_unit_state "$L" grub-btrfsd.service "${1:-0}" || return 0
+  if ! command -v inotifywait >/dev/null 2>&1; then
+    say "$L: not switched on, it needs inotifywait (package inotify-tools)"; return 0
+  fi
+  boot_unit_on "$L" grub-btrfsd.service "new snapshots appear in the boot menu"
+  return 0
 }
 remember_user() { # remember_user NAME — once, kept sorted
   mkdir -p "$(dirname "$USERS_FILE")"

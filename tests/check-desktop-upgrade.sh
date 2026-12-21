@@ -3,11 +3,20 @@
 # account. Only the local test origin gets a disposable tag and key.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-# v2026.10.0 is the baseline whose accounts get the desktop-upgrade migration; it was
-# removed from history by the D57 rewrite, so newer baselines (PRIME_UPGRADE_BASE)
-# skip the checks that need that migration, and say so.
+# v2026.10.0 is the baseline whose accounts get the desktop-upgrade migration. The
+# D57 rewrite removed it from this history; its signed tag survives only in clones
+# of the archived history (tests/recovery-in-container.sh brings it in with
+# PRIME_LEGACY_BASE_REPO). Newer baselines (PRIME_UPGRADE_BASE) skip the checks
+# that need that migration, and say why (docs/audits/rc6/recovery-coverage.md).
 base="${PRIME_UPGRADE_BASE:-v2026.10.0}"
 legacy=0; [ "$base" = v2026.10.0 ] && legacy=1
+if [ "$legacy" = 1 ] && ! git -C "$repo" rev-parse -q --verify "refs/tags/$base" >/dev/null; then
+    for s in "layout, Hyprland 0.57 and window-rule migrations" "pre-migration backup and single recovery point" \
+             "restoring the pre-migration settings copy"; do
+        echo "SKIP  $s (needs the signed v2026.10.0 baseline, which is not in this checkout: see docs/audits/rc6/recovery-coverage.md)"
+    done
+    exit 0
+fi
 T="$(mktemp -d)"
 trap 'gpgconf --homedir "$T/gpg" --kill all >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 export HOME="$T/home" GNUPGHOME="$T/gpg" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$T/gitconfig"
@@ -26,7 +35,13 @@ git -C "$origin" switch -qc stable "$base"
 git clone -q "$origin" "$P"
 cd "$HOME"
 "$repo/layer/bin/prime-release-verify" "$P" HEAD "$base"
-git -C "$origin" merge -q --ff-only "$draft"
+if git -C "$origin" merge-base --is-ancestor "$base" "$draft" 2>/dev/null; then
+    git -C "$origin" merge -q --ff-only "$draft"
+else
+    # no shared history (v2026.10.0 predates the D57 rewrite): the published branch
+    # was started afresh, and the installed updater must follow it to a signed tag
+    git -C "$origin" reset -q --hard "$draft"
+fi
 gpg --batch --quiet --passphrase '' --quick-generate-key 'Desktop trial <trial@prime.invalid>' ed25519 sign never
 gpg --armor --export > "$T/trial.asc"
 export PRIME_RELEASE_KEYS="$T/trial.asc"
@@ -51,7 +66,7 @@ if [ "$legacy" = 1 ]; then
 jq -e '.settings.window_layout=="tidy" and .settings.dock_position=="right"' .config/prime/settings.json
 test -s .config/hypr/hyprland.lua      # made by the 0.57 migration
 if grep -q 'float on, match:class .*' .config/prime/theme/hyprland.conf; then exit 1; fi
-else echo "SKIP  layout, Hyprland 0.57 and window-rule migrations (need the v2026.10.0 baseline)"; fi
+else echo "SKIP  layout, Hyprland 0.57 and window-rule migrations (only with the v2026.10.0 baseline; this run started from $base, see docs/audits/rc6/recovery-coverage.md)"; fi
 grep -Fx "Exec=$B/prime-timetable" .local/share/applications/prime-timetable.desktop
 echo "PASS  published updater keeps the layout and customizations"
 if [ "$legacy" = 1 ]; then
@@ -63,7 +78,7 @@ echo "PASS  pre-migration backup includes the original settings and pins"
 update
 test "$(find .config-backups/desktop -name '*before-desktop-upgrade*' | wc -l)" = 1
 echo "PASS  repeated update leaves one recovery point"
-else echo "SKIP  pre-migration backup and single recovery point (needs the v2026.10.0 baseline)"; fi
+else echo "SKIP  pre-migration backup and single recovery point (only with the v2026.10.0 baseline; this run started from $base, see docs/audits/rc6/recovery-coverage.md)"; fi
 # Rehearse recovery using a later signed tag that restores the tested tree.
 # Only the throwaway local origin gets the test change and the two tags.
 release() {
@@ -119,4 +134,4 @@ if "$B/prime-settings" run restore_desktop '{"backup":"20000101_000000_broken"}'
 grep -q 'damaged' "$T/error"
 sha256sum -c "$T/newer"
 echo "PASS  damaged backup leaves current settings untouched"
-else echo "SKIP  restoring the pre-migration settings copy (needs the v2026.10.0 baseline)"; fi
+else echo "SKIP  restoring the pre-migration settings copy (only with the v2026.10.0 baseline; this run started from $base, see docs/audits/rc6/recovery-coverage.md)"; fi

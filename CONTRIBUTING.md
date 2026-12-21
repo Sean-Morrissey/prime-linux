@@ -18,6 +18,24 @@ Remove names, network names and home-folder paths from logs and screenshots befo
 4. Nothing that only works on one computer: no home-folder paths, user names, or fixed device and sensor numbers in `install.sh`, `boot.sh`, `layer/` or `os/arch/`. `tests/check-portable.sh` checks this.
 5. Open the pull request and fill in the template. `main` takes changes only through pull requests with passing checks.
 
+## Names in commits and tags
+
+Git records a name and an email address in every commit (author and committer), every annotated tag (tagger) and every `Co-Authored-By:` or `Signed-off-by:` line. These are public once pushed. A first name alone is fine; a full name or a personal email address is not.
+
+- `tests/check-identity-metadata.py` checks these fields and passes only identities on [tools/approved-identities.txt](tools/approved-identities.txt). Each line is `Name <email>`, or `<email>` to accept any name with that address. Anything else fails, with the commit or tag and the field named. The offending value is shown cut down to two characters and a length, so the test log doesn't repeat it.
+- On the maintainer's machine it also checks every name against the private patterns that `tests/check-portable.sh` uses. In the release gate it may not skip that check.
+- Published and signed history can't be changed, so it checks commits after the one in [tools/identity-baseline.txt](tools/identity-baseline.txt). `PRIME_IDENTITY_RANGE=A..B` checks another range. `--all` reports unapproved identities across all history without failing.
+
+Use your GitHub no-reply address before you commit. Find it under GitHub **Settings > Emails** ("Keep my email addresses private"). It looks like `12345+username@users.noreply.github.com`. Then set it for this repository:
+
+```sh
+git config user.name "Your first name or handle"
+git config user.email "12345+username@users.noreply.github.com"
+git config user.email   # check it
+```
+
+If a pull request brings a new identity, the maintainer decides whether to add it to the list.
+
 ## Run the tests safely
 
 The test suites install, change and remove desktop settings. **Don't run them against your own home folder.**

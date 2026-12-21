@@ -266,24 +266,28 @@ def _refresh_desktop_database():
 
 # ── dependencies ─────────────────────────────────────────────────────────────
 def dependency_plan(manifest, core):
-    """[(dependency, installed, how_to_install_text, package_command_or_None)]"""
-    system = core["distro"]()
+    """[(dependency, installed, how_to_install_text, app_or_None)] — app is set when
+    Core's distribution adapter can install it here."""
+    distro = core["prime_distro"]
+    release = distro.detect()
     rows = []
     for d in manifest["dependencies"]:
         here = bool(shutil.which(d["command"])) or bool(d["flatpak"] and kit._flatpak_installed(d["flatpak"]))
-        command, how = None, ""
+        app, how = None, ""
         if not here:
             if d["app"] in core["PACKAGES"]:
                 try:
-                    command = core["package_command"](system, [d["app"]])
-                    how = shlex.join(command)
+                    steps = distro.plan_install(release, [d["app"]], True)
+                    how = "; ".join(shlex.join([*(["sudo"] if step.root and os.geteuid() != 0 else []),
+                                                *step.argv]) for step in steps)
+                    app = d["app"]
                 except ValueError as error:
                     how = str(error)
             else:
                 how = f"Core has no package name for {d['app']} yet; use your software manager"
-            if d["flatpak"]:
+            if d["flatpak"] and not app:
                 how += f" — or: flatpak install flathub {d['flatpak']}"
-        rows.append((d, here, how, command))
+        rows.append((d, here, how, app))
     return rows
 
 
@@ -301,7 +305,7 @@ def show_plan(rows):
         say("  Everything it needs is installed.")
 
 
-def install_dependencies(rows, yes):
+def install_dependencies(rows, yes, core):
     needed = [r for r in rows if not r[1] and not r[0]["optional"]]
     if not needed:
         return
@@ -309,14 +313,14 @@ def install_dependencies(rows, yes):
     if blocked:
         raise ValueError(f"Core can't install {', '.join(blocked)} on this system. Install "
                          "it with your software manager, then enable again.")
-    command = list(dict.fromkeys(part for r in needed for part in r[3]))
-    if os.geteuid() != 0:
-        command.insert(0, "sudo")
-    say(f"Core will run: {shlex.join(command)}")
+    distro = core["prime_distro"]
+    release = distro.detect()
+    apps = list(dict.fromkeys(r[3] for r in needed))
+    for step in distro.plan_install(release, apps, True):
+        say("Core will run: " + shlex.join([*(["sudo"] if step.root and os.geteuid() != 0 else []),
+                                            *step.argv]))
     confirm("Install these now?", yes)
-    if not shutil.which(command[1] if command[0] == "sudo" else command[0]):
-        raise ValueError(f"{command[0]} is missing on this computer.")
-    if subprocess.run(command).returncode != 0:
+    if distro.run_install(release, apps, True, interactive=sys.stdin.isatty()) != 0:
         raise ValueError("The packages didn't install, so the add-on stays off. Nothing else changed.")
 
 
@@ -638,7 +642,7 @@ def cmd_enable(args, core):
         if not args.install_deps:
             raise ValueError(f"{manifest['title']} needs {', '.join(missing)}. Install it as shown "
                              f"above, or let Core do it: prime-core addon enable {name} --install-deps")
-        install_dependencies(rows, args.yes)
+        install_dependencies(rows, args.yes, core)
     if prime_desktop():
         plan = subprocess.run([str(LAYER / "bin/prime-addon"), "info", name],
                               capture_output=True, text=True)

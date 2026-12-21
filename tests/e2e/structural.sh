@@ -4,20 +4,22 @@
 # Prime Linux desktop (Hyprland 0.57 + Waybar + the Prime layer).
 #
 # Read-only with respect to the desktop: it never edits configs, never restarts
-# bars or services, and never runs sudo. It only writes under its own results/
-# directory (a fresh, timestamped subdirectory per run — idempotent, no leftovers
-# outside results/).
+# bars or services, and never runs sudo. It only writes its evidence to a
+# results folder outside the checkout ($PRIME_TEST_RESULTS, or
+# ~/.local/state/prime/test-results/<timestamp>; see lib/common.sh).
 #
 # Usage:   bash test-interface.sh
 # Exit:    0 = every hard check passed; 1 = at least one FAIL.
-#           WARN rows are reported but do not fail the run; INFO rows are reports.
+#           WARN rows are reported but do not fail the run; INFO rows are reports;
+#           SKIP rows name a check that does not apply here and say why.
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TS="$(date +%Y%m%d-%H%M%S)"
-RESULTS="$HERE/results/$TS"
-mkdir -p "$RESULTS"
+# shellcheck source=lib/common.sh
+. "$HERE/lib/common.sh"
+RESULTS="$(e2e_results_dir structural)" || exit 2
 LOG="$RESULTS/run.log"
 
 # ---- environment the compositor tools need (hyprctl returns nothing without it) ----
@@ -36,10 +38,10 @@ fi
 DOCTOR="$BIN/prime-doctor"
 KEYS="$BIN/prime-keys"
 CHROME="$(command -v google-chrome-stable 2>/dev/null || command -v chromium 2>/dev/null || echo google-chrome-stable)"
+# Whiteboard is an optional personal add-on: only an enabled one must work
+WB_STATE="$(optional_state whiteboard)"
 HAS_WHITEBOARD=0
-if [ -e "$HOME/.config/systemd/user/prime-whiteboard.service" ] || [ -d "$HOME/College/whiteboard" ]; then
-  HAS_WHITEBOARD=1
-fi
+[ "$WB_STATE" = enabled ] && HAS_WHITEBOARD=1
 HAS_HYPR=0
 [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] && hyprctl monitors -j >/dev/null 2>&1 && HAS_HYPR=1
 
@@ -57,7 +59,7 @@ except ImportError:
 done
 
 # ---- result bookkeeping -----------------------------------------------------------
-PASSED=0; FAILED=0; WARNED=0; INFOS=0
+PASSED=0; FAILED=0; WARNED=0; INFOS=0; SKIPPED=0
 report() {  # report <STATUS> <label> <detail...>
   local st="$1" label="$2"; shift 2
   case "$st" in
@@ -65,6 +67,7 @@ report() {  # report <STATUS> <label> <detail...>
     FAIL) FAILED=$((FAILED+1)) ;;
     WARN) WARNED=$((WARNED+1)) ;;
     INFO) INFOS=$((INFOS+1)) ;;
+    SKIP) SKIPPED=$((SKIPPED+1)) ;;
   esac
   printf '%-4s | %-22s | %s\n' "$st" "$label" "$*" | tee -a "$LOG"
 }
@@ -90,16 +93,10 @@ fi
 say ""
 say "## 1. Services"
 
-if [ "$HAS_WHITEBOARD" = "1" ]; then
-  SVC="$(systemctl --user is-active prime-whiteboard.service 2>/dev/null)"
-  if [ "$SVC" = "active" ]; then
-    report PASS services.whiteboard "prime-whiteboard.service is active"
-  else
-    report FAIL services.whiteboard "prime-whiteboard.service is NOT active (got: ${SVC:-<none>})"
-  fi
-else
-  report PASS services.whiteboard "prime-whiteboard.service n/a (personal add-on not installed here)"
-fi
+# enabled → active; switched off → inactive with no shortcut or menu entry; absent → SKIP
+while IFS=$'\t' read -r st detail; do
+  report "$st" services.whiteboard "$detail"
+done < <(optional_check whiteboard)
 
 if [ "$HAS_HYPR" = "1" ]; then
   SVC="$(systemctl --user is-active prime-bar@top.service 2>/dev/null)"
@@ -134,8 +131,8 @@ except Exception:
     report FAIL services.board-json "/api/board not valid JSON or <1 panel (got: ${PANELS:-<none>})"
   fi
 else
-  report PASS services.http "whiteboard HTTP n/a (personal add-on not installed)"
-  report PASS services.board-json "/api/board n/a (personal add-on not installed)"
+  report SKIP services.http "whiteboard is $WB_STATE here (optional add-on; only checked when enabled)"
+  report SKIP services.board-json "whiteboard is $WB_STATE here (optional add-on; only checked when enabled)"
 fi
 
 # ====================================================================================
@@ -366,7 +363,8 @@ if [ "$HAS_WHITEBOARD" = "1" ] && command -v "$CHROME" >/dev/null 2>&1; then
   fi
   rm -rf "$CHROME_PROFILE"
 else
-  report PASS visual.whiteboard-shot "whiteboard screenshot n/a (personal add-on not installed here)"
+  if [ "$HAS_WHITEBOARD" = 1 ]; then report FAIL visual.whiteboard-shot "whiteboard is enabled but no Chrome or Chromium is installed to capture it"
+  else report SKIP visual.whiteboard-shot "whiteboard is $WB_STATE here (optional add-on; only checked when enabled)"; fi
 fi
 
 DESK_SHOT="$RESULTS/desktop.png"
@@ -479,7 +477,7 @@ if [ "$HAS_WHITEBOARD" = "1" ]; then
     report FAIL visual.whiteboard-nonblank "whiteboard image blank or unanalysable (${WB_DISTINCT:-n/a} colours)"
   fi
 else
-  report PASS visual.whiteboard-nonblank "whiteboard image n/a (personal add-on not installed here)"
+  report SKIP visual.whiteboard-nonblank "whiteboard is $WB_STATE here (optional add-on; only checked when enabled)"
 fi
 
 if [ "$HAS_HYPR" = "1" ]; then
@@ -540,7 +538,7 @@ fi
 # ====================================================================================
 say ""
 say "=============================== RESULTS ==============================="
-say "PASS: $PASSED    FAIL: $FAILED    WARN: $WARNED    INFO: $INFOS"
+say "PASS: $PASSED    FAIL: $FAILED    WARN: $WARNED    INFO: $INFOS    SKIP: $SKIPPED"
 say "Results dir: $RESULTS"
 if [ "$FAILED" -gt 0 ]; then
   say "VERDICT: FAIL (exit 1)"

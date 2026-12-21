@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "about": "Portable app name -> package name per family (arch, debian, fedora, suse). A distribution ID key (for example debian or ubuntu) overrides its family. null means no package in that family's main repositories; Core then offers the Flatpak.",
+  "apps": {
+    "audacity": {"arch": "audacity", "debian": "audacity", "fedora": "audacity", "suse": "audacity", "flatpak": "org.audacityteam.Audacity"},
+    "blender": {"arch": "blender", "debian": "blender", "fedora": "blender", "suse": "blender", "flatpak": "org.blender.Blender"},
+    "firefox": {"arch": "firefox", "debian": "firefox-esr", "ubuntu": null, "fedora": "firefox", "suse": "MozillaFirefox", "flatpak": "org.mozilla.firefox",
+                "note": "Ubuntu's apt package only installs the Snap"},
+    "flatpak": {"arch": "flatpak", "debian": "flatpak", "fedora": "flatpak", "suse": "flatpak"},
+    "gimp": {"arch": "gimp", "debian": "gimp", "fedora": "gimp", "suse": "gimp", "flatpak": "org.gimp.GIMP"},
+    "git": {"arch": "git", "debian": "git", "fedora": "git", "suse": "git"},
+    "github-cli": {"arch": "github-cli", "debian": "gh", "fedora": "gh", "suse": "gh"},
+    "inkscape": {"arch": "inkscape", "debian": "inkscape", "fedora": "inkscape", "suse": "inkscape", "flatpak": "org.inkscape.Inkscape"},
+    "kdenlive": {"arch": "kdenlive", "debian": "kdenlive", "fedora": "kdenlive", "suse": "kdenlive", "flatpak": "org.kde.kdenlive"},
+    "krita": {"arch": "krita", "debian": "krita", "fedora": "krita", "suse": "krita", "flatpak": "org.kde.krita"},
+    "libreoffice": {"arch": "libreoffice-fresh", "debian": "libreoffice", "fedora": "libreoffice", "suse": "libreoffice", "flatpak": "org.libreoffice.LibreOffice"},
+    "obs": {"arch": "obs-studio", "debian": "obs-studio", "fedora": "obs-studio", "suse": null, "flatpak": "com.obsproject.Studio",
+            "note": "openSUSE ships OBS Studio in the separate Packman repository"},
+    "podman": {"arch": "podman", "debian": "podman", "fedora": "podman", "suse": "podman"},
+    "ripgrep": {"arch": "ripgrep", "debian": "ripgrep", "fedora": "ripgrep", "suse": "ripgrep"},
+    "xournalpp": {"arch": "xournalpp", "debian": "xournalpp", "fedora": "xournalpp", "suse": "xournalpp", "flatpak": "com.github.xournalpp.xournalpp"}
+  }
+}

@@ -8,23 +8,41 @@ Extract the Core archive in an empty folder. Open the resulting `prime-…` fold
 
 ```sh
 ./layer/bin/prime-core status
-./layer/bin/prime-core open files
+./layer/bin/prime-core open files ~/Documents
 ./layer/bin/prime-core open terminal --preview
 ./layer/bin/prime-core open display --preview
 ./layer/bin/prime-core plan blender libreoffice
 ```
 
-`plan` prints a proposed command. `install` runs it with the native package manager's prompts and uses sudo when needed. Package availability depends on enabled repositories. See `prime-core plan --help` for supported apps. Unsupported distributions can still use desktop actions.
+`plan` prints the proposed commands. `install` checks the enabled repositories, then runs the native package manager with its own prompts and uses sudo when needed. Without a terminal, add `--yes` to let the package manager proceed without asking; Core never answers for you otherwise. `prime-core plan --help` lists the supported apps. [Compatibility](COMPATIBILITY.md) shows what was tested on each distribution.
 
 | Request | How Core handles it |
 | --- | --- |
-| Applications | pacman on CachyOS and Arch, apt-get on Ubuntu and Debian, dnf on Fedora, zypper on openSUSE Leap and Tumbleweed |
-| Files | Open your home folder with xdg-open |
-| Terminal | Try xdg-terminal-exec, x-terminal-emulator, then installed emulators |
-| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE and Xfce |
-| Music, notes, mail, chat, calculator | Reuse the app choices from Prime Settings, then local desktop entries and gtk-launch |
+| Applications | pacman on Arch, CachyOS and other Arch derivatives; apt-get on Debian, Ubuntu and their derivatives; dnf on Fedora (RHEL-compatible systems often need EPEL or a Flatpak); zypper on openSUSE Leap and Tumbleweed. Core reads `ID` and `ID_LIKE` from os-release. |
+| Apps without a native package | The Flatpak from Flathub, installed for your account. Install Flatpak first with `prime-core install flatpak` |
+| Image-based systems | Fedora Silverblue, Kinoite and openSUSE MicroOS get Flatpaks. Core does not change the system image |
+| Other distributions | Desktop actions work. Package requests explain what to do |
+| Files | Open a folder (your home folder by default) with xdg-open, gio or the desktop's file manager |
+| Terminal | xdg-terminal-exec, then the desktop's terminal (kitty on Hyprland, Ptyxis or Console on GNOME, Konsole on KDE, the Xfce terminal), then other installed emulators |
+| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE and Xfce. Elsewhere Core says it has none |
+| Music, notes, mail, chat, calculator | Reuse the app choices from Prime Settings, then local desktop entries, opened with gtk-launch or gio |
 
-These are adapter targets. The full Prime desktop installer, updates, recovery and pack setup still target CachyOS and Arch. The portable archives run in their own folder. Keep them outside the desktop's managed checkout.
+These are adapter targets. The full Prime desktop installer, updates, recovery and pack setup still target CachyOS and Arch. The portable archives run in their own folder. Keep them outside the desktop's managed checkout. Core runs only when you call it and starts nothing in the background.
+
+When Core can't do something it says why and exits with its own code:
+
+| Code | Meaning |
+| --- | --- |
+| 20 | The app name is not in Core's list |
+| 22 | No package adapter for this distribution |
+| 23 | The package is not in the enabled repositories |
+| 24 | A program Core needs is missing (the role's tool, the package manager, Flatpak) |
+| 25 | No administrator rights: no sudo, or sudo needs a password and there is no terminal |
+| 26 | Image-based system and the app has no Flatpak |
+| 27 | Package lists unreadable: offline, or never downloaded |
+| 28 | No terminal to confirm and `--yes` not given |
+
+Other non-zero codes come from the package manager itself.
 
 ## Add the main collection
 
@@ -76,8 +94,19 @@ This creates `~/.config/prime/addons.d/studio/`. Use `--role files` in place of 
 
 On a Prime Desktop build that includes Core, `prime-addon create` and `prime-addon validate` use the same commands, and `prime-core addon enable` and `disable` go through `prime-addon`. Explicit `prime-core run` works independently of menu visibility. See [desktop pack fields](PACKS.md) for shortcuts, bar items, setup and teardown.
 
-To remove an add-on, run `prime-core addon remove NAME`; its settings stay unless you add `--purge`. To remove the portable preview, disable your add-ons, then move its extracted folder to Trash. Apps installed with your package manager are separate.
+## Remove Core
+
+To remove one add-on, run `prime-core addon remove NAME`; its settings stay unless you add `--purge`.
+
+The Core archive contains `LICENSE`, `docs/CORE.md`, `docs/COMPATIBILITY.md`, `docs/ADDON-DEVELOPMENT.md`, `docs/schemas/`, `examples/addons/`, `layer/bin/prime-core` and the `layer/lib/prime_*` files; the add-ons archive adds `docs/PACKS.md` and `layer/addons/`, and installing a newer collection keeps the previous one in `layer/.addons-previous/`. Both lists live in `layer/lib/prime_core_files.py`, which the build and `remove-core` share. Outside its folder Core writes only what you ask for: personal add-ons and their settings in `~/.config/prime/addons.d/`, their data in `~/.local/share/prime/`, the menu entries and file actions of add-ons you enable (with a record in `~/.local/state/prime/addon-integrations/`), and apps, which belong to your package manager or Flatpak.
+
+```sh
+./layer/bin/prime-core remove-core --preview
+./layer/bin/prime-core remove-core
+```
+
+This deletes the extracted folder, and the menu entries and file actions this Core wrote for enabled add-ons (they would point at the deleted folder). It refuses if the folder holds files Core didn't ship, or if it is a source checkout or the Prime desktop's own copy (use `prime-uninstall` there). Personal add-ons stay unless you add `--personal-addons`. Installed apps always stay; remove them with your package manager. Disable a personal menu entry on Prime Desktop before removing its add-on.
 
 ## Build
 
-From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision, and the same commit always gives the same bytes. Test the portable actions with `python3 tests/check-core.py` and the add-on toolkit with `python3 tests/check-addon-kit.py`, each in an isolated home; `bash tests/addons-in-container.sh` runs the whole lifecycle from the built archives in Arch and Debian containers.
+From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision, and the same commit always gives the same bytes. Test the portable actions with `python3 tests/check-core.py` and `python3 tests/check-core-adapters.py`, and the add-on toolkit with `python3 tests/check-addon-kit.py`, each in an isolated home. `bash tests/addons-in-container.sh` runs the add-on lifecycle from the built archives in containers, and `tests/core-matrix-in-container.sh` runs the packaged archives in a container per distribution (both need Docker); `WRITE_DOCS=1` regenerates [Compatibility](COMPATIBILITY.md).

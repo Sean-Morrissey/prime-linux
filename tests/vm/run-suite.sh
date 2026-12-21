@@ -16,7 +16,10 @@ VM_USER="${PRIME_VM_USER:-sean}"
 cd "$VM_DIR"
 
 FAST="${1:-}"
-LOG="$VM_DIR/vm-suite.log"
+# logs and fetched evidence go outside any checkout (VM_DIR can be this folder)
+RESULTS="${PRIME_TEST_RESULTS:-${XDG_STATE_HOME:-$HOME/.local/state}/prime/test-results/$(date +%Y%m%d-%H%M%S)}/vm"
+mkdir -p "$RESULTS"
+LOG="$RESULTS/vm-suite.log"
 SSH=(ssh -F /dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$VM_DIR/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes "$VM_USER@127.0.0.1")
 
 say() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }
@@ -119,6 +122,7 @@ fi
 
 SUITE_CMD='export PRIME_E2E_VM=1 XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1
 export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t "$XDG_RUNTIME_DIR"/hypr 2>/dev/null | head -1)
+export PRIME_TEST_RESULTS="$HOME/prime-test-results"; rm -rf "$PRIME_TEST_RESULTS"
 cd ~/prime-linux/tests/e2e && bash run-all.sh '"$FAST"''
 
 say "running the suite inside the VM"
@@ -128,9 +132,9 @@ RC=${PIPESTATUS[0]}
 set -e
 
 say "fetching results"
-mkdir -p "$VM_DIR/vm-results"
-"${SSH[@]}" 'tar -C "$HOME/prime-linux/tests/e2e/results" -cf - .' 2>>"$LOG" \
-  | tar -C "$VM_DIR/vm-results" -xf - 2>>"$LOG" || true
+mkdir -p "$RESULTS/vm-results"
+"${SSH[@]}" 'tar -C "$HOME/prime-test-results" -cf - .' 2>>"$LOG" \
+  | tar -C "$RESULTS/vm-results" -xf - 2>>"$LOG" || true
 
-say "suite exit $RC — results in $VM_DIR/vm-results"
+say "suite exit $RC — results in $RESULTS/vm-results"
 exit "$RC"

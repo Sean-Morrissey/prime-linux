@@ -60,6 +60,9 @@ UPDATES = [("automatic", "Automatic (recommended)",
 AUTONOMY = [("suggest", "Always ask", "Shows what it would change and waits for your yes, every time"),
             ("auto-user", "Everyday changes", "Changes looks and settings, then tells you; installs and updates still ask"),
             ("auto-all", "Everything I ask", "Does what you ask without checking first, then tells you")]
+MIN_SIZE = (300, 360)          # a half of a small screen, or of a 2x-scaled one; every step fits it
+# (name, max width in sp): below these the button bar is rearranged so Continue always fits
+BREAKPOINTS = [("narrow", 640), ("compact", 400)]
 ALWAYS_ASK = "Restoring old settings and anything with passwords always ask. Prime can never give itself more permission — only you can, here."
 
 
@@ -423,6 +426,7 @@ def gui(screenshots=None):
         def __init__(self, app):
             super().__init__(application=app, title="Welcome to Prime Linux")
             self.set_default_size(820, 680)
+            self.set_size_request(*MIN_SIZE)    # a half-tiled or scaled screen; the breakpoints below fit it
             self.add_css_class("prime-welcome")
             th = current_theme()
             self.autonomy_now = current_autonomy()
@@ -445,6 +449,8 @@ def gui(screenshots=None):
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT, vexpand=True,
                                    transition_duration=220)
             self.pages = []
+            self.page_boxes = []
+            self.narrow = self.compact = False      # set by the breakpoints below
             self.advice = encryption_advice()
             steps = [self.p_welcome, self.p_look, self.p_uses, self.p_updates]
             if self.advice:                    # only when the disk isn't encrypted
@@ -455,7 +461,7 @@ def gui(screenshots=None):
                 self.pages.append(name)
 
             self.back = Gtk.Button(label="_Back", use_underline=True)
-            self.skip = Gtk.Button(label="_Skip this step", use_underline=True)
+            self.skip = Gtk.Button(label="_Skip this step", use_underline=True, tooltip_text="Skip this step")
             self.next = Gtk.Button(label="_Continue", use_underline=True)
             self.next.add_css_class("suggested-action")
             self.next.add_css_class("pill")
@@ -463,7 +469,11 @@ def gui(screenshots=None):
             self.skip.connect("clicked", lambda *_: self.go(+1, skip=True))
             self.next.connect("clicked", lambda *_: self.go(+1))
             self.progress = Gtk.Label(css_classes=["dots"])
-            bar = Gtk.Box(spacing=12, margin_top=12, margin_bottom=16, margin_start=24, margin_end=24)
+            # the buttons in a row; compact, Continue goes on a line of its own under Back and Skip
+            self.bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=16,
+                               margin_start=24, margin_end=24)
+            self.row = bar = Gtk.Box(spacing=12)
+            self.bar.append(bar)
             bar.append(self.back)
             bar.append(Gtk.Box(hexpand=True))
             bar.append(self.progress)
@@ -472,20 +482,63 @@ def gui(screenshots=None):
             bar.append(self.next)
 
             tv = Adw.ToolbarView()
-            hb = Adw.HeaderBar(show_title=False)
+            # narrow, the step count moves up here so the buttons keep their room
+            self.head_step = Gtk.Label(css_classes=["dots"])
+            self.hb = hb = Adw.HeaderBar(show_title=False, title_widget=self.head_step)
             tv.add_top_bar(hb)
             tv.set_content(self.stack)
-            tv.add_bottom_bar(bar)
+            tv.add_bottom_bar(self.bar)
             self.toast = Adw.ToastOverlay(child=tv)
             self.set_content(self.toast)
             self.set_accent(self.a["accent"])
             self.connect("close-request", self.on_close)
+            # Escape is Back: one step, only where Back is offered; it never closes Welcome.
+            # Popovers and menus are surfaces of their own and take their Escape first.
+            esc = Gtk.ShortcutController()
+            esc.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("Escape"),
+                                          action=Gtk.CallbackAction.new(self.on_escape)))
+            self.add_controller(esc)
+            self.breakpoints = {}
+            for name, width in BREAKPOINTS:
+                bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {width}sp"))
+                self.add_breakpoint(bp)
+                self.breakpoints[name] = bp
+            self.connect("notify::current-breakpoint", self.on_breakpoint)
             self.update_nav()
+
+        def on_escape(self, *_):
+            if self.back.get_visible() and self.back.is_sensitive():
+                self.go(-1)
+            return True
+
+        def on_breakpoint(self, *_):
+            """Narrow: the step count goes to the top, Skip says less, the margins shrink.
+            Compact (a phone-sized or 2x-scaled half screen): all that, and Continue gets a line of its
+            own, full width, under Back and Skip. Only one breakpoint is current at a time."""
+            cur = self.get_current_breakpoint()
+            compact = cur is self.breakpoints["compact"]
+            narrow = compact or cur is self.breakpoints["narrow"]
+            if narrow != self.narrow:
+                self.hb.set_show_title(narrow)
+                self.progress.set_visible(not narrow)
+                self.skip.set_label("_Skip" if narrow else "_Skip this step")
+                for box in self.page_boxes:
+                    box.set_margin_start(18 if narrow else 36)
+                    box.set_margin_end(18 if narrow else 36)
+                self.bar.set_margin_start(12 if narrow else 24)
+                self.bar.set_margin_end(12 if narrow else 24)
+            if compact != self.compact:
+                self.next.get_parent().remove(self.next)
+                (self.bar if compact else self.row).append(self.next)
+                if self.get_focus() is None and self.next.get_mapped():
+                    self.next.grab_focus()
+            self.narrow, self.compact = narrow, compact
 
         # ── helpers
         def page(self, title, sub, body, icon=None):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=8, margin_bottom=8,
                           margin_start=36, margin_end=36)
+            self.page_boxes.append(box)
             if icon:
                 box.append(Gtk.Image(icon_name=icon, pixel_size=48, halign=Gtk.Align.START))
             t = Gtk.Label(label=title, xalign=0, wrap=True, css_classes=["step-title"])
@@ -562,7 +615,8 @@ def gui(screenshots=None):
             # what the accent colours: a button and a switch, as in every app
             sample = Gtk.Box(spacing=10, halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=12, margin_bottom=10,
                              can_target=False)
-            sample.append(Gtk.Switch(active=True, valign=Gtk.Align.CENTER, css_classes=["mock-switch"]))
+            sample.append(Gtk.Switch(active=True, valign=Gtk.Align.CENTER, css_classes=["mock-switch"],
+                                     can_focus=False))        # a picture of a switch: Tab skips it
             sample.append(Gtk.Label(label="Done", css_classes=["mock-pill"], valign=Gtk.Align.CENTER))
             win.append(sample)
             mock.append(win)
@@ -587,19 +641,21 @@ def gui(screenshots=None):
             body.append(sw)
 
             body.append(Gtk.Label(label="Wallpaper", xalign=0, css_classes=["heading"]))
-            wf = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, min_children_per_line=4,
+            wf = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, min_children_per_line=1,
                              column_spacing=10, row_spacing=10, homogeneous=True)
             group = None
             cur = os.path.realpath(self.a["wallpaper"])
             for path in sorted(wallpapers(), key=lambda p: os.path.realpath(p) != cur):   # the one in use first
                 pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
-                pic.set_size_request(150, 90)
                 try:
                     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 320, 200, True)
                     pic.set_paintable(texture(pb))
                 except GLib.Error:
                     continue
-                b = Gtk.ToggleButton(child=pic, css_classes=["wall", "flat"])
+                # sized by the empty box, not the picture: the grid takes as many columns as fit
+                thumb = Gtk.Overlay(child=Gtk.Box(width_request=124, height_request=78))
+                thumb.add_overlay(pic)
+                b = Gtk.ToggleButton(child=thumb, css_classes=["wall", "flat"])
                 nice = os.path.splitext(os.path.basename(path))[0].replace("prime-", "").replace("-", " ").title()
                 self.labelled(b, f"Wallpaper: {nice}")
                 if group:
@@ -764,7 +820,8 @@ def gui(screenshots=None):
                 if st is False or len(value) > 24:   # what to do, in full, under the line — never cut off
                     r.set_subtitle(GLib.markup_escape_text(" ".join(x for x in (value, detail) if x)))
                 else:                                 # a short value beside it, any detail under it
-                    r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], xalign=1))
+                    r.add_suffix(Gtk.Label(label=value, css_classes=["dim-label"], xalign=1, wrap=True,
+                                           justify=Gtk.Justification.RIGHT))   # wraps in a narrow window
                     if detail:
                         r.set_subtitle(GLib.markup_escape_text(detail))
                 r.set_subtitle_lines(0)
@@ -884,7 +941,9 @@ def gui(screenshots=None):
             self.skip.set_visible(cur not in ("welcome", "done", "privacy"))   # privacy only informs: Continue
             self.next.set_label("_Get started" if last else ("_Finish" if cur == "autonomy" else "_Continue"))
             self.next.set_sensitive(not last or self.finished)
-            self.progress.set_label("" if last else f"Step {i + 1} of {len(self.pages) - 1}")
+            step = "" if last else f"Step {i + 1} of {len(self.pages) - 1}"
+            self.progress.set_label(step)
+            self.head_step.set_label(step)
             self.set_default_widget(self.next)
 
         def on_close(self, *_):

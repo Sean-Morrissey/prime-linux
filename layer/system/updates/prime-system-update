@@ -249,17 +249,59 @@ quiet_now() { in_hours "$(hour)" "$QUIET_START" "$QUIET_END"; }
 
 # ── snapshots and the boot menu ──────────────────────────────────────────────
 root_fs() { fact_override root_fs || findmnt -no FSTYPE / 2>/dev/null; }
+# Which boot menu started this computer. Asked by the health check, by Check and
+# fix's boot-menu repair and by the system installer, so all three agree (one
+# detection). In order of trust:
+#   1. LoaderInfo: systemd-boot, Limine and recent GRUB (its bli module; GRUB
+#      2.16 on Arch writes "GRUB 2.16") put their own name in it at every start.
+#      systemd-boot always does, so with the firmware's variables readable and
+#      no LoaderInfo, systemd-boot did not start this boot.
+#   2. BootCurrent: the firmware's own entry for this boot names the file it ran
+#      (\EFI\GRUB\grubx64.efi, \EFI\systemd\systemd-bootx64.efi, …). Older GRUB
+#      writes no LoaderInfo, so this is how its start is told apart.
+#   3. Files on disk, when the firmware can't say (an older BIOS start, a
+#      removable \EFI\BOOT\BOOTX64.EFI entry). GRUB files left next to
+#      systemd-boot entries (or Limine's), with nothing from the firmware to pick
+#      between them, is "unknown": a guess would switch on the wrong snapshot service.
+# Prints limine | systemd-boot | grub | refind | unknown.
+BL_ROOT=""                                  # sandbox tests: a fake /sys, /boot and /efi
+[ "$TESTING" = 1 ] && BL_ROOT="${PRIME_BOOTLOADER_ROOT:-}"
+efivar() { # efivar NAME-GUID -> the variable's bytes after its 4 attribute bytes
+  tail -c +5 "$BL_ROOT/sys/firmware/efi/efivars/$1" 2>/dev/null
+}
+loader_named() { # loader_named TEXT -> the one boot menu the text names, or fails
+  local t="${1,,}" n=0 hit=""
+  case "$t" in *systemd-boot*|*'\efi\systemd\'*) hit=systemd-boot; n=$((n+1)) ;; esac
+  case "$t" in *limine*) hit=limine; n=$((n+1)) ;; esac
+  case "$t" in *grub*) hit=grub; n=$((n+1)) ;; esac
+  case "$t" in *refind*) hit=refind; n=$((n+1)) ;; esac
+  [ $n = 1 ] && echo "$hit"
+}
 bootloader() {
   fact_override bootloader && return 0
-  # the boot menu that started this boot says its own name (readable without root)
-  local li; li="$(tail -c +5 /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0')"
+  local G=8be4df61-93ca-11d2-aa0d-00e098032b8c li cur entry firm=none sdboot=1 grub=0 limine=0
+  li="$(efivar LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | tr -d '\0')"
   case "${li,,}" in limine*) echo limine; return ;; systemd-boot*) echo systemd-boot; return ;; grub*) echo grub; return ;; refind*) echo refind; return ;; esac
-  if pacman -Qq limine >/dev/null 2>&1 && ! pacman -Qq grub >/dev/null 2>&1; then echo limine
-  elif [ -e /boot/limine.conf ] || [ -e /boot/limine/limine.conf ] || [ -e /boot/EFI/limine/limine.conf ]; then echo limine
-  elif pacman -Qq grub >/dev/null 2>&1 && [ -d /boot/grub ]; then echo grub
-  elif [ -d /boot/loader/entries ] || [ -d /efi/loader/entries ]; then echo systemd-boot
-  elif pacman -Qq refind >/dev/null 2>&1; then echo refind
-  else echo unknown; fi
+  [ -d "$BL_ROOT/sys/firmware/efi" ] && firm=uefi
+  if [ $firm = uefi ] && [ -n "$(ls -A "$BL_ROOT/sys/firmware/efi/efivars" 2>/dev/null)" ]; then
+    firm=vars; sdboot=0                      # readable, and systemd-boot didn't sign this boot
+    cur="$(efivar "BootCurrent-$G" | od -An -tx1 -N2 | tr -d ' \n')"
+    if [[ "$cur" =~ ^[0-9a-f]{4}$ ]]; then
+      entry="$(efivar "Boot${cur:2:2}${cur:0:2}-$G" | tr -d '\0' | tr -c '[:print:]' ' ')"
+      loader_named "$entry" && return 0
+    fi
+  fi
+  [ $firm = none ] && sdboot=0               # systemd-boot only starts from UEFI
+  local B="$BL_ROOT/boot" E="$BL_ROOT/efi"
+  if pacman -Qq limine >/dev/null 2>&1 && ! pacman -Qq grub >/dev/null 2>&1; then limine=1
+  elif [ -e "$B/limine.conf" ] || [ -e "$B/limine/limine.conf" ] || [ -e "$B/EFI/limine/limine.conf" ] || [ -e "$E/limine.conf" ] || [ -e "$E/EFI/limine/limine.conf" ]; then limine=1; fi
+  pacman -Qq grub >/dev/null 2>&1 && [ -d "$B/grub" ] && grub=1
+  [ $sdboot = 1 ] && { [ -d "$B/loader/entries" ] || [ -d "$E/loader/entries" ] || [ -d "$B/efi/loader/entries" ]; } || sdboot=0
+  case "$limine$grub$sdboot" in
+    100) echo limine ;; 010) echo grub ;; 001) echo systemd-boot ;;
+    000) if pacman -Qq refind >/dev/null 2>&1; then echo refind; else echo unknown; fi ;;
+    *) echo unknown ;;                       # two boot menus left on disk, nothing to pick with
+  esac
 }
 has_snapper_root() {
   local v; if v="$(fact_override snapper_root)"; then [ "$v" = yes ]; return; fi
@@ -299,7 +341,9 @@ snapshots_tsv() { # level<TAB>message<TAB>what to do, in words<TAB>prime-fix nam
       fi ;;
     grub)
       if pacman -Qq grub-btrfs >/dev/null 2>&1; then
-        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\t\n'
+        if systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1 && ! command -v inotifywait >/dev/null 2>&1; then
+          printf 'bad\tThe boot menu'"'"'s list of snapshots can'"'"'t update: a part it needs is missing\tShow them in the boot menu\tboot-menu\n'
+        elif systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1; then printf 'ok\tSnapshots appear in the boot menu (GRUB + grub-btrfs)\t\t\n'
         else printf 'bad\tNew snapshots don'"'"'t appear in the boot menu, so you can'"'"'t start from one\tShow them in the boot menu\tboot-menu\n'; fi
         grep -Eq '^[[:space:]]*HOOKS=.*grub-btrfs-overlayfs' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null \
           || printf 'warn\tStarting from a snapshot may stop with a read-only error\tA one-time start-up setting fixes it — whoever helps you can add it (Get help makes a report that names it)\t\n'

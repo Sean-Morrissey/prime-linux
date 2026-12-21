@@ -588,7 +588,7 @@ class Lifecycle(Sandbox):
         out = self.cli("addon", "enable", "needs", "--install-deps",
                        env={"PRIME_CORE_STANDALONE": "1"}, ok=False)
         # the plan names the native command first; with nobody to agree, nothing runs
-        self.assertRegex(out, r"Core will run: sudo (pacman|apt-get|dnf|zypper) |No native package adapter")
+        self.assertRegex(out, r"Core will run: (sudo )?(pacman|apt-get|dnf|zypper|flatpak) |No package adapter for")
         if "Core will run:" in out:
             self.assertIn("Nothing was changed", out)
 
@@ -1193,6 +1193,37 @@ class Archives(Sandbox):
                                                hashlib.sha256(hostile.read_bytes()).hexdigest(),
                                                program=alone, ok=False))
         self.assertTrue((unpacked / "layer/addons/gaming/portable.json").is_file())
+
+    def test_remove_core_after_the_collection_and_an_enabled_add_on(self):
+        """remove-core on a freshly extracted Core with the collection installed twice
+        (so .addons-previous exists) and an add-on enabled: it leaves nothing of Core."""
+        built = self.build(self.home / "a")
+        place = self.home / "apps"
+        place.mkdir()
+        subprocess.run(["tar", "-xzf", str(next(built.glob("prime-core-*.tar.gz"))), "-C", str(place)], check=True)
+        unpacked = next(place.glob("prime-*"))
+        alone = unpacked / "layer/bin/prime-core"
+        addons = next(built.glob("prime-addons-*.tar.gz"))
+        for _ in range(2):
+            self.cli("addon", "install-collection", str(addons), "--yes", program=alone)
+        self.assertTrue((unpacked / "layer/.addons-previous").is_dir())
+        self.cli("create", "mine", program=alone)
+        path = mk(self.home / "ow.tar.gz", [("ow/portable.json", nice("ow", menu=[{"action": "start", "label": "Ow"}]), 0o644)])
+        self.cli("addon", "install", str(path), "--yes", program=alone)
+        self.cli("addon", "enable", "ow", program=alone)
+        self.assertTrue(self.marked())
+        someone = self.data / "applications/someone-else.desktop"
+        someone.write_text("[Desktop Entry]\nExec=x\n")
+        preview = self.cli("remove-core", "--preview", program=alone)
+        self.assertIn(f"Would remove {unpacked}", preview)
+        self.assertIn("prime-addon-ow--menu-start.desktop", preview)
+        self.cli("remove-core", program=alone)
+        self.assertFalse(unpacked.exists())
+        self.assertEqual(self.marked(), [], "no menu entry is left pointing at the removed Core")
+        self.assertEqual(list((self.home / ".local/state/prime").glob("addon-integrations/*")), [])
+        self.assertTrue(someone.is_file())
+        self.assertTrue((self.personal / "mine/portable.json").is_file(), "personal add-ons stay")
+        self.assertTrue((self.personal / "ow/portable.json").is_file())
 
 
 if __name__ == "__main__":

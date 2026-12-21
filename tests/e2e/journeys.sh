@@ -53,8 +53,10 @@ BOARD_URL="http://localhost:8777/"
 PY="/usr/bin/python3"
 
 TS="$(date +%Y%m%d-%H%M%S)"
-RESULTS="$HERE/results/$TS"
-mkdir -p "$RESULTS"
+# evidence goes outside the checkout (lib/common.sh): $PRIME_TEST_RESULTS/journeys
+# shellcheck source=lib/common.sh
+. "$HERE/lib/common.sh"
+RESULTS="$(e2e_results_dir journeys)" || exit 2
 
 # ── result bookkeeping ────────────────────────────────────────────────────────
 declare -a JN=() JS=() JM=() JD=()   # name, status, total-ms, detail
@@ -296,8 +298,9 @@ journey_menu_open() {
 
 # ════════════════════════════════════════════════════════════════════════════════
 # 3. whiteboard-live — the board loads, and its cards carry the accent colour
-#    (on a stock layer install without the personal whiteboard add-on, verifies
-#     the shipped prime-control window loads and renders the emerald accent)
+#    (Whiteboard is an optional personal add-on. Enabled: the board itself must
+#     load. Switched off or not installed: verifies the shipped prime-control
+#     window loads and renders the emerald accent instead, and says so)
 # ════════════════════════════════════════════════════════════════════════════════
 journey_whiteboard_live() {
     local n="whiteboard-live"; local d="$RESULTS/$n"; mkdir -p "$d"
@@ -305,12 +308,16 @@ journey_whiteboard_live() {
     # read-only: the board may hold real coursework — only count panels
     local panels
     panels="$(curl -s --max-time 2 "$BOARD_URL/api/board" | jq -r '.panels | length' 2>/dev/null)"
-    local target_title="Whiteboard"
-    if [ "${panels:-0}" -ge 1 ] 2>/dev/null && command -v "$CHROME" >/dev/null 2>&1; then
+    local target_title="Whiteboard" wb_state
+    wb_state="$(optional_state whiteboard)"
+    if [ "$wb_state" = enabled ] && ! { [ "${panels:-0}" -ge 1 ] 2>/dev/null && command -v "$CHROME" >/dev/null 2>&1; }; then
+        report "$n" FAIL - "whiteboard is enabled but its board did not answer with panels at $BOARD_URL (or no Chrome)"; return 1
+    fi
+    if [ "$wb_state" = enabled ]; then
         local PROF; PROF="$(mktemp -d /tmp/e2e-board.XXXXXX)"
         launch "$CHROME --ozone-platform=wayland --app=$BOARD_URL --user-data-dir=$PROF --no-first-run --no-default-browser-check --window-size=940,994"
     else
-        panels="stock-app"
+        panels="stock-app (whiteboard $wb_state)"
         target_title="Prime Control"
         launch "$LAYER/bin/prime-control"
     fi

@@ -1,0 +1,18 @@
+# Identities approved for commit author, committer, tag tagger and
+# Co-Authored-By / Signed-off-by trailers. Checked by tests/check-identity-metadata.py.
+#
+#   Name <email>   that exact name with that email
+#   <email>        any name with that email (for shared no-reply addresses)
+#
+# Emails compare case-insensitively, names exactly. Only add an identity the
+# owner has approved; never a personal name or personal email address.
+
+# the project's own identity (GitHub no-reply address)
+Prime Linux <250739078+Sean-Morrissey@users.noreply.github.com>
+# commits GitHub itself makes (web merges, web edits)
+GitHub <noreply@github.com>
+# AI co-authors; the model name in front varies
+<noreply@anthropic.com>
+# throwaway identities used by the test suites and old history
+Alex Example <alex@example.com>
+Prime Local QA <local@prime.invalid>

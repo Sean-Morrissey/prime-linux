@@ -335,6 +335,15 @@ PY
     if pgrep -x nm-applet >/dev/null; then
         pkill -x nm-applet && fixd "Closed a second network icon — the bar already shows the network"
     fi
+
+    # 7b — a second Bluetooth icon. Blueman's applet stays running (it answers
+    # pairing requests); only its own tray icon is hidden, unless you switched it on.
+    # shellcheck source=../lib/blueman-tray.sh
+    . "$BIN/../lib/blueman-tray.sh"
+    case "$(prime_blueman_tray_hide)" in
+        fixed)  fixd "Hid a second Bluetooth icon — the bar already shows Bluetooth" ;;
+        hidden) ok "One Bluetooth icon, on the bar" ;;
+    esac
 fi
 
 tip()  { say tip "$1"; }   # worth knowing, never nags at login

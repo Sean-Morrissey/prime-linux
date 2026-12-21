@@ -355,6 +355,9 @@ else
     gs gtk-theme adw-gtk3-dark; gs color-scheme prefer-dark; gs icon-theme Papirus-Dark
     gs font-name 'Inter 10'; gs monospace-font-name 'JetBrainsMono Nerd Font 11'
     run gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:' 2>/dev/null || true
+    # Blueman keeps running for pairing requests, without a second Bluetooth icon
+    if [ $DRY = 1 ]; then info "[dry-run] hide Blueman's own tray icon (the bar shows Bluetooth)"
+    else . "$LAYER/lib/blueman-tray.sh"; prime_blueman_tray_hide "$MANIFEST" >/dev/null; fi
     run "$LAYER/bin/prime-text-sync" 2>/dev/null || true
     run gsettings set org.cinnamon.desktop.default-applications.terminal exec kitty 2>/dev/null || true
     run xdg-mime default nemo.desktop inode/directory

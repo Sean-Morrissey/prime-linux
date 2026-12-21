@@ -65,6 +65,7 @@ bootentry() { # bootentry DESCRIPTION FILEPATH → Boot0003, made the current bo
 # the boot menu states (each on top of an empty fake root)
 uefi() { mkdir -p "$EV"; printf '\x07\0\0\0\x00\x00' > "$EV/BootOrder-$G"; }
 state_grub()      { uefi; bootentry GRUB '\EFI\GRUB\grubx64.efi'; mkdir -p "$T/root/boot/grub"; : > "$T/root/boot/grub/grub.cfg"; }
+state_grub_bli()  { state_grub; loaderinfo 'GRUB 2.16'; }   # GRUB with its bli module (seen on Arch's 2.16)
 state_grub_removable() { uefi; bootentry 'UEFI QEMU HARDDISK' '\EFI\BOOT\BOOTX64.EFI'; mkdir -p "$T/root/boot/grub" "$T/root/boot/loader/entries"; }
 state_grub_bios() { mkdir -p "$T/root/boot/grub" "$T/root/boot/loader/entries"; }
 state_sdboot()    { uefi; loaderinfo 'systemd-boot 258.3-1-arch'; bootentry 'Linux Boot Manager' '\EFI\systemd\systemd-bootx64.efi'; mkdir -p "$T/root/boot/loader/entries"; }
@@ -100,7 +101,7 @@ oneline() { [ "$(grep -c . "$T/said")" = 1 ] && grep -q "^    ${2:-GRUB snapshot
 said() { grep -q "^    $1" "$T/said"; }
 
 echo "-- which boot menu is in use (the updater's detection)"
-for c in "grub grub" "grub_removable grub" "grub_bios grub" "sdboot systemd-boot" "sdboot_leftover systemd-boot" \
+for c in "grub grub" "grub_bli grub" "grub_removable grub" "grub_bios grub" "sdboot systemd-boot" "sdboot_leftover systemd-boot" \
          "sdboot_leftover_novars unknown" "limine limine" "limine_files limine" "limine_leftover_grub_novars unknown" \
          "refind refind" "unknown unknown"; do
   set -- $c; setup "$1"

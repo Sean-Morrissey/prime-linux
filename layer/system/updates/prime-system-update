@@ -252,12 +252,13 @@ root_fs() { fact_override root_fs || findmnt -no FSTYPE / 2>/dev/null; }
 # Which boot menu started this computer. Asked by the health check, by Check and
 # fix's boot-menu repair and by the system installer, so all three agree (one
 # detection). In order of trust:
-#   1. LoaderInfo: systemd-boot and Limine write their own name into it at every
-#      start. systemd-boot always does, so with the firmware's variables readable
-#      and no LoaderInfo, systemd-boot did not start this boot.
+#   1. LoaderInfo: systemd-boot, Limine and recent GRUB (its bli module; GRUB
+#      2.16 on Arch writes "GRUB 2.16") put their own name in it at every start.
+#      systemd-boot always does, so with the firmware's variables readable and
+#      no LoaderInfo, systemd-boot did not start this boot.
 #   2. BootCurrent: the firmware's own entry for this boot names the file it ran
-#      (\EFI\GRUB\grubx64.efi, \EFI\systemd\systemd-bootx64.efi, …). GRUB writes
-#      no LoaderInfo, so this is how a GRUB start is told apart.
+#      (\EFI\GRUB\grubx64.efi, \EFI\systemd\systemd-bootx64.efi, …). Older GRUB
+#      writes no LoaderInfo, so this is how its start is told apart.
 #   3. Files on disk, when the firmware can't say (an older BIOS start, a
 #      removable \EFI\BOOT\BOOTX64.EFI entry). GRUB files left next to
 #      systemd-boot entries (or Limine's), with nothing from the firmware to pick

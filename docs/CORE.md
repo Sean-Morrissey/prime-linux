@@ -71,7 +71,7 @@ Core verifies the archive against the `SHA256SUMS-…` file beside it (or the ch
 
 This creates `~/.config/prime/addons.d/studio/`. Use `--role files` in place of `--command blender` to open the host's file manager, or `--template file-action` / `--template workflow` for an add-on that opens the files you right-click, or runs several steps. Existing folders and shipped names are protected.
 
-`prime-core test studio` is a dry run, `prime-core pack studio` makes a shareable archive with a checksum, and `prime-core addon install` shows what an archive can run before installing it; one that runs its own code also needs `--allow-code`. [ADDON-DEVELOPMENT.md](ADDON-DEVELOPMENT.md) is the tutorial and the full manifest reference; [examples/addons/open-in-studio](../examples/addons/open-in-studio/) is a complete example.
+`prime-core test studio` is a dry run, `prime-core pack studio` makes a shareable archive with a checksum, and `prime-core addon install` shows what an archive can run before installing it. Core sorts add-ons into three kinds by what they contain: *portable* (only opens desktop tools and starts named apps) installs with the ordinary confirmation, one that *runs commands* also needs `--allow-commands`, and one that *runs its own code* needs `--allow-code`. [ADDON-DEVELOPMENT.md](ADDON-DEVELOPMENT.md) is the tutorial and the full manifest reference; [examples/addons/open-in-studio](../examples/addons/open-in-studio/) is a complete example that runs commands, and [examples/addons/quick-apps](../examples/addons/quick-apps/) a portable one.
 
 ```json
 {
@@ -102,10 +102,11 @@ The Core archive contains `LICENSE`, `docs/CORE.md`, `docs/COMPATIBILITY.md`, `d
 
 ```sh
 ./layer/bin/prime-core remove-core --preview
-./layer/bin/prime-core remove-core
+./layer/bin/prime-core remove-core          # lists everything, then asks
+./layer/bin/prime-core remove-core --yes    # for scripts
 ```
 
-This deletes the extracted folder, and the menu entries and file actions this Core wrote for enabled add-ons (they would point at the deleted folder). It refuses if the folder holds files Core didn't ship, or if it is a source checkout or the Prime desktop's own copy (use `prime-uninstall` there). Personal add-ons stay unless you add `--personal-addons`. Installed apps always stay; remove them with your package manager. Disable a personal menu entry on Prime Desktop before removing its add-on.
+This lists, then after you agree deletes, the extracted folder, and the menu entries and file actions this Core wrote for enabled add-ons (they would point at the deleted folder). It only acts on entries named in Core's records that sit in `~/.local/share/applications/prime-addon-…` or `~/.local/share/nemo/actions/prime-addon-…` and still carry Core's marker. Without a person to answer it removes nothing unless you pass `--yes`. It refuses if the folder holds files Core didn't ship, or if it is a source checkout or the Prime desktop's own copy (use `prime-uninstall` there). Personal add-ons stay unless you add `--personal-addons`, which moves each to `~/.local/share/prime/addon-backups/NAME--removed-DATE` rather than deleting it. Installed apps always stay; remove them with your package manager. Disable a personal menu entry on Prime Desktop before removing its add-on.
 
 ## Build
 

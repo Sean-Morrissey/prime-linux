@@ -106,18 +106,21 @@ prime-core addon install my-viewer-0.1.0.tar.gz
 [`examples/addons/open-in-studio`](../examples/addons/open-in-studio/) opens 3D
 files (`.stl .obj .3mf .step .blend …`) from Nemo in Prime Studio, or in Blender
 when Prime Studio isn't installed. Its README explains each part. Its Blender
-action runs a line of Python inside Blender, so the summary labels it *runs
-its own code* and installing it needs `--allow-code`.
+action runs Blender with a line of Python, so the summary labels it *runs
+commands*, shows that command in full, and installing it needs
+`--allow-commands`. [`examples/addons/quick-apps`](../examples/addons/quick-apps/)
+is a *portable* add-on: it only opens desktop tools and starts LibreOffice, so
+it installs with the ordinary confirmation.
 
 ## Managing add-ons
 
 | Command | What it does |
 |---|---|
 | `prime-core list` | Add-ons and their actions |
-| `prime-core addon status [--json]` | Every add-on: on or off, version, where it came from, portable or not |
+| `prime-core addon status [--json]` | Every add-on: on or off, version, where it came from, and its kind (portable, runs commands, runs its own code) |
 | `prime-core addon info NAME [--json]` | Everything about one: actions, commands, hooks, services, file actions, dependencies and whether they are installed, hardware hint, settings |
-| `prime-core addon install ARCHIVE [--yes] [--sha256 HEX] [--allow-code]` | Shows what the add-on can do, asks, then installs it into `~/.config/prime/addons.d/NAME/`. It stays off. An add-on that runs its own code also needs `--allow-code`. |
-| `prime-core addon update ARCHIVE [--yes] [--sha256 HEX] [--allow-code]` | Replaces an installed add-on. Shows the old and new version, keeps settings and data, turns it off and on again if it was on. The old version goes to `~/.local/share/prime/addon-backups/`. |
+| `prime-core addon install ARCHIVE [--yes] [--sha256 HEX] [--allow-commands] [--allow-code]` | Shows what the add-on can do, asks, then installs it into `~/.config/prime/addons.d/NAME/`. It stays off. An add-on that runs commands also needs `--allow-commands`; one that runs its own code needs `--allow-code` (which includes `--allow-commands`). |
+| `prime-core addon update ARCHIVE [--yes] [--sha256 HEX] [--allow-commands] [--allow-code]` | Replaces an installed add-on. Shows the old and new version and what changes (its kind, each new or dropped command, each new or removed file), keeps settings and data, turns it off and on again if it was on. A new version that runs commands or its own code needs the flag again. The old version goes to `~/.local/share/prime/addon-backups/`. |
 | `prime-core addon enable NAME [--yes] [--install-deps]` | Shows the dependency plan, then switches it on |
 | `prime-core addon disable NAME` | Switches it off: its menu entries, file actions, shortcuts and services go |
 | `prime-core addon config NAME [KEY [VALUE]] [--reset [KEY]]` | Shows or changes its settings |
@@ -173,43 +176,82 @@ The shipped add-ons can't be removed, only disabled.
 
 ## Trust: what you see before installing
 
-Before installing an archive, Core shows plainly:
+Core sorts every add-on into one of three kinds by what it contains, never by
+a list of program names, and shows the kind in `install`, `update`, `enable`,
+`run`, `config`, `test`, `info`, `status` and `pack`:
 
-- **Kind.** *Portable add-on*: its actions only open apps, pass them files
-  and run the programs shown, and it carries nothing else that can run. Or
-  *RUNS ITS OWN CODE / CHANGES YOUR SYSTEM*: read every item listed.
-- every action and the exact command it runs, with today's setting values
-  filled in, and every setting with its default
-- an action whose program runs code it is given (a shell, `python…`, `perl`,
-  `ruby`, `node`, `env`, `sudo`, `pkexec`, `doas`, `xargs` and similar), or
-  that passes code with `-c`, `-e`, `--python-expr` and similar, is marked
-  "runs code" and makes the add-on *runs its own code*
-- every Prime Desktop file that can run commands, file by file, with its lines:
-  `hypr.conf` (every line: Hyprland can run commands, load plugins and set
-  environment variables from it), `.desktop` entries, `waybar-*.json` bar
-  items, `elements.json`, `do.json`, `menu.json` rows other than the add-on's
-  own actions, `systemd/` units, `bin/` and any executable file
+| Kind | What makes it this kind | Installing it needs |
+|---|---|---|
+| *portable add-on* | Every action is `open` (a desktop tool), `launch` (a bare program name, optionally a Flathub id) or `steps`/`first` of those. The only files are `portable.json`, text to read at the top level (`README`, `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `AUTHORS`, `CHANGELOG`, `CHANGES`, optionally `.md`, `.txt` or `.rst`), icons (`NAME.png`/`.svg`, also in `icons/`) and a `menu.json` that only runs the add-on's own actions. | the ordinary confirmation |
+| *RUNS COMMANDS* | Any `exec` action, directly or through `steps` or `first`. | `--allow-commands` |
+| *RUNS ITS OWN CODE / CHANGES YOUR SYSTEM* | Anything else: `bin/` or any executable file, `hypr.conf`, `.desktop` entries, bar items, `elements.json`, `do.json`, a `menu.json` with other rows or fields, `systemd/` units, packages, Flathub apps, multilib, setup hooks, or any file Core doesn't recognise (a program could use it). | `--allow-code` (includes `--allow-commands`) |
+
+Only a portable add-on is described as running no commands of its own. For one
+that runs commands the summary says: "This add-on runs the commands listed
+below with your own user rights. Prime shows them but cannot judge what they
+do. Only install it if you trust who made it."
+
+Before installing an archive, Core shows:
+
+- **Kind**, as above.
+- **Every file** in the archive, each with what it is. Nothing is left out.
+- every action and what it does; the `launch` program of a shell or
+  interpreter (`sh`, `python…`, `node`, `env`, `sudo` and similar) carries a
+  warning
+- **every command in full**, numbered, each argument in double quotes with
+  `\` and `"` escaped and runs of spaces written as `{N spaces}`, with
+  today's setting values filled in. Long commands wrap onto lines that start
+  with `↳`, so padding can't fake a line of the summary. Arguments built from
+  `{home}` are repeated as "in your home folder". A program that runs what
+  it is given, or an argument such as `-c`, `-e` or `--python-expr`, carries
+  an extra warning; it doesn't change the kind.
+- every Prime Desktop file that can run commands, with its lines: `hypr.conf`,
+  `.desktop` entries, `waybar-*.json` bar items, `elements.json`, `do.json`,
+  `menu.json`, `systemd/` units, `bin/` and any executable file. From an
+  archive every line is shown, comment lines too.
 - what `addon.conf` changes: setup hooks, system packages (installed with
   administrator rights), Flathub apps, and switching on 32-bit packages
   (multilib: edits `/etc/pacman.conf` and runs a full system update)
-- other files Prime doesn't read
 - background services, keyboard shortcuts
 - every file-manager action with all its extensions and MIME types, and the
   MIME types it registers as an "Open with" handler for
 - its dependencies
 - the archive's sha256, and whether it matches the `.sha256` file beside it
 
-Anything printed from an archive has control characters shown as `\xNN`, so
-an archive can't redraw the summary. The summary is computed from the files,
-never taken from the manifest's own claims. Then Core asks. Without a person
-to answer, it installs only with `--yes`. An add-on that runs its own code is
-refused unless you also pass `--allow-code`, after you have read every item.
+Anything printed from an add-on has control characters shown as `\xNN`, so an
+add-on can't redraw the summary; `prime-addon info` and `list` replace them
+with `?`. The summary is computed from the files, never taken from the
+manifest's own claims. Then Core asks. Without a person to answer, it
+installs only with `--yes`, and only with the flag its kind needs, after you
+have read every item. Add-ons that ship with Prime and ones you made yourself
+are labelled by the same rules but don't need a flag.
 
 Core never keeps the `addon.conf` from an archive: it reads it as data and
 writes its own copy with each value in single quotes, which Prime Desktop can
 read as shell without running anything.
 
 Core refuses an archive that:
+
+- has a command argument (with setting defaults filled in) that uses `..`,
+  points inside the add-on's own folder (an archive may not run or pass on
+  its own files), or points at a start-up, shell or Prime location:
+  `~/.config/autostart`, `/etc/xdg/autostart`, `~/.bashrc`, `~/.bash_profile`,
+  `~/.bash_login`, `~/.bash_logout`, `~/.profile`, `~/.zshrc`, `~/.zprofile`,
+  `~/.zshenv`, `~/.zlogin`, `~/.zlogout`, `~/.config/fish`, `~/.xprofile`,
+  `~/.xinitrc`, `~/.xsession`, `~/.pam_environment`, `~/.config/environment.d`,
+  `~/.local/bin`, `~/.config/systemd`, `~/.local/share/applications` or
+  `~/.config/prime`. `prime-core run` checks this again with the values of the
+  day.
+- has a file Core must show that contains a control character (including
+  NUL; this also refuses compiled programs in `bin/`), isn't UTF-8 text, or
+  has more than 1000 lines
+- has a `source =` line in `hypr.conf` or an `include` in a bar file, which
+  would pull in lines Core can't show
+- has a `menu.json` whose sections don't all have the add-on's name as their
+  `id`, or whose labels, hints, icons or ids aren't one line of printable text
+  (at most 120 characters). Core writes its own copy of a menu that only runs
+  the add-on's own actions, with only the known fields.
+- has JSON nested too deeply to read
 
 - has a path outside its one top folder (`..`, absolute paths)
 - contains a link of any kind, a device or a pipe
@@ -222,7 +264,7 @@ Core refuses an archive that:
   `KEY='value'` lines and comment lines (no `$`, backticks, `\` or `;` in
   double quotes, nothing after the value), an unknown key, or a value that
   isn't valid: package names `[a-z0-9][a-z0-9@._+-]*`, Flathub ids like
-  `org.example.App`, `NEEDS_MULTILIB` 0 or 1, unit names, hook paths
+  `org.example.App` (starting with a letter or digit), `NEEDS_MULTILIB` 0 or 1, unit names, hook paths
 - ships `.desktop` files or `systemd/` units whose names don't start with the
   add-on's name, or not at the top of the folder
 - has a file action for `x-scheme-handler/…` or `inode/…`, or a MIME type that
@@ -372,8 +414,8 @@ An add-on folder can also carry the Prime Desktop parts described in
 [PACKS.md](PACKS.md): `addon.conf` hooks, `hypr.conf` shortcuts, `menu.json`,
 bar items, right-click rows, `bin/` scripts and `systemd/` user services.
 Those make it an add-on that *runs its own code*: the install summary names each
-file and shows its lines (up to 120 per file), and installing it needs
-`--allow-code`. A `menu.json` whose rows are all `exec prime-core run NAME
+file and shows its lines (every line for an archive; up to 120 for your own),
+and installing it needs `--allow-code`. A `menu.json` whose rows are all `exec prime-core run NAME
 ACTION` only runs the add-on's own actions, so it doesn't count as code.
 `.desktop` files and `systemd/` units must have names starting with the
 add-on's name. On Prime Desktop, enabling never replaces an app entry the

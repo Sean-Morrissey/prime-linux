@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://prime-linux.invalid/schemas/prime-addon-manifest.schema.json",
   "title": "Prime add-on manifest (portable.json, format 2)",
-  "description": "What a Prime add-on is, what it can run and what enabling it does. prime-core validate enforces these rules and a few more that a schema can't express (actions that refer to other actions, settings used in arguments, agreement with addon.conf). See docs/ADDON-DEVELOPMENT.md.",
+  "description": "What a Prime add-on is, what it can run and what enabling it does. prime-core validate enforces these rules and a few more that a schema can't express (actions that refer to other actions, settings used in arguments, agreement with addon.conf). Core also sorts every add-on into one of three kinds by what it contains: portable (only open, launch, steps and first actions, and only this manifest, top-level text such as README or LICENSE, icons and a menu.json of its own actions), runs commands (any exec action; installing needs --allow-commands) and runs its own code (anything else; installing needs --allow-code). See docs/ADDON-DEVELOPMENT.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -101,7 +101,7 @@
           },
           "flatpak": {
             "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+){2,}$"
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*(\\.[a-zA-Z0-9_-]+){2,}$"
           },
           "command": {
             "type": "string",
@@ -312,11 +312,11 @@
             },
             {
               "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+){2,}$"
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*(\\.[a-zA-Z0-9_-]+){2,}$"
             }
           ],
           "maxItems": 3,
-          "description": "[\"launch\", program, optional Flathub id]."
+          "description": "[\"launch\", program, optional Flathub id]: a bare program name, never a path or arguments. Keeps an add-on portable."
         },
         {
           "prefixItems": [
@@ -328,7 +328,7 @@
               "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,80}$"
             }
           ],
-          "description": "[\"exec\", program, arg, \u2026]: arguments are passed literally; {setting:KEY} and {home} are filled in."
+          "description": "[\"exec\", program, arg, \u2026]: arguments are passed literally; {setting:KEY} and {home} are filled in. Any exec makes the add-on one that runs commands: the install summary shows the full command and installing needs --allow-commands. From an archive, no argument may use .., point inside the add-on's own folder, or at start-up, shell, menu or Prime files."
         },
         {
           "prefixItems": [

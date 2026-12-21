@@ -5,9 +5,10 @@ The add-on passes the selected files to Prime Studio when a `prime-studio`
 command is installed, and to Blender otherwise.
 
 It is one `portable.json`: no scripts, no services, no Prime Desktop files.
-Its Blender fallback runs a line of Python inside Blender (`--python-expr`), so
-Prime Core labels it honestly as an add-on that **runs its own code**, shows
-that line in the install summary, and installs it only with `--allow-code`.
+Its Blender fallback is an `exec` action: it runs Blender with a line of
+Python (`--python-expr`). So Prime Core labels it honestly as an add-on that
+**runs commands**, shows that command in full in the install summary, and
+installs it only with `--allow-commands`.
 Everything it can run is in the `actions` below.
 
 | File | What it is |
@@ -46,7 +47,7 @@ for the import fallback, because the sandbox needs its own file access setup.
 prime-core validate examples/addons/open-in-studio
 prime-core test examples/addons/open-in-studio
 prime-core pack examples/addons/open-in-studio -o /tmp/addons
-prime-core addon install /tmp/addons/open-in-studio-1.0.0.tar.gz --allow-code
+prime-core addon install /tmp/addons/open-in-studio-1.0.0.tar.gz --allow-commands
 prime-core addon enable open-in-studio
 prime-core run open-in-studio open ~/Models/part.stl --preview
 prime-core addon disable open-in-studio

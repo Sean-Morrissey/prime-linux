@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,12 @@ def prime_desktop():
 
 # ── small helpers ────────────────────────────────────────────────────────────
 def say(text=""):
-    print(text, flush=True)
+    """Print one or more lines; anything from an add-on is made harmless first."""
+    print(kit.safe(text, keep_newlines=True), flush=True)
+
+
+def warn(text):
+    print(kit.safe(text, keep_newlines=True), file=sys.stderr, flush=True)
 
 
 def confirm(question, yes):
@@ -134,13 +140,18 @@ def refuse_incompatible(manifest):
     if refusal:
         raise ValueError(refusal)
     if warning:
-        print(f"Warning: {warning}", file=sys.stderr)
+        warn(f"Warning: {warning}")
 
 
 # ── desktop integration: app-menu entries and file-manager actions ───────────
 def _desktop_arg(arg):
     escaped = re.sub(r'(["`$\\])', r"\\\1", arg)
     return ('"' + escaped + '"').replace("\\", "\\\\").replace("%", "%%")
+
+
+def _key_value(text):
+    """A desktop-entry string value: backslashes escaped, one line."""
+    return kit.safe(text).replace("\\", "\\\\")
 
 
 def _desktop_exec(args, field_code=""):
@@ -156,8 +167,8 @@ def integration_files(manifest, desktop_entries):
         key = fa["action"]
         many = fa["selection"] == "multiple"
         if have_nemo():
-            lines = ["[Nemo Action]", "Active=true", f"Name={fa['label']}",
-                     f"Comment={manifest['description'] or manifest['title']}",
+            lines = ["[Nemo Action]", "Active=true", f"Name={_key_value(fa['label'])}",
+                     f"Comment={_key_value(manifest['description'] or manifest['title'])}",
                      f"Exec={shlex.join([core, 'run', name, key])} {'%F' if many else '%f'}",
                      "Icon-Name=application-x-executable",
                      f"Selection={'notnone' if many else 's'}",
@@ -168,8 +179,8 @@ def integration_files(manifest, desktop_entries):
             out[f"nemo/actions/prime-addon-{name}--{key}.nemo_action"] = marker + "\n".join(lines) + "\n"
         if fa["mime_types"]:
             out[f"applications/prime-addon-{name}--open-{key}.desktop"] = marker + "\n".join([
-                "[Desktop Entry]", "Type=Application", f"Name={fa['label']}",
-                f"Comment={manifest['description'] or manifest['title']}",
+                "[Desktop Entry]", "Type=Application", f"Name={_key_value(fa['label'])}",
+                f"Comment={_key_value(manifest['description'] or manifest['title'])}",
                 f"Exec={_desktop_exec([core, 'run', name, key], '%F' if many else '%f')}",
                 f"MimeType={';'.join(fa['mime_types'])};", "NoDisplay=true", "Terminal=false",
                 f"X-Prime-Addon={name}"]) + "\n"
@@ -177,8 +188,8 @@ def integration_files(manifest, desktop_entries):
         # only for actions whose program is here: no dead entries in the app menu
         for item in (m for m in manifest["menu"] if kit.runnable(manifest, m["action"])):
             out[f"applications/prime-addon-{name}--menu-{item['action']}.desktop"] = marker + "\n".join([
-                "[Desktop Entry]", "Type=Application", f"Name={item['label']}",
-                f"Comment={item['hint'] or manifest['description'] or manifest['title']}",
+                "[Desktop Entry]", "Type=Application", f"Name={_key_value(item['label'])}",
+                f"Comment={_key_value(item['hint'] or manifest['description'] or manifest['title'])}",
                 f"Exec={_desktop_exec([core, 'run', name, item['action']])}",
                 "Icon=application-x-executable", "Terminal=false", "Categories=Utility;",
                 f"X-Prime-Addon={name}"]) + "\n"
@@ -217,10 +228,19 @@ def integrate_on(manifest, desktop_entries):
     name = manifest["name"]
     integrate_off(name)
     files = integration_files(manifest, desktop_entries)
+    marker = f"# Written by Prime Core for the add-on {name}; removed when it is disabled."
     written = []
     try:
         for rel, content in files.items():
             path = data_home() / rel
+            if path.exists() or path.is_symlink():
+                try:
+                    ours = path.read_text(encoding="utf-8").split("\n", 1)[0] == marker
+                except (OSError, UnicodeDecodeError):
+                    ours = False
+                if not ours or path.is_symlink():
+                    raise ValueError(f"{path} already exists and wasn't written by Core for {name}; "
+                                     "it was left alone and the add-on stays off.")
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(f".{path.name}.tmp")
             temporary.write_text(content, encoding="utf-8")
@@ -229,7 +249,7 @@ def integrate_on(manifest, desktop_entries):
         record = _integration_state(name)
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps(written) + "\n", encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
         for rel in written:
             (data_home() / rel).unlink(missing_ok=True)
         raise
@@ -311,7 +331,7 @@ def cmd_list(args, core):
             manifest = kit.read(name, core["ROLES"])
             say(f"{name} ({manifest['title']})  {'  '.join(manifest['actions'])}")
         except (OSError, ValueError) as error:
-            print(f"{name} — {error}", file=sys.stderr)
+            warn(f"{name} — {error}")
             failed = True
     return int(failed)
 
@@ -417,11 +437,11 @@ def cmd_validate(args, core):
     refusal, warning = kit.compatibility(manifest)
     problems = kit.scan(folder, manifest)["problems"]
     for p in problems:
-        print(f"  error: {p}", file=sys.stderr)
+        warn(f"  error: {p}")
     if refusal:
-        print(f"  error: {refusal}", file=sys.stderr)
+        warn(f"  error: {refusal}")
     if warning:
-        print(f"  warning: {warning}", file=sys.stderr)
+        warn(f"  warning: {warning}")
     if manifest["version"] == 1:
         say("  note: manifest format 1. Add name, description, addon_version and core_api "
             "(format 2) to pack and share it.")
@@ -607,7 +627,7 @@ def cmd_enable(args, core):
         return _prime_addon("enable", name)    # a desktop-only add-on: prime-addon's business
     manifest = kit.read(name, core["ROLES"], folder)
     refuse_incompatible(manifest)
-    report = kit.scan(folder, manifest)
+    report = kit.scan(folder, manifest, downloaded=(folder / kit.MARKER).is_file(), strict_conf=False)
     if report["problems"] and not kit.is_shipped(folder):
         raise kit.Invalid(name, report["problems"])
     rows = dependency_plan(manifest, core)
@@ -647,7 +667,19 @@ def cmd_enable(args, core):
 
 
 def cmd_disable(args, core):
-    name, folder = target(args.name)
+    try:
+        name, folder = target(args.name)
+    except ValueError:
+        # The folder is gone: still take away anything left switched on for it.
+        name = args.name
+        if not (kit.NAME.fullmatch(name) and (name in enabled_names() or _integration_state(name).exists())):
+            raise
+        removed = integrate_off(name)
+        set_enabled(name, False)
+        if prime_desktop():
+            _prime_addon("--relink")
+        say(f"{name} is gone; switched it off and removed {len(removed)} desktop file(s) it left.")
+        return 0
     if prime_desktop():
         return _prime_addon("disable", name)   # it calls integrate off itself
     removed = integrate_off(name)
@@ -679,11 +711,18 @@ def _addon_archive_rule(parts):
     return None
 
 
+def _backups_of(name):
+    """Exactly this add-on's backups: NAME--LABEL-YYYYmmdd-HHMMSS, LABEL without "--"."""
+    pattern = re.compile(re.escape(name) + r"--(?:(?!--)[^/])+-[0-9]{8}-[0-9]{6}")
+    root = backups()
+    return [p for p in root.iterdir() if pattern.fullmatch(p.name)] if root.is_dir() else []
+
+
 def _backup(name, folder, label):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     root = backups()
     root.mkdir(parents=True, exist_ok=True)
-    for old in root.glob(f"{name}--*"):
+    for old in _backups_of(name):
         if old.is_dir() and not old.is_symlink():
             shutil.rmtree(old)
     destination = root / f"{name}--{label}-{stamp}"
@@ -705,7 +744,16 @@ def _switch(name, on):
 ROLES_CACHE = [[]]
 
 
+def _cleanup_on_signals():
+    """SIGTERM/SIGHUP end the command through the normal clean-up (finally blocks)."""
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+
+
 def cmd_install(args, core, update=False):
+    _cleanup_on_signals()
     tar, members, digest = kit.read_archive(args.archive, _addon_archive_rule)
     tops = {PurePosixPath(m.name).parts[0] for m in members}
     if len(tops) != 1:
@@ -734,7 +782,7 @@ def cmd_install(args, core, update=False):
         if manifest["version"] != 2:
             raise ValueError("Archives need manifest version 2 (name, addon_version, core_api).")
         refuse_incompatible(manifest)
-        report = kit.scan(staging, manifest)
+        report = kit.scan(staging, manifest, downloaded=True)
         if report["problems"]:
             raise kit.Invalid(name, report["problems"])
         say(f"{manifest['title']} {manifest['addon_version']} ({name}) — {manifest['description']}")
@@ -756,12 +804,20 @@ def cmd_install(args, core, update=False):
                 say("  This is an OLDER version than the one installed.")
         say(f"  It goes in {destination} and stays off until you enable it." if not update else
             "  If it is on, it is switched off and on again around the update.")
+        if not report["portable"] and not args.allow_code:
+            raise ValueError("This add-on runs its own code or changes your system (see above). "
+                             "Nothing was installed. If you trust its author and have read every "
+                             "item, run again with --allow-code.")
         confirm("Update it?" if update else "Install it?", args.yes)
-        # Core writes the desktop's view of a portable add-on: inert data only.
+        # Core never keeps a downloaded addon.conf: it writes its own from the checked
+        # values, single-quoted, so the file Prime Desktop sources is always Core's.
+        conf = staging / "addon.conf"
+        if conf.is_file():
+            kit.write_conf(conf, kit.parse_conf(conf, ascii_only=True))
+        else:
+            conf.write_text(kit.conf_text(manifest), encoding="utf-8")
         if manifest["menu"] and not (staging / "menu.json").is_file():
             (staging / "menu.json").write_text(menu_json(manifest), encoding="utf-8")
-        if not (staging / "addon.conf").is_file():
-            (staging / "addon.conf").write_text(kit.conf_text(manifest), encoding="utf-8")
         (staging / kit.MARKER).write_text(json.dumps({
             "archive": Path(args.archive).name, "sha256": digest,
             "version": manifest["addon_version"],
@@ -823,14 +879,24 @@ def cmd_remove(args, core):
 def _collection_rule(parts):
     if not re.fullmatch(r"prime-[0-9a-f]{7,40}", parts[0]):
         return "not part of a Prime add-ons collection archive"
+    if any(p.startswith(".") for p in parts):
+        return "hidden files and folders are not allowed"
     rest = parts[1:]
-    if not rest or rest == ("docs",) or rest == ("docs", "PACKS.md") or rest == ("layer",) \
-            or rest[:2] == ("layer", "addons"):
+    if rest in ((), ("docs",), ("docs", "PACKS.md"), ("layer",), ("layer", "addons"),
+                ("layer", "addons", "collection.json"), ("layer", "addons", "_lib")):
         return None
+    if rest[:2] == ("layer", "addons") and len(rest) >= 3:
+        if rest[2] == "_lib":
+            return None if len(rest) == 4 and re.fullmatch(r"[a-z0-9_-]+\.sh", rest[3]) else \
+                "_lib holds only its .sh helpers"
+        if rest[2] in kit.COLLECTION and len(rest) <= 8:
+            return None
+        return f"{rest[2]} is not one of the official add-ons ({', '.join(sorted(kit.COLLECTION))})"
     return "a collection archive holds only layer/addons and docs/PACKS.md"
 
 
 def cmd_install_collection(args, core):
+    _cleanup_on_signals()
     managed = (LAYER.parent / ".git").exists() or \
         LAYER.parent.resolve() == (_home(".local/share/prime-linux")).resolve()
     if managed:
@@ -842,6 +908,13 @@ def cmd_install_collection(args, core):
     status, checksum = kit.checksum_status(args.archive, digest)
     if status == "mismatch":
         raise ValueError(f"{Path(args.archive).name} doesn't match {checksum.name}. Don't install it.")
+    if args.sha256:
+        if args.sha256.lower() != digest:
+            raise ValueError("The archive doesn't match the checksum you gave. Don't install it.")
+    elif status != "match":
+        raise ValueError(f"{Path(args.archive).name} has no SHA256SUMS file beside it. Keep the "
+                         "release's SHA256SUMS-… next to it, or pass the published checksum with "
+                         "--sha256. Nothing was installed.")
     staging = Path(tempfile.mkdtemp(prefix=".collection-", dir=LAYER.parent))
     try:
         kit.extract(tar, members, staging, strip=1)
@@ -872,17 +945,27 @@ def cmd_install_collection(args, core):
             pass
         say(f"Prime add-on collection {meta['version']}" + (f" (installed: {current})" if current else ""))
         say(f"  Archive: {Path(args.archive).name}  sha256 {digest}")
-        say(f"  Checksum: matches {checksum.name}" if status == "match" else
-            "  Checksum: no SHA256SUMS file beside it — compare the sha256 above with the release")
+        say("  Checksum: matches the one you gave" if args.sha256 else f"  Checksum: matches {checksum.name}")
         say("\n".join(rows))
+        say("  This collection contains code: each pack's setup and helper scripts, and the shared "
+            "helpers in layer/addons/_lib, which Core runs to check this computer's hardware "
+            "(addon info). Install it only from a Prime release.")
         say("  Nothing is enabled. Settings, personal add-ons and their data are kept.")
         confirm("Install this collection?", args.yes)
         previous = LAYER / ".addons-previous"
         if previous.exists():
             shutil.rmtree(previous)
-        if (LAYER / "addons").exists():
-            (LAYER / "addons").rename(previous)
-        addons.rename(LAYER / "addons")
+        moved = False
+        try:
+            if (LAYER / "addons").exists():
+                (LAYER / "addons").rename(previous)
+                moved = True
+            addons.rename(LAYER / "addons")
+        except OSError:
+            if moved and not (LAYER / "addons").exists():
+                previous.rename(LAYER / "addons")
+            raise ValueError("The collection couldn't be put in place; the previous add-ons were "
+                             "restored.") from None
         docs = LAYER.parent / "docs"
         docs.mkdir(exist_ok=True)
         if (staging / "docs/PACKS.md").is_file():
@@ -934,9 +1017,12 @@ def register(commands, roles):
         sub.add_argument("archive")
         sub.add_argument("--yes", action="store_true", help="agree to the summary without asking")
         sub.add_argument("--sha256", help="the checksum the author published")
+        sub.add_argument("--allow-code", action="store_true",
+                         help="agree to install an add-on that runs its own code or changes your system")
     sub = verbs.add_parser("install-collection", help="install the official add-ons archive beside Core")
     sub.add_argument("archive")
     sub.add_argument("--yes", action="store_true")
+    sub.add_argument("--sha256", help="the checksum published with the release")
     sub = verbs.add_parser("remove", help="remove an add-on you installed or made")
     sub.add_argument("name")
     sub.add_argument("--yes", action="store_true")
@@ -971,4 +1057,8 @@ HANDLERS = {"list": cmd_list, "run": cmd_run, "create": cmd_create, "validate": 
 def dispatch(args, core):
     verb = args.addon_verb if args.verb == "addon" else args.verb
     ROLES_CACHE[0] = core["ROLES"]
-    return HANDLERS[verb](args, core)
+    try:
+        return HANDLERS[verb](args, core)
+    except (ValueError, OSError) as error:
+        # messages can carry text from an archive: never let it reach the terminal raw
+        raise ValueError(kit.safe(str(error), keep_newlines=True)) from None

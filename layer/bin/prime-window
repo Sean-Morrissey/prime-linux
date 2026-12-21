@@ -65,28 +65,33 @@ desk_menu() {   # desk_menu [ADDRESS-TO-LEAVE-OUT] — "N  ·  apps on it" for d
 }
 
 # The first window that opens from now on: "ADDRESS<TAB>CLASS", or nothing after
-# $2 seconds. Launchers are not windows you opened. Hyprland's event socket is
-# read directly (no socat); PRIME_WINDOW_EVENTS replaces it in tests.
+# $1 seconds. Launchers are not windows you opened. Hyprland's event socket is
+# read directly (no socat), and the reader exits at the first match, so nothing
+# is left behind. PRIME_WINDOW_EVENTS names a file of events instead (tests).
+# Exit 3: the desktop's event socket can't be reached.
 next_window() {
-    local wait="${1:-90}"
-    if [ -n "${PRIME_WINDOW_EVENTS:-}" ]; then
-        timeout "$wait" bash -c "$PRIME_WINDOW_EVENTS"
-    else
-        timeout "$wait" python3 -c '
+    timeout --foreground "${1:-90}" python3 -c '
 import os, socket, sys
-run = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-s = socket.socket(socket.AF_UNIX); s.connect(os.path.join(run, "hypr", sig, ".socket2.sock"))
-for line in s.makefile("r", encoding="utf-8", errors="replace"):
-    sys.stdout.write(line); sys.stdout.flush()
-' 2>/dev/null
-    fi | while IFS= read -r ev; do
-        case "$ev" in openwindow\>\>*) ;; *) continue ;; esac
-        IFS=',' read -r a _ws c _title <<<"${ev#openwindow>>}"
-        case "$c" in rofi|Rofi|prime-spotlight|prime-rofi|"") continue ;; esac
-        printf '0x%s\t%s\n' "${a#0x}" "$c"
+src = os.environ.get("PRIME_WINDOW_EVENTS")
+if src:
+    f = open(src, encoding="utf-8", errors="replace")
+else:
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(os.path.join(run, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket2.sock"))
+    except OSError:
+        sys.exit(3)
+    f = s.makefile("r", encoding="utf-8", errors="replace")
+skip = {"", "rofi", "Rofi", "prime-spotlight", "prime-rofi"}
+for line in f:
+    if not line.startswith("openwindow>>"):
+        continue
+    parts = line[len("openwindow>>"):].rstrip("\n").split(",", 3)
+    if len(parts) >= 3 and parts[2] not in skip:
+        print("0x" + parts[0].removeprefix("0x") + "\t" + parts[2])
         break
-    done
+'
 }
 
 case "${1:-}" in
@@ -132,20 +137,33 @@ case "${1:-}" in
     ;;
 
   next)
-    run="${XDG_RUNTIME_DIR:-/tmp}"; pidfile="$run/prime-window-next.pid"
-    if [ -s "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
-        pkill -P "$(cat "$pidfile")" 2>/dev/null; kill "$(cat "$pidfile")" 2>/dev/null
-        rm -f "$pidfile"
-        say "Open on a desktop" "Cancelled — the next window opens here as usual."
+    # Its own process group, so cancelling stops the reader and everything else
+    # it started, not just this script.
+    if [ -z "${PRIME_WINDOW_LEADER:-}" ]; then
+        PRIME_WINDOW_LEADER=1 exec setsid -w "$BASH" "$0" next
+    fi
+    run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; lock="$run/prime-window-next.lock"
+    exec 9>>"$lock"
+    if ! flock -n 9; then
+        # One is waiting: this press cancels it. The lock proves it is alive; the
+        # command line proves the number is still that waiter's.
+        pid="$(cat "$lock" 2>/dev/null)"
+        case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
+        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'prime-window next'; then
+            kill -TERM -- "-$pid" 2>/dev/null
+            say "Open on a desktop" "Cancelled — the next window opens here as usual."
+        fi
         exit 0
     fi
-    echo $$ > "$pidfile"
-    trap 'rm -f "$pidfile"' EXIT
+    echo $$ > "$lock"
     say "Open on a desktop" "Open an app now, and you'll be asked which desktop it goes on."
-    IFS=$'\t' read -r addr class < <(next_window "${PRIME_WINDOW_WAIT:-90}") || true
+    found="$(next_window "${PRIME_WINDOW_WAIT:-90}")"; got=$?
+    IFS=$'\t' read -r addr class <<<"$found"
     case "${addr:-}" in
         0x?*) ;;
-        *) say "Open on a desktop" "Nothing opened — stopped waiting."; exit 0 ;;
+        *) if [ "$got" = 3 ]; then say "Open on a desktop" "Can't follow new windows right now (the desktop's event socket isn't answering)."
+           else say "Open on a desktop" "Nothing opened — stopped waiting."; fi
+           exit 0 ;;
     esac
     rc=0
     sel="$(desk_menu "$addr" | ROFI_HINT="Enter takes you there with it · Alt+Enter sends it, you stay here · Esc leaves it here" \

@@ -10,12 +10,14 @@ APPDIRS=("${XDG_DATA_HOME:-$HOME/.local/share}/applications"
          "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications")
 FALLBACK=(firefox chromium google-chrome-stable brave zen-browser)
 
-# The private-window switch for a browser, from its desktop id or command name:
-# Firefox and its family say --private-window, Chromium's family --incognito.
+# The private-window switch for a browser, from its desktop id and command names
+# (never their folders): Firefox and its family say --private-window, Chromium's
+# family --incognito, Edge --inprivate, Opera --private.
 private_flag() {
     case "${1,,}" in
         *firefox*|*librewolf*|*floorp*|*waterfox*|*zen*|*mullvad*|*tor-browser*) echo "--private-window" ;;
-        *chrom*|*brave*|*vivaldi*|*edge*|*helium*|*thorium*) echo "--incognito" ;;
+        *msedge*|*microsoft-edge*|*com.microsoft.edge*) echo "--inprivate" ;;
+        *chrom*|*brave*|*vivaldi*|*helium*|*thorium*) echo "--incognito" ;;
         *opera*) echo "--private" ;;
         *) return 1 ;;
     esac
@@ -32,8 +34,20 @@ if [ "${1:-}" = "--private" ]; then
     if [ -n "$file" ]; then
         # The desktop file's own command (field codes dropped), plus the switch.
         exec_line="$(sed -n '/^\[Desktop Entry\]/,/^\[/{s/^Exec=//p}' "$file" | head -1)"
-        read -r -a cmd <<<"$(sed -E 's/ ?%[fFuUdDnNickvm]//g; s/ ?@@u?( |$)/\1/g' <<<"$exec_line")"
-        if [ "${#cmd[@]}" -gt 0 ] && flag="$(private_flag "$d ${cmd[*]}")"; then
+        # Split like the desktop-file spec (quotes allowed), dropping field codes
+        # and Flatpak's @@ markers.
+        mapfile -d '' -t cmd < <(python3 -c '
+import shlex, sys
+try:
+    words = shlex.split(sys.argv[1])
+except ValueError:
+    words = []
+for w in words:
+    if w in ("@@", "@@u") or (len(w) == 2 and w[0] == "%"):
+        continue
+    sys.stdout.write(w + "\0")' "$exec_line" 2>/dev/null)
+        names="$d"; for w in "${cmd[@]}"; do names="$names ${w##*/}"; done
+        if [ "${#cmd[@]}" -gt 0 ] && flag="$(private_flag "$names")"; then
             exec "${cmd[@]}" "$flag" "$@"
         fi
     fi

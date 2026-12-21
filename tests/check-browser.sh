@@ -10,6 +10,8 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 ck() { if ( eval "$2" ) >"$T/out" 2>&1; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1"; sed 's/^/          /' "$T/out" | tail -4; fail=$((fail+1)); fi; }
 mkdir -p "$T/bin" "$T/home/.local/share/applications" "$T/layerbin"
 export HOME="$T/home" XDG_DATA_HOME="$T/home/.local/share" LOG="$T/log"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_RUNTIME_DIR="$T/run"
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 APPS="$XDG_DATA_HOME/applications"
 for b in firefox chromium flatpak mystery-browser; do
     printf '#!/usr/bin/env bash\necho "%s $*" >> "$LOG"\n' "$b" > "$T/bin/$b"
@@ -43,6 +45,19 @@ echo org.chromium.Chromium.desktop > "$HOME/default"
 go --private
 ck "Chromium (Flatpak): --incognito"                 "grep -q '^flatpak run .*org.chromium.Chromium --incognito\$' $LOG"
 ck "…without Flatpak's file-forwarding markers"      "! grep -q '@@' $LOG"
+printf '[Desktop Entry]\nName=Edge\nExec=/usr/bin/microsoft-edge-stable %%U\n' > "$APPS/microsoft-edge.desktop"
+printf '#!/usr/bin/env bash\necho "edge $*" >> "$LOG"\n' > "$T/bin/microsoft-edge-stable"; chmod +x "$T/bin/microsoft-edge-stable"
+echo microsoft-edge.desktop > "$HOME/default"
+mkdir -p "$T/usr-bin"; ln -sf "$T/bin/microsoft-edge-stable" "$T/usr-bin/microsoft-edge-stable"
+sed -i "s|/usr/bin/microsoft-edge-stable|$T/usr-bin/microsoft-edge-stable|" "$APPS/microsoft-edge.desktop"
+go --private
+ck "Edge: --inprivate"                               "grep -qx 'edge --inprivate' $LOG"
+mkdir -p "$T/zenith/bin"; cp "$T/bin/chromium" "$T/zenith/bin/chromium"
+printf '[Desktop Entry]\nName=C\nExec="%s/zenith/bin/chromium" %%U\n' "$T" > "$APPS/c.desktop"
+echo c.desktop > "$HOME/default"
+go --private
+ck "a folder name doesn't decide the browser (zenith ≠ zen)" "grep -qx 'chromium --incognito' $LOG"
+ck "…and a quoted command is understood"            "[ \$(wc -l < $LOG) = 1 ]"
 echo mystery.desktop > "$HOME/default"
 go --private
 ck "unknown browser: a normal window"                "grep -qx 'gtk-launch mystery.desktop' $LOG"

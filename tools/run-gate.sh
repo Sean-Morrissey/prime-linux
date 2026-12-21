@@ -43,7 +43,7 @@ for group in "${groups[@]}"; do
     run_prime_suite "$suite"
     count=$((count + 1))
   done < "$manifest"
-  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; phase-a) expected=6 ;; esac
+  case $group in phase2-gate) expected=42 ;; rc5-supplement) expected=14 ;; rc7-supplement) expected=3 ;; release-gate) expected=2 ;; phase-a) expected=8 ;; esac
   if (( count != expected )); then echo "Incomplete group $group ($count of $expected)"; failed=1; fi
 done
 echo "gate failed=$failed"

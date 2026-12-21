@@ -86,7 +86,9 @@ echo "== asking which desktop the next window opens on"
 printf '[{"address":"0xccc","class":"Steam","title":"Library","workspace":{"id":2}},{"address":"0xddd","class":"kitty","title":"new","workspace":{"id":3}}]\n' > "$FIX/clients"
 export PRIME_WINDOW_WAIT=5
 # Events as Hyprland's socket sends them: a launcher first, then the new window.
-export PRIME_WINDOW_EVENTS="printf 'workspace>>3\nopenwindow>>eee,3,rofi,Run\nopenwindow>>ddd,3,kitty,new\n'; sleep 5"
+# Events as Hyprland's socket sends them: a launcher first, then the new window.
+printf 'workspace>>3\nopenwindow>>eee,3,rofi,Run\nopenwindow>>ddd,3,kitty,new, with a comma\n' > "$T/events"
+export PRIME_WINDOW_EVENTS="$T/events"
 printf '6  ·  empty\n' > "$FIX/choose"; echo 0 > "$FIX/rc"
 : > "$CALLS"; bash "$W" next >/dev/null 2>&1
 ck "the new window goes where you picked, and you follow" "grep -q 'dispatch movetoworkspace 6,address:0xddd' $CALLS"
@@ -98,12 +100,21 @@ ck "Alt+Enter sends it and you stay"                "grep -q 'dispatch movetowor
 echo 1 > "$FIX/rc"; : > "$CALLS"; bash "$W" next >/dev/null 2>&1
 ck "Esc leaves it where it opened"                  "[ ! -s $CALLS ]"
 echo 0 > "$FIX/rc"
-export PRIME_WINDOW_EVENTS="printf 'workspace>>3\n'; sleep 5"; PRIME_WINDOW_WAIT=1
+printf 'workspace>>3\n' > "$T/events"
 : > "$CALLS"; bash "$W" next >/dev/null 2>&1
-ck "nothing opens: it gives up, moves nothing"      "[ ! -s $CALLS ] && [ ! -e $XDG_RUNTIME_DIR/prime-window-next.pid ]"
+ck "nothing opens: it gives up, moves nothing"      "[ ! -s $CALLS ]"
+# A waiter that blocks: a pipe nobody writes to, like a quiet desktop.
+mkfifo "$T/quiet"; export PRIME_WINDOW_EVENTS="$T/quiet"
 PRIME_WINDOW_WAIT=20 bash "$W" next >/dev/null 2>&1 & waiter=$!
-sleep 1; bash "$W" next >/dev/null 2>&1; sleep 0.5
-ck "pressing it again while waiting cancels"        "! kill -0 $waiter 2>/dev/null && [ ! -e $XDG_RUNTIME_DIR/prime-window-next.pid ] && [ ! -s $CALLS ]"
+sleep 1
+ck "while waiting, its reader runs in its own group" "[ -n \"\$(pgrep -g $waiter -f python3)\" ]"
+bash "$W" next >/dev/null 2>&1; sleep 0.5
+ck "pressing it again cancels it"                    "! kill -0 $waiter 2>/dev/null && [ ! -s $CALLS ]"
+ck "…and nothing it started is left running"         "[ -z \"\$(pgrep -g $waiter)\" ]"
+echo 99999999 > "$XDG_RUNTIME_DIR/prime-window-next.lock"
+printf 'workspace>>3\n' > "$T/events"; export PRIME_WINDOW_EVENTS="$T/events"
+: > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "a stale number left behind is never killed or obeyed" "[ ! -s $CALLS ]"
 unset PRIME_WINDOW_EVENTS PRIME_WINDOW_WAIT
 
 echo "== it is wired into the desktop"

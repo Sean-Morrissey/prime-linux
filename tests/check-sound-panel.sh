@@ -58,7 +58,7 @@ cat > "$tmp/pulse.json" <<'JS'
  "sources": [
   {"index": 10, "name": "alsa_input.pci-0000_00_1f.3.analog-stereo", "description": "Built-in Microphone", "mute": false, "volume": {"mono": {"value": 26214}}},
   {"index": 11, "name": "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor", "description": "Monitor of Built-in Audio", "class": "monitor", "mute": false, "volume": {"mono": {"value": 65536}}}],
- "sink_inputs": [{"index": 50, "sink": 1}, {"index": 51, "sink": 1}]}
+ "sink_inputs": [{"index": 50, "sink": 1}, {"index": 51, "sink": 1}, {"index": 52, "sink": 3}]}
 JS
 : > "$tmp/pulse.json.log"
 }
@@ -82,7 +82,8 @@ ck "microphone level is 40%"                 "[ \"\$(st 'd[\"mic\"][\"level\"]')
 echo "── choosing an output (command line, like a click)"
 run python3 -B "$panel" --output bluez_output.AA_BB.1
 ck "default output switched"                 "grep -q '\"default_sink\": \"bluez_output.AA_BB.1\"' $tmp/pulse.json"
-ck "what was playing moved with it"          "python3 -c \"import json; d=json.load(open('$tmp/pulse.json')); assert all(s['sink']==2 for s in d['sink_inputs'])\""
+ck "what was playing moved with it"          "python3 -c \"import json; d=json.load(open('$tmp/pulse.json')); assert [s['sink'] for s in d['sink_inputs'] if s['index'] in (50,51)]==[2,2]\""
+ck "a stream sent elsewhere on purpose stays" "python3 -c \"import json; d=json.load(open('$tmp/pulse.json')); assert next(s for s in d['sink_inputs'] if s['index']==52)['sink']==3\""
 ck "the bar was told to redraw"              "grep -q RTMIN+8 $tmp/pkill.log"
 ck "no output: usage, exit 2"                "run python3 -B $panel --output; [ \$? -eq 2 ]"
 
@@ -99,7 +100,7 @@ fresh
 mkdir -p "$tmp/nogtk"
 cat > "$tmp/nogtk/prime-sound-panel" <<'SH'
 #!/bin/sh
-exit 3
+exit 1
 SH
 chmod +x "$tmp/nogtk/prime-sound-panel"
 cp layer/bin/prime-sound "$tmp/nogtk/prime-sound"
@@ -107,9 +108,13 @@ printf '#!/bin/sh\necho ROFI >> "%s/rofi.log"\nexit 1\n' "$tmp" > "$tmp/nogtk/pr
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/notify-send"; chmod +x "$tmp/bin/notify-send"
 run bash "$tmp/nogtk/prime-sound"
 ck "list shown when the panel can't open"    "grep -q ROFI $tmp/rofi.log"
+: > "$tmp/rofi.log"; chmod -x "$tmp/nogtk/prime-sound-panel"
+run bash "$tmp/nogtk/prime-sound"
+ck "…or is missing or broken"                 "grep -q ROFI $tmp/rofi.log"
+chmod +x "$tmp/nogtk/prime-sound-panel"
 : > "$tmp/rofi.log"
 # shellcheck disable=SC2016  # $0 belongs to the stub
-sed -i 's/exit 3/echo PANEL >> "$0.log"; exit 0/' "$tmp/nogtk/prime-sound-panel"
+sed -i 's/exit 1/echo PANEL >> "$0.log"; exit 0/' "$tmp/nogtk/prime-sound-panel"
 run bash "$tmp/nogtk/prime-sound"
 ck "panel opened when it can"                "grep -q PANEL $tmp/nogtk/prime-sound-panel.log && ! grep -q ROFI $tmp/rofi.log"
 run bash "$tmp/nogtk/prime-sound" --list
@@ -132,8 +137,8 @@ if command -v xvfb-run >/dev/null && python3 -c "import gi; gi.require_version('
     ck "no missing buttons"                  "! grep -q 'no button labelled' $tmp/gui.out"
     # A second click on the icon closes the open panel instead of stacking another.
     run GDK_BACKEND=x11 GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 timeout 40 xvfb-run -a -s "-screen 0 1280x900x24" \
-        bash -c "python3 -B '$REPO/$panel' & p=\$!; sleep 2; python3 -B '$REPO/$panel'; sleep 1; if kill -0 \$p 2>/dev/null; then kill \$p; echo STILL; else echo CLOSED; fi" >"$tmp/toggle.out" 2>&1
-    ck "second click closes the panel"       "grep -q CLOSED $tmp/toggle.out"
+        bash -c "python3 -B '$REPO/$panel' & p=\$!; sleep 2; kill -0 \$p || echo NEVER-OPENED; python3 -B '$REPO/$panel'; sleep 1; if kill -0 \$p 2>/dev/null; then kill \$p; echo STILL; else echo CLOSED; fi" >"$tmp/toggle.out" 2>&1
+    ck "second click closes the panel"       "grep -q CLOSED $tmp/toggle.out && ! grep -q NEVER-OPENED $tmp/toggle.out"
 else
     echo "SKIP  window checks (no xvfb-run or GTK 3)"
 fi

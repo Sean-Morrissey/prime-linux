@@ -17,8 +17,8 @@ Choosing an output moves what is already playing there too, like a Mac.
 
   prime-sound-panel --screenshot F [--click LABEL]…   tests: press, then save a PNG
 
-Exits 3 without opening anything when GTK is missing (prime-sound then shows its
-plain list instead).
+Exits non-zero without opening anything when GTK is missing (prime-sound then
+shows its plain list instead).
 """
 from __future__ import annotations
 
@@ -89,13 +89,25 @@ def state() -> dict:
 
 
 def choose_output(name: str) -> None:
-    """Make NAME the output and move what is already playing onto it."""
+    """Make NAME the output, and bring along what was playing on the old one.
+
+    Only streams on the previous output move: one an app or the mixer sent
+    somewhere else on purpose (a second device, an effects or capture sink)
+    stays where it is."""
+    sinks = listing("sinks")
+    old = pulse("get-default-sink") if sinks else ""
+    old_index = next((d["index"] for d in sinks if d["name"] == old), None)
     pulse("set-default-sink", name)
+    if old == name or old_index is None:
+        bar_refresh()
+        return
     for stream in listing("sink-inputs"):
+        if stream.get("sink") != old_index:
+            continue
         try:
             pulse("move-sink-input", str(stream["index"]), name)
         except ERRORS:
-            pass  # a stream that ended meanwhile, or one pinned by its app
+            pass  # a stream that ended meanwhile
     bar_refresh()
 
 
@@ -109,13 +121,14 @@ def test_sound() -> str:
 
 def single_instance() -> object:
     """Second click on the icon closes the open panel instead of opening another."""
-    run = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    lock = open(os.path.join(run, "prime-sound-panel.lock"), "a+")
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    lock = open(os.open(os.path.join(run, "prime-sound-panel.lock"),
+                        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.seek(0)
-        pid = lock.read().strip()
+        pid = lock.read().strip("\0 \n")
         try:
             if pid.isdecimal() and int(pid) > 1 and os.path.realpath(__file__).encode() in \
                     open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
@@ -123,7 +136,8 @@ def single_instance() -> object:
         except OSError:
             pass
         sys.exit(0)
-    lock.truncate(0)
+    lock.seek(0)
+    lock.truncate()
     lock.write(str(os.getpid()))
     lock.flush()
     return lock

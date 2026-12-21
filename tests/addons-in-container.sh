@@ -51,7 +51,7 @@ E="$PWD/examples/addons/open-in-studio"
 ck "example validates"                           "$C validate $E"
 ck "example dry run says portable"               "$C test $E | grep -q 'portable add-on'"
 ck "example packs"                               "$C pack $E -o ~/dist | grep -q open-in-studio-1.0.0.tar.gz"
-ck "pack is reproducible"                        "$C pack $E -o ~/dist2 && cmp ~/dist/open-in-studio-1.0.0.tar.gz ~/dist2/open-in-studio-1.0.0.tar.gz"
+ck "pack is reproducible"                        "$C pack $E -o ~/dist2 && [ \"\$(sha256sum < ~/dist/open-in-studio-1.0.0.tar.gz)\" = \"\$(sha256sum < ~/dist2/open-in-studio-1.0.0.tar.gz)\" ]"
 ck "install refuses without agreement"           "! $C addon install ~/dist/open-in-studio-1.0.0.tar.gz"
 ck "install shows the summary and installs"      "$C addon install ~/dist/open-in-studio-1.0.0.tar.gz --yes | grep -q 'File-manager action'"
 ck "enable adds Nemo, Open with and app-menu"    "$C addon enable open-in-studio && [ -f ~/.local/share/nemo/actions/prime-addon-open-in-studio--open.nemo_action ] && [ -f ~/.local/share/applications/prime-addon-open-in-studio--open-open.desktop ] && [ -f ~/.local/share/applications/prime-addon-open-in-studio--menu-open.desktop ]"
@@ -76,7 +76,7 @@ total=0
 for image in $IMAGES; do
     echo "== $image"
     case "$image" in
-        arch*)            prep="pacman -Sy --noconfirm --needed python tar gzip >/dev/null" ;;
+        arch*)            prep="pacman -Syu --noconfirm --needed --overwrite '*' python tar gzip >/dev/null" ;;   # a throwaway container: whole upgrade, no partial one
         debian*|ubuntu*)  prep="apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 >/dev/null" ;;
         fedora*)          prep="dnf -y -q install python3 tar gzip >/dev/null" ;;
         opensuse*)        prep="zypper -n -q install python3 tar gzip >/dev/null" ;;

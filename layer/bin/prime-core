@@ -78,8 +78,9 @@ def main():
                           help="let the package manager proceed without asking")
     remove = commands.add_parser("remove-core", help="delete this extracted Core folder")
     remove.add_argument("--personal-addons", action="store_true",
-                        help="also delete personal add-ons in ~/.config/prime/addons.d")
+                        help="also move personal add-ons in ~/.config/prime/addons.d to a backup")
     remove.add_argument("--preview", action="store_true")
+    remove.add_argument("--yes", action="store_true", help="agree without asking")
     prime_addon_cli.register(commands, ROLES)   # list run create validate test pack addon …
     args = parser.parse_args()
     if args.verb in prime_addon_cli.VERBS:
@@ -104,10 +105,22 @@ def main():
     if args.verb == "remove-core":
         personal = prime_modules.PERSONAL
         targets = prime_core_files.removal_plan(LAYER.parent, personal, args.personal_addons)
+        safe = prime_addon_cli.kit.safe
+        ask = args.preview or not args.yes
         for target in targets:
-            print(f"{'Would remove' if args.preview else 'Removing'} {target}")
+            if target.parent == personal:
+                print(f"{'Would move' if ask else 'Moving'} {safe(target)} to a backup in "
+                      f"{safe(prime_core_files.backup_folder(target).parent)}")
+            else:
+                print(f"{'Would remove' if ask else 'Removing'} {safe(target)}")
         if not args.preview:
-            prime_core_files.remove(targets)
+            if not args.yes:
+                if not sys.stdin.isatty():
+                    raise CoreError("Nothing was removed. Read the list above, then run again with "
+                                    "--yes to agree.", prime_distro.CONFIRM)
+                if input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
+                    raise CoreError("Nothing was removed.", prime_distro.CONFIRM)
+            prime_core_files.remove(targets, personal)
         for line in prime_core_files.kept(personal, args.personal_addons):
             print(line)
         return 0
@@ -118,6 +131,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:     # the reader went away (| head): stop quietly
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(141)
     except (OSError, ValueError) as error:
         print(f"Prime Core — {error}", file=sys.stderr)
         sys.exit(getattr(error, "code", 1) if isinstance(error, CoreError) else 1)

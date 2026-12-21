@@ -161,7 +161,7 @@ class Pacman(Adapter):
     family, manager, label = "arch", "pacman", "pacman"
 
     def install(self, packages, yes=False):
-        return ["pacman", "-S", "--needed", *(["--noconfirm"] if yes else []), *packages]
+        return ["pacman", "-S", "--needed", *(["--noconfirm"] if yes else []), "--", *packages]
 
     def query(self, package, prefix):
         if not any((_root() / "var/lib/pacman/sync").glob("*.db")):
@@ -177,7 +177,7 @@ class Apt(Adapter):
     family, manager, label = "debian", "apt-get", "APT"
 
     def install(self, packages, yes=False):
-        return ["apt-get", "install", *(["-y"] if yes else []), *packages]
+        return ["apt-get", "install", *(["-y"] if yes else []), "--", *packages]
 
     def query(self, package, prefix):
         if not any((_root() / "var/lib/apt/lists").glob("*_Packages*")):
@@ -198,12 +198,12 @@ class Dnf(Adapter):
     family, manager, label = "fedora", "dnf", "DNF"
 
     def install(self, packages, yes=False):
-        return ["dnf", "install", *(["-y"] if yes else []), *packages]
+        return ["dnf", "install", *(["-y"] if yes else []), "--", *packages]
 
     def query(self, package, prefix):
         # As root (through the same prefix as the install) so metadata lands in the
         # system cache, never in the user's home.
-        result = self._run([*prefix, "dnf", "-q", "repoquery", "--available", "--qf", "%{name}\n", package])
+        result = self._run([*prefix, "dnf", "-q", "repoquery", "--available", "--qf", "%{name}\n", "--", package])
         if result is None or result.returncode != 0:
             return "unknown"
         return "yes" if package in result.stdout.split() else "no"
@@ -218,7 +218,7 @@ class Zypper(Adapter):
     def install(self, packages, yes=False):
         # zypper asks for confirmation on the terminal; --non-interactive answers
         # its default, which only --yes allows.
-        return ["zypper", *(["--non-interactive"] if yes else []), "install", *packages]
+        return ["zypper", *(["--non-interactive"] if yes else []), "install", "--", *packages]
 
     def query(self, package, prefix):
         result = self._run([*prefix, "zypper", "--non-interactive", "--quiet", "search",

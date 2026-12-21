@@ -7,9 +7,11 @@ folder only; personal add-ons go too only when asked; apps are never touched.
 """
 from __future__ import annotations
 
+import datetime
 import fnmatch
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,6 +67,10 @@ def removal_plan(root, personal, with_personal=False):
     return targets
 
 
+INTEGRATION = re.compile(r"applications/prime-addon-[A-Za-z0-9_-]+--[A-Za-z0-9_-]+\.desktop"
+                         r"|nemo/actions/prime-addon-[A-Za-z0-9_-]+--[A-Za-z0-9_-]+\.nemo_action", re.ASCII)
+
+
 def _xdg(variable, default):
     return Path(os.environ.get(variable) or Path.home() / default)
 
@@ -84,8 +90,11 @@ def integration_files(root):
             continue
         ours, theirs = [], 0
         for rel in listed if isinstance(listed, list) else []:
-            path = data / str(rel)
-            if not isinstance(rel, str) or ".." in Path(rel).parts or path.is_symlink() or not path.is_file():
+            # only the two places Core writes integrations to, by the names it uses
+            if not (isinstance(rel, str) and INTEGRATION.fullmatch(rel)):
+                continue
+            path = data / rel
+            if path.is_symlink() or not path.is_file():
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
@@ -101,9 +110,20 @@ def integration_files(root):
     return found
 
 
-def remove(targets):
+def backup_folder(personal_folder):
+    """Where --personal-addons moves a personal add-on instead of deleting it."""
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return _xdg("XDG_DATA_HOME", ".local/share") / "prime/addon-backups" / f"{personal_folder.name}--removed-{stamp}"
+
+
+def remove(targets, personal=None):
+    """Delete targets; personal add-ons (folders in personal) are moved to a backup."""
     for target in targets:
-        if target.is_symlink() or target.is_file():
+        if personal is not None and target.parent == personal and target.is_dir() and not target.is_symlink():
+            backup = backup_folder(target)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target), str(backup))
+        elif target.is_symlink() or target.is_file():
             target.unlink()
         else:
             shutil.rmtree(target)

@@ -49,8 +49,10 @@ USES = [  # id, pack, title, what it brings, icon
     ("coding", "coding", "Coding", "A code editor, git and tools for programming", "utilities-terminal-symbolic"),
     ("creating", "creator", "Creating — video, 3D and art", "Video editing, 3D, drawing and screen recording apps", "applications-graphics-symbolic"),
     ("studying", "student", "Studying", "Notes, PDFs, citations and Prime Tutor, who teaches step by step", "accessories-dictionary-symbolic"),
-    ("everyday", "", "Everyday use", "Saves your preference — Settings › Apps can add a browser and email app", "user-home-symbolic"),
+    ("everyday", "", "Everyday use", "Saves your preference — Settings › Apps has email, music and more", "user-home-symbolic"),
 ]
+BROWSER = ("Web browser — Firefox", "There's no web browser on this computer yet. Firefox goes on with the rest "
+           "(it asks for your password once); Settings › Apps can change it later.", "web-browser-symbolic")
 UPDATES = [("automatic", "Automatic (recommended)",
             "Prime checks nightly and takes a safety snapshot before installing system updates. You choose when to restart."),
            ("ask", "Ask me first", "Prime tells you when updates are ready; you choose when."),
@@ -111,6 +113,26 @@ def encryption_advice() -> list:
               "again with \u201cEncrypt system\u201d ticked. Back up your files first. Settings → Privacy & Security "
               "explains it whenever you're ready.")]
     return rows
+
+
+def detected():
+    """What this computer is, from prime-addon (docs/PACKS.md): {"summary": "Laptop · AMD graphics",
+    "tests": {"laptop", …}, "suggest": {pack: why}} — or None when it can't tell, and then
+    Welcome looks exactly as it did before detection existed. PRIME_DETECT pretends (tests)."""
+    addon = os.path.join(BIN, "prime-addon")
+    try:
+        out = []
+        for cmd in ("detect", "suggest"):
+            r = subprocess.run([addon, cmd, "--json"], capture_output=True, text=True, timeout=20,
+                               stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                return None
+            out.append(json.loads(r.stdout))
+        info, sugg = out
+        return {"summary": str(info["summary"]), "tests": set(map(str, info["tests"])),
+                "suggest": {str(x["name"]): str(x["why"]) for x in sugg}}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return None
 
 
 def default_name():
@@ -287,7 +309,11 @@ def apply_answers(a, log=print, interactive=True):
                            stderr=subprocess.STDOUT, text=True)
         rows.append((f"{p.title()} pack", "On" if r.returncode == 0 else
                      "Couldn't switch it on. Try again in Settings › Apps", r.returncode == 0))
-    if loud and interactive:
+    browser = bool(a.get("browser"))
+    jobs = [(p, f"{shlex.quote(os.path.join(BIN, 'prime-addon'))} enable {shlex.quote(p)}") for p in loud]
+    if browser:                                 # installed the way packs are, in the same window
+        jobs.append(("browser", f"PRIME_NONINTERACTIVE=1 {shlex.quote(os.path.join(BIN, 'prime-addon'))} get firefox"))
+    if jobs and interactive:
         # one Prime window installs them in turn; the password is asked in a Prime box.
         # Each says how it went in INSTALLS, so the summary only calls it done once it is.
         os.makedirs(CFG, exist_ok=True)
@@ -296,9 +322,9 @@ def apply_answers(a, log=print, interactive=True):
         except OSError:
             pass
         res = shlex.quote(INSTALLS)
-        script = "; ".join(f"if {shlex.quote(os.path.join(BIN, 'prime-addon'))} enable {shlex.quote(p)}; "
+        script = "; ".join(f"if {cmd}; "
                            f"then echo {shlex.quote('ok ' + p)} >> {res}; else echo {shlex.quote('fail ' + p)} >> {res}; fi"
-                           for p in loud)
+                           for p, cmd in jobs)
         PANEL[:] = [subprocess.Popen([os.path.join(BIN, "prime-panel"), "--title", "Installing your apps",
                                       "--subtitle", "Prime is installing what you picked. It asks for your password once.",
                                       "--", "bash", "-c", script],
@@ -306,15 +332,19 @@ def apply_answers(a, log=print, interactive=True):
         for p in loud:
             rows.append((f"{p.title()} pack", "Installing…", "installing",
                          "In its own window — it asks for your password once"))
-    elif loud:
+        if browser:
+            rows.append(("Web browser", "Installing…", "installing", "Firefox, in the same window"))
+    elif jobs:
         for p in loud:
             rows.append((f"{p.title()} pack", f"run: prime-addon enable {p}", False))
+        if browser:
+            rows.append(("Web browser", "run: prime-addon get firefox", False))
     for p in later:
         rows.append((f"{p.title()} pack", "Coming soon", "later", "Prime remembers you picked it"))
     # a pick that installs nothing is still shown, so it doesn't look ignored
     for u, p, title, *_ in USES:
         if u in a.get("uses", []) and not p:
-            rows.append((title, "Saved", True, "Settings › Apps can add a browser and email app"))
+            rows.append((title, "Saved", True, "Settings › Apps has email, music and more"))
     os.makedirs(CFG, exist_ok=True)
     with open(MARKER, "w") as f:
         f.write(_dt.datetime.now().isoformat(timespec="seconds") + "\n")
@@ -396,6 +426,7 @@ def gui(screenshots=None):
             self.add_css_class("prime-welcome")
             th = current_theme()
             self.autonomy_now = current_autonomy()
+            self.hw = detected()                # None: Welcome as it was before detection
             self.a = {"name": default_name(), "accent": th["ACCENT"], "accent_name": "",
                       "wallpaper": th["WALL"], "uses": [], "updates": "automatic", "autonomy": self.autonomy_now,
                       "text_scale": "normal"}
@@ -611,18 +642,33 @@ def gui(screenshots=None):
             grp = Adw.PreferencesGroup(description="Pick as many as you like. Most of these add apps and shortcuts — "
                                                    "you can change this later in Settings → Apps → Packs and add-ons.")
             self.use_checks = {}
-            for uid, pack, title, sub, icon in USES:
-                if pack and not pack_available(pack):
-                    sub += " · coming soon (Prime remembers you picked it)"
-                row = Adw.ActionRow(title=title, subtitle=sub)
+            hw = self.hw or {"summary": "", "tests": {"browser"}, "suggest": {}}
+
+            def tick_row(g, title, sub, icon, on):
+                row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(sub))
+                if on:                          # a suggestion's reason is read in full
+                    row.set_subtitle_lines(0)
                 row.add_prefix(Gtk.Image(icon_name=icon, pixel_size=28))
-                chk = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+                chk = Gtk.CheckButton(valign=Gtk.Align.CENTER, active=on)
                 self.labelled(chk, title)
                 row.add_suffix(chk)
                 row.set_activatable_widget(chk)
-                self.use_checks[uid] = chk
-                grp.add(row)
-            return "uses", self.page("What will you use this computer for?", None, grp)
+                g.add(row)
+                return chk
+            for uid, pack, title, sub, icon in USES:
+                if pack and not pack_available(pack):
+                    sub += " · coming soon (Prime remembers you picked it)"
+                why = hw["suggest"].get(pack) if pack and pack_available(pack) else None
+                self.use_checks[uid] = tick_row(grp, title, why or sub, icon, bool(why))   # suggested: ticked
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+            body.append(grp)
+            self.browser_check = None
+            if "browser" not in hw["tests"]:     # nothing would open Super+B: offer one, ticked
+                bg = Adw.PreferencesGroup()
+                self.browser_check = tick_row(bg, *BROWSER, True)
+                body.append(bg)
+            return "uses", self.page("What will you use this computer for?",
+                                     f"This computer: {hw['summary']}" if hw["summary"] else None, body)
 
         # ── 4 updates
         def p_updates(self):
@@ -754,9 +800,9 @@ def gui(screenshots=None):
             window has closed didn't get installed."""
             out = []
             for title, value, st, detail in self.done_rows:
-                pack = title[:-5].lower() if title.endswith(" pack") else ""
+                pack = title[:-5].lower() if title.endswith(" pack") else {"Web browser": "browser"}.get(title, "")
                 if st == "installing" and pack in results:
-                    st, value, detail = (True, "On", "") if results[pack] else \
+                    st, value, detail = (True, "Installed" if pack == "browser" else "On", "") if results[pack] else \
                         (False, "Couldn't install it. Try again in Settings › Apps", "")
                 elif st == "installing" and window_closed:
                     st, value, detail = False, "Not installed — its window closed first. Add it in Settings › Apps", ""
@@ -787,6 +833,7 @@ def gui(screenshots=None):
                     self.a["name"] = self.name_row.get_text().strip()
                 elif cur == "uses":
                     self.a["uses"] = [u for u, c in self.use_checks.items() if c.get_active()]
+                    self.a["browser"] = bool(self.browser_check and self.browser_check.get_active())
             # Keep previews for Back, but only submit pages accepted with Continue.
             if step > 0 and cur == "look":
                 self.apply_look = not skip
@@ -794,6 +841,7 @@ def gui(screenshots=None):
                 self.apply_updates = not skip
             if step > 0 and skip and cur == "uses":
                 self.a["uses"] = []
+                self.a["browser"] = False
             if step > 0 and cur == "autonomy":
                 self.apply_autonomy = not skip              # skipped: whatever was chosen before stays
             if cur == "done" and step > 0:

@@ -44,7 +44,7 @@ printf '%%PDF-1.4\n%%%%EOF\n' > "$tmp/sample.pdf"
 
 env -i PATH="$tmp/bin:$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" XDG_RUNTIME_DIR="$tmp/run" \
     XDG_DATA_HOME="$tmp/share" XDG_DATA_DIRS="$tmp/share:$tmp/sys" XDG_CONFIG_HOME="$tmp/cfg" \
-    XDG_CONFIG_DIRS="$tmp/xdg" XDG_CURRENT_DESKTOP=Hyprland PRIME_TEST_TMP="$tmp" PRIME_GEN="$gen" \
+    XDG_CONFIG_DIRS="$tmp/xdg" XDG_CURRENT_DESKTOP=Hyprland PRIME_TEST_TMP="$tmp" PRIME_GEN="$gen" PRIME_DETECT="gpu:discrete" \
     GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none LANG=C.UTF-8 \
     timeout 200 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x1200x24" /usr/bin/python3 -B - "${1:-}" <<'PY'
 import html, os, runpy, subprocess, sys, time, traceback
@@ -158,6 +158,20 @@ def audit(win):
     for kind in ("Web browser", "Email", "Files", "Text files", "Pictures", "Music", "Videos", "PDFs", "Terminal"):
         assert kind in r, (kind, sorted(r))
     passed("a row for every kind of thing: links, mail, folders, text, pictures, music, videos, PDFs, terminal")
+    # what fits this computer (PRIME_DETECT above: a graphics card), above Getting apps
+    groups = [html.unescape(w.get_title()) for w in walk(page()) if isinstance(w, Adw.PreferencesGroup)]
+    assert groups.index("Suggested for this computer") < groups.index("Getting apps"), groups
+    gaming = r["Gaming"][0]
+    assert "graphics card" in html.unescape(gaming.get_subtitle()) and "Coding" not in r, sorted(r)
+    on = next(w for w in walk(gaming) if isinstance(w, Gtk.Button))
+    assert on.get_label() == "Switch on", on.get_label()
+    G = settings["gui"].__globals__
+    real_launch, store = G["launch"], []
+    G["launch"] = lambda *a: store.append(list(a))
+    on.emit("clicked")
+    G["launch"] = real_launch
+    assert len(store) == 1 and store[0][0] == "prime-panel" and store[0][-2:] == ["enable", "gaming"], store
+    passed("Suggested for this computer: the pack, its reason, and Switch on opens its install window")
     m = r["Web browser"][0].get_model()
     browsers = our([m.get_string(i) for i in range(m.get_n_items())])
     assert browsers == ["Browser Alpha", "Browser Beta"], browsers

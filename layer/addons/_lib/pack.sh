@@ -9,7 +9,8 @@
 
 LAYER="$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/../..")"
 PACK_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/prime/packs"
-mkdir -p "$PACK_STATE" 2>/dev/null
+# _ADDON_RO=1 (prime-addon detect/suggest, the installer's dry run): only read, write nothing
+[ "${_ADDON_RO:-0}" = 1 ] || mkdir -p "$PACK_STATE" 2>/dev/null
 USER="${USER:-$(id -un)}"
 
 _A=$'\e[38;2;248;113;113m'; _D=$'\e[2m'; _B=$'\e[1m'; _R=$'\e[0m'; _G=$'\e[32m'; _Y=$'\e[33m'; _X=$'\e[31m'

@@ -11,6 +11,9 @@
 #   prime-addon toggle <name>      on if it's off, off if it's on
 #   prime-addon open <app|app2…> [args]  start an app a pack installs, or offer to install it
 #   prime-addon get <package|flatpak-id>…  install extra apps (the "Get more…" rows)
+#   prime-addon detect [--json]    what this computer has (the tests SUGGEST_WHEN uses)
+#   prime-addon suggest [--json]   packs and add-ons that fit this computer and are off
+#                                  (only lists them: nothing is installed or switched on)
 #   prime-addon --relink           rebuild ~/.config/hypr/addons.conf (prime-update)
 #
 # An add-on is a folder layer/addons/<name>/ with addon.conf and any of: hypr.conf,
@@ -23,18 +26,23 @@
 # PRIME_NONINTERACTIVE=1     never ask; take the safe default (installer, tests)
 # PRIME_GPU="amd intel"      override graphics detection
 # PRIME_ADDON_PACKAGES=check resolve packages/Flatpaks without installing (tests); =skip
+# PRIME_DETECT="laptop gpu:discrete"  what detection finds (tests); PRIME_SYS_ROOT re-roots /sys
 set -u
 LAYER="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
+case "${1:-}" in detect|suggest) _ADDON_RO=1 ;; *) _ADDON_RO=0 ;; esac   # these only read
 . "$LAYER/addons/_lib/pack.sh"
 . "$LAYER/addons/_lib/resolve.sh"
+. "$LAYER/addons/_lib/detect.sh"
 export LAYER PRIME_NONINTERACTIVE="${PRIME_NONINTERACTIVE:-0}"
 SELF="$LAYER/bin/prime-addon"
 LIST="$HOME/.config/prime/addons"
 PKG_MODE="${PRIME_ADDON_PACKAGES:-install}"
 FLATHUB="https://dl.flathub.org/repo/flathub.flatpakrepo"
-mkdir -p "$(dirname "$LIST")" "$HOME/.config/hypr"
-[ -f "$LIST" ] || echo "# enabled add-ons, one per line — manage with: prime-addon" > "$LIST"
-enabled() { grep -qx "$1" "$LIST"; }
+if [ "$_ADDON_RO" = 0 ]; then
+    mkdir -p "$(dirname "$LIST")" "$HOME/.config/hypr"
+    [ -f "$LIST" ] || echo "# enabled add-ons, one per line — manage with: prime-addon" > "$LIST"
+fi
+enabled() { grep -qx "$1" "$LIST" 2>/dev/null; }
 live() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${PRIME_NO_LIVE:-}" ]; }
 user_bus() { [ -z "${PRIME_NO_LIVE:-}" ] && systemctl --user show-environment >/dev/null 2>&1; }
 # in a Prime window (prime-panel), pack.sh speaks its "@kind text" lines and sudo asks in a Prime box
@@ -44,6 +52,7 @@ load() {   # load <dir> — read addon.conf into fresh variables
     DESCRIPTION=""; KIND="addon"; TITLE=""; ICON=""; PACKAGES=""; PACKAGES_IF_AVAILABLE=""
     PACKAGES_AMD=""; PACKAGES_INTEL=""; PACKAGES_NVIDIA=""; PACKAGES_NOUVEAU=""; PACKAGES_NONE=""
     FLATPAKS=""; NEEDS_MULTILIB=0; SETUP=""; TEARDOWN=""; CHECK=""; UNITS=""
+    SUGGEST_WHEN=""; SUGGEST_WHY=""
     . "$1/addon.conf"
     [ -n "$TITLE" ] || TITLE="$(basename "$1")"
 }
@@ -250,7 +259,7 @@ list_all() {
                 if [ -f "$LAYER/addons/$n/addon.conf" ]; then
                     printf '  %-6s %-9s %s (personal — hidden: Prime has an add-on with this name; rename the folder)\n' '[--]' "$n" "$DESCRIPTION"
                 else
-                    printf '  %-6s %-9s %s (personal)\n' "$(enabled "$n" && echo '[on]' || echo '[off]')" "$n" "$DESCRIPTION"
+                    printf '  %-6s %-9s %s (personal)%s\n' "$(enabled "$n" && echo '[on]' || echo '[off]')" "$n" "$DESCRIPTION" "$(suggested "$n" && echo "$SUGGESTED_MARK")"
                 fi
             done
             continue
@@ -264,10 +273,51 @@ list_all() {
                               || printf '\n  %sAdd-ons%s\n' "$_B" "$_R"
                 shown=1
             fi
-            printf '  %-6s %-9s %s\n' "$(enabled "$n" && echo '[on]' || echo '[off]')" "$n" "$DESCRIPTION"
+            printf '  %-6s %-9s %s%s\n' "$(enabled "$n" && echo '[on]' || echo '[off]')" "$n" "$DESCRIPTION" "$(suggested "$n" && echo "$SUGGESTED_MARK")"
         done
     done
 }
+# ── what fits this computer (SUGGEST_WHEN / SUGGEST_WHY, _lib/detect.sh) ───────
+SUGGESTED_MARK="  ← suggested for this computer"
+suggested() {   # suggested <name> — after load: it has SUGGEST_WHEN, it matches, it is off
+    [ -n "$SUGGEST_WHEN" ] && ! enabled "$1" && detect_when "$SUGGEST_WHEN"
+}
+json_str() {   # json_str <text> — a JSON string
+    local s="$1"
+    s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/\\t}"; s="${s//$'\n'/ }"; s="$(tr -d '\000-\037' <<<"$s")"
+    printf '"%s"' "$s"
+}
+cmd_detect() {
+    local tests; tests="$(detect_list)"
+    if [ "${1:-}" = --json ]; then
+        printf '{"summary": %s, "tests": [%s]}\n' "$(json_str "$(detect_summary "$tests")")" \
+            "$(while read -r t; do [ -n "$t" ] && json_str "$t" && echo; done <<<"$tests" | paste -sd, | sed 's/,/, /g')"
+    else
+        printf '%s\n' "$tests" | grep .
+        return 0
+    fi
+}
+cmd_suggest() {   # shipped and personal, the way rows_for_pick finds them; never changes anything
+    local d n resolved json=() line
+    for d in "$LAYER"/addons/*/ "$PERSONAL_ADDONS"/*/; do
+        [ -f "$d/addon.conf" ] || continue
+        n="$(basename "$d")"; addon_name_ok "$n" || continue
+        resolved="$(addon_dir "$n" 2>/dev/null)" || continue
+        [ "$(readlink -f "$resolved")" = "$(readlink -f "${d%/}")" ] || continue
+        load "$d"; suggested "$n" || continue
+        [ -n "$SUGGEST_WHY" ] || SUGGEST_WHY="Suggested for this computer."
+        json+=("{\"name\": $(json_str "$n"), \"title\": $(json_str "$TITLE"), \"why\": $(json_str "$SUGGEST_WHY")}")
+        [ "${1:-}" = --json ] || printf '  %-9s %s — %s\n' "$n" "$TITLE" "$SUGGEST_WHY"
+    done
+    if [ "${1:-}" = --json ]; then
+        line="$(printf '%s, ' "${json[@]}")"; [ ${#json[@]} -gt 0 ] || line=""
+        printf '[%s]\n' "${line%, }"
+    elif [ ${#json[@]} -eq 0 ]; then
+        echo "  Nothing to suggest for this computer."
+    fi
+    return 0
+}
+
 rows_for_pick() {   # name<TAB>row text
     local d n resolved
     for d in "$LAYER"/addons/*/ "$PERSONAL_ADDONS"/*/; do
@@ -516,7 +566,9 @@ case "${1:-}" in
     pick|--choose) cmd_pick ;;
     open)      shift; cmd_open "$@" ;;
     get)       shift; cmd_get "$@" ;;
+    detect)    cmd_detect "${2:-}" ;;
+    suggest)   cmd_suggest "${2:-}" ;;
     --relink)  relink ;;
-    -h|--help|help) sed -n '2,23p' "$0" ;;
-    *)         sed -n '2,23p' "$0"; exit 2 ;;
+    -h|--help|help) sed -n '2,26p' "$0" ;;
+    *)         sed -n '2,26p' "$0"; exit 2 ;;
 esac

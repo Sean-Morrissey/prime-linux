@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # prime:summary=choose where sound comes out
 # prime-sound — choose where sound comes out (speakers, headphones, HDMI…) and
-# which microphone is used (click the volume icon on the bar). The full mixer
+# which microphone is used (click the volume icon on the bar): the sound panel,
+# or with --list (or without GTK) a plain list. The full mixer
 # (per-app volume) is one row further down.
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 note() { notify-send -a Prime -t 3000 "$1" "${2:-}" >/dev/null 2>&1 || true; }
 command -v pactl >/dev/null || exec pavucontrol
+# The sound panel (outputs, volume, microphone). Its plain list below is the fallback
+# when GTK is missing, or on purpose with --list.
+if [ "${1:-}" != "--list" ]; then
+    "$BIN/prime-sound-panel"; rc=$?
+    [ "$rc" -eq 3 ] || exit "$rc"
+fi
 
 def_out="$(pactl get-default-sink 2>/dev/null)"; def_in="$(pactl get-default-source 2>/dev/null)"
 ROWS=(); KIND=(); NAMES=()

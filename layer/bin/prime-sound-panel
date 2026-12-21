@@ -1,0 +1,377 @@
+#!/usr/bin/python3
+# prime:summary=the sound panel under the bar's volume icon
+"""Prime sound panel — click the volume icon on the bar.
+
+One small window under the bar: every speaker, headphone, HDMI and Bluetooth output
+as a button (the one playing has a tick), its volume, mute and a short test sound;
+the microphone in use, its level and mute; and buttons for per-app volume and the
+full Sound page in Settings. New devices (a headset plugged in, Bluetooth
+connected) appear while it is open. Escape, the close button or clicking the
+volume icon again closes it.
+
+Choosing an output moves what is already playing there too, like a Mac.
+
+  prime-sound-panel                 open (or close, if it is already open)
+  prime-sound-panel --state         print what the panel would show, as JSON
+  prime-sound-panel --output NAME   play everything through NAME, like a click
+
+  prime-sound-panel --screenshot F [--click LABEL]…   tests: press, then save a PNG
+
+Exits 3 without opening anything when GTK is missing (prime-sound then shows its
+plain list instead).
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import signal
+import subprocess as sp
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+TEST_SOUNDS = ("/usr/share/sounds/freedesktop/stereo/audio-test-signal.oga",
+               "/usr/share/sounds/freedesktop/stereo/audio-channel-front-left.oga",
+               "/usr/share/sounds/freedesktop/stereo/bell.oga",
+               "/usr/share/sounds/alsa/Front_Center.wav")
+ERRORS = (OSError, sp.SubprocessError, ValueError, KeyError, TypeError)
+
+
+def pulse(*args: str) -> str:
+    env = dict(os.environ, LC_ALL="C")
+    return sp.check_output(["pactl", *args], text=True, timeout=3, env=env,
+                           stderr=sp.DEVNULL).strip()
+
+
+def listing(kind: str) -> list:
+    return json.loads(pulse("-f", "json", "list", kind) or "[]")
+
+
+def output_label(device: dict) -> str:
+    name, label = device.get("name", ""), device.get("description") or device.get("name", "")
+    port = str(device.get("active_port") or "")
+    if name.startswith("bluez_output") or name.startswith("bluez_sink"):
+        return "Bluetooth · " + label
+    if "headphone" in port or "headset" in port:
+        return "Headphones · " + label
+    if "hdmi" in name.lower() or "hdmi" in port or "displayport" in name.lower():
+        return "Screen (HDMI) · " + label
+    return label
+
+
+def level(device: dict | None) -> int:
+    if not device:
+        return 0
+    values = [v.get("value", 0) for v in (device.get("volume") or {}).values()]
+    return round(max(values, default=0) * 100 / 65536)
+
+
+def state() -> dict:
+    """What the panel shows. Monitors (the 'what is playing' taps) are never devices."""
+    sinks = [d for d in listing("sinks") if not d["name"].endswith(".monitor")]
+    sources = [d for d in listing("sources")
+               if not d["name"].endswith(".monitor") and d.get("class") != "monitor"]
+    out = pulse("get-default-sink") if sinks else ""
+    mic = pulse("get-default-source") if sources else ""
+    cur_out = next((d for d in sinks if d["name"] == out), None)
+    cur_mic = next((d for d in sources if d["name"] == mic), None)
+    outputs = sorted(((d["name"], output_label(d)) for d in sinks), key=lambda p: p[1].casefold())
+    mics = sorted(((d["name"], d.get("description") or d["name"]) for d in sources),
+                  key=lambda p: p[1].casefold())
+    return {
+        "outputs": [{"name": n, "label": l, "current": n == out} for n, l in outputs],
+        "output": {"name": out if cur_out else "", "level": level(cur_out),
+                   "muted": bool(cur_out and cur_out.get("mute"))},
+        "mics": [{"name": n, "label": l, "current": n == mic} for n, l in mics],
+        "mic": {"name": mic if cur_mic else "", "level": level(cur_mic),
+                "muted": bool(cur_mic and cur_mic.get("mute"))},
+    }
+
+
+def choose_output(name: str) -> None:
+    """Make NAME the output and move what is already playing onto it."""
+    pulse("set-default-sink", name)
+    for stream in listing("sink-inputs"):
+        try:
+            pulse("move-sink-input", str(stream["index"]), name)
+        except ERRORS:
+            pass  # a stream that ended meanwhile, or one pinned by its app
+    bar_refresh()
+
+
+def bar_refresh() -> None:
+    sp.run(["pkill", "-RTMIN+8", "-x", "waybar"], stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=False)
+
+
+def test_sound() -> str:
+    return next((p for p in TEST_SOUNDS if os.path.exists(p)), "")
+
+
+def single_instance() -> object:
+    """Second click on the icon closes the open panel instead of opening another."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    lock = open(os.path.join(run, "prime-sound-panel.lock"), "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        pid = lock.read().strip()
+        try:
+            if pid.isdecimal() and int(pid) > 1 and os.path.realpath(__file__).encode() in \
+                    open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
+                os.kill(int(pid), signal.SIGUSR1)
+        except OSError:
+            pass
+        sys.exit(0)
+    lock.truncate(0)
+    lock.write(str(os.getpid()))
+    lock.flush()
+    return lock
+
+
+def gui(shot: str = "", clicks: tuple = ()) -> int:
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk, GLib, Gtk
+    except (ImportError, ValueError):
+        return 3  # no GTK: prime-sound falls back to its list
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell as Layer
+    except (ImportError, ValueError):
+        Layer = None
+    try:
+        from gi.repository import GLibUnix
+        add_signal = GLibUnix.signal_add
+    except ImportError:
+        add_signal = GLib.unix_signal_add
+
+    _lock = single_instance()  # noqa: F841 — held for the life of the window
+    win = Gtk.Window(title="Sound")
+    win.set_default_size(380, -1)
+    if Layer and Layer.is_supported():
+        Layer.init_for_window(win)
+        Layer.set_layer(win, Layer.Layer.TOP)
+        Layer.set_keyboard_mode(win, Layer.KeyboardMode.ON_DEMAND)
+        for edge in (Layer.Edge.TOP, Layer.Edge.RIGHT):
+            Layer.set_anchor(win, edge, True)
+            Layer.set_margin(win, edge, 10)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    win.connect("key-press-event",
+                lambda w, e: w.destroy() if e.keyval == Gdk.KEY_Escape else False)
+    add_signal(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda *_: (win.destroy(), False)[1])
+
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=6)
+    win.add(root)
+    header = Gtk.Box(margin=8)
+    root.add(header)
+    title = Gtk.Label(xalign=0)
+    title.set_markup("<big><b>Sound</b></big>")
+    header.pack_start(title, True, True, 6)
+    close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
+    close.set_tooltip_text("Close")
+    close.get_accessible().set_name("Close sound panel")
+    close.connect("clicked", lambda *_: win.destroy())
+    header.add(close)
+    error = Gtk.Label()
+    error.set_no_show_all(True)
+
+    def fail(text: str) -> None:
+        error.set_text(text)
+        error.show()
+
+    class Channel:
+        def __init__(self, kind: str, heading: str):
+            self.kind, self.name, self.devices, self.sync, self.timer = kind, "", None, False, 0
+            root.add(Gtk.Separator())
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, margin=14)
+            root.add(box)
+            row = Gtk.Box(spacing=10)
+            box.add(row)
+            label = Gtk.Label(xalign=0)
+            label.set_markup("<b>" + heading + "</b>")
+            row.pack_start(label, True, True, 0)
+            self.test = None
+            if kind == "sink":
+                self.test = Gtk.Button(label="Test")
+                self.test.set_tooltip_text("Play a short sound here")
+                self.test.connect("clicked", self.play)
+                row.add(self.test)
+            self.level = Gtk.Label()
+            row.add(self.level)
+            self.mute = Gtk.Button()
+            self.mute.connect("clicked", lambda *_: self.apply("mute", "toggle"))
+            row.add(self.mute)
+            if kind == "sink":
+                self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                box.add(self.list)
+            else:
+                self.combo = Gtk.ComboBoxText()
+                self.combo.get_cells()[0].set_property("ellipsize", 3)
+                self.combo.get_accessible().set_name(heading + " device")
+                self.combo.connect("changed", self.pick)
+                box.add(self.combo)
+            self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            self.scale.set_draw_value(False)
+            self.scale.get_accessible().set_name(heading + " volume")
+            self.scale.connect("value-changed", self.slide)
+            box.add(self.scale)
+
+        def play(self, *_):
+            path = test_sound()
+            if self.name and path:
+                sp.Popen(["paplay", "-d", self.name, path], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+        def choose(self, _button, name: str):
+            try:
+                choose_output(name)
+            except ERRORS:
+                fail("Couldn’t switch the output. Check the device.")
+            refresh()
+
+        def pick(self, combo):
+            name = combo.get_active_id()
+            if not self.sync and name and name != self.name:
+                self.run("set-default-source", name)
+
+        def apply(self, what: str, value: str):
+            self.timer = 0
+            if self.name:
+                self.run("set-" + self.kind + "-" + what, self.name, value)
+            return False
+
+        def run(self, *args: str):
+            try:
+                pulse(*args)
+            except ERRORS:
+                fail("Couldn’t change the sound. Check the device.")
+            bar_refresh()
+            refresh()
+
+        def slide(self, scale):
+            if self.sync:
+                return
+            value = f"{round(scale.get_value())}%"
+            self.level.set_text(value)
+            if self.timer:
+                GLib.source_remove(self.timer)
+            self.timer = GLib.timeout_add(45, self.apply, "volume", value)
+
+        def show(self, devices: list, current: dict):
+            if self.timer or (self.kind == "source" and self.combo.get_property("popup-shown")):
+                return
+            self.sync = True
+            pairs = [(d["name"], d["label"]) for d in devices]
+            if self.kind == "sink":
+                if pairs != self.devices:
+                    for child in self.list.get_children():
+                        child.destroy()
+                    for key, label in pairs:
+                        button = Gtk.Button(label=label)
+                        button.get_child().set_ellipsize(3)
+                        button.set_tooltip_text(label)
+                        button.connect("clicked", self.choose, key)
+                        self.list.add(button)
+                    self.list.show_all()
+                for button, d in zip(self.list.get_children(), devices):
+                    button.set_label(("✓  " if d["current"] else "") + d["label"])
+                    style = button.get_style_context()
+                    (style.add_class if d["current"] else style.remove_class)("suggested-action")
+            else:
+                if pairs != self.devices:
+                    self.combo.remove_all()
+                    for key, label in pairs:
+                        self.combo.append(key, label)
+                self.combo.set_active_id(current["name"] or None)
+                self.combo.set_sensitive(bool(pairs))
+            self.devices = pairs
+            self.name = current["name"]
+            on = bool(self.name)
+            for widget in (self.scale, self.mute) + ((self.test,) if self.test else ()):
+                widget.set_sensitive(on and (widget is not self.test or bool(test_sound())))
+            self.mute.set_label("Unmute" if current["muted"] else "Mute")
+            self.level.set_text((("Muted · " if current["muted"] else "") + f"{current['level']}%")
+                                if on else "No device")
+            self.scale.set_value(min(current["level"], 100))
+            self.sync = False
+
+    outputs = Channel("sink", "Output")
+    mics = Channel("source", "Microphone")
+    root.add(error)
+    root.add(Gtk.Separator())
+    footer = Gtk.Box(spacing=8, homogeneous=True, margin=12)
+    root.add(footer)
+
+    def launch(_button, *argv):
+        sp.Popen(argv, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+        win.destroy()
+
+    for label, argv in (("App volume", ("pavucontrol", "--tab=1")),
+                        ("Sound settings", (os.path.join(BIN, "prime-system-settings"), "--page", "sound"))):
+        button = Gtk.Button(label=label)
+        button.connect("clicked", launch, *argv)
+        footer.add(button)
+
+    def refresh(*_):
+        try:
+            now = state()
+        except ERRORS:
+            fail("Sound isn’t answering. Trying again…")
+            return True
+        error.hide()
+        outputs.show(now["outputs"], now["output"])
+        mics.show(now["mics"], now["mic"])
+        return True
+
+    win.show_all()
+    refresh()
+    # Follow changes (devices plugged in, volume keys) while open. The window is
+    # only open for a moment, so a light poll is simpler than a subscription.
+    GLib.timeout_add(1000, refresh)
+    if shot:  # tests and design review: press buttons by their label, then save a picture
+        def press():
+            for text in clicks:
+                found = [b for b in outputs.list.get_children() + footer.get_children()
+                         + [outputs.mute, mics.mute] if text in (b.get_label() or "")]
+                if found:
+                    found[0].clicked()
+                else:
+                    print(f"no button labelled {text!r}", file=sys.stderr)
+            return False
+
+        def save():
+            refresh()
+            while Gtk.events_pending():
+                Gtk.main_iteration()
+            gdk = win.get_window()
+            Gdk.pixbuf_get_from_window(gdk, 0, 0, gdk.get_width(), gdk.get_height()).savev(shot, "png", [], [])
+            win.destroy()
+            return False
+        GLib.timeout_add(400, press)
+        GLib.timeout_add(1200, save)
+    Gtk.main()
+    return 0
+
+
+def main(argv: list) -> int:
+    if "--state" in argv:
+        print(json.dumps(state()))
+        return 0
+    if "--output" in argv:
+        i = argv.index("--output")
+        if i + 1 >= len(argv):
+            print("usage: prime-sound-panel --output NAME", file=sys.stderr)
+            return 2
+        choose_output(argv[i + 1])
+        return 0
+    if "--screenshot" in argv:
+        i = argv.index("--screenshot")
+        clicks = tuple(argv[j + 1] for j, a in enumerate(argv[:-1]) if a == "--click")
+        return gui(shot=argv[i + 1], clicks=clicks)
+    return gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

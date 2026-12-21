@@ -146,6 +146,8 @@ jobs:
         run: bash tests/ci-in-arch.sh 'bash tests/check-settings-bluetooth.sh'
       - name: Settings Sound (output test, level meters, mute, capture stops on exit, no source)
         run: bash tests/ci-in-arch.sh 'bash tests/check-settings-sound.sh'
+      - name: Sound panel from the bar (labels, choose output moves streams, mute, toggle, list fallback)
+        run: bash tests/ci-in-arch.sh 'bash tests/check-sound-panel.sh'
       - name: Settings Displays (arrangement, rotation, mode, scale, Keep/undo/timeout, unplug, night light schedule)
         run: bash tests/ci-in-arch.sh 'bash tests/check-settings-display.sh'
       - name: Settings Notifications (real swaync on a headless output — do not disturb, Focus, per app, quiet hours)

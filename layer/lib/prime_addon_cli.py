@@ -340,11 +340,31 @@ def cmd_list(args, core):
     return int(failed)
 
 
+def _downloaded(folder):
+    return (Path(folder) / kit.MARKER).is_file()
+
+
+def tier_of(folder, manifest):
+    return kit.scan(folder, manifest, downloaded=_downloaded(folder), strict_conf=False)["tier"]
+
+
+def tier_line(tier):
+    return {1: "portable", 2: "runs commands", 3: "runs its own code"}[tier]
+
+
 def cmd_run(args, core):
-    _, _, manifest = load(args.name, core["ROLES"])
+    name, folder, manifest = load(args.name, core["ROLES"])
     refuse_incompatible(manifest)
     if args.action not in manifest["actions"]:
         raise ValueError(f"Choose an action from {', '.join(manifest['actions'])}.")
+    if _downloaded(folder):
+        # settings may have changed since install: the same refusals as at install
+        problems = kit.command_problems(manifest, folder)
+        if problems:
+            raise kit.Invalid(name, problems)
+    if not kit.is_shipped(folder) and kit.command_rows(manifest) and kit._exec_keys(manifest, args.action):
+        warn(f"({manifest['title']}: {tier_line(tier_of(folder, manifest))} — "
+             f"see prime-core addon info {name})")
     status = 0
     for command in kit.commands(manifest, args.action, args.files, core["desktop_command"]):
         status = core["execute"](command, args.preview)
@@ -492,7 +512,10 @@ def cmd_pack(args, core):
     name, folder, manifest = load(args.target, core["ROLES"], allow_path=True)
     refuse_incompatible(manifest)
     archive, checksum, digest = kit.pack(folder, manifest, Path(args.output or "."))
+    tier = kit.scan(folder, manifest)["tier"]
     say(f"{archive}")
+    say(f"Kind: {tier_line(tier)}. People who install it see the full summary"
+        + (f" and need {kit.TIER_FLAGS[tier]}." if kit.TIER_FLAGS[tier] else "; it needs no extra flag."))
     say(f"sha256 {digest}  (also in {checksum.name})")
     say(f"Share both files. Install with: prime-core addon install {archive.name}")
     return 0
@@ -519,11 +542,12 @@ def _suggested(manifest):
 
 
 def _info_data(name, folder, manifest, core):
-    report = kit.scan(folder, manifest)
+    report = kit.scan(folder, manifest, downloaded=_downloaded(folder), strict_conf=False)
     return {"name": name, "title": manifest["title"], "description": manifest["description"],
             "version": manifest["addon_version"], "kind": manifest["kind"],
             "source": _source(folder), "folder": str(folder), "enabled": name in enabled_names(),
-            "portable": report["portable"], "core_api": manifest["core_api"],
+            "portable": report["portable"], "tier": report["tier"], "kind_label": tier_line(report["tier"]),
+            "core_api": manifest["core_api"],
             "min_core": manifest["min_core"], "actions": dict(report["actions"]),
             "file_actions": manifest["file_actions"], "menu": manifest["menu"],
             "dependencies": [{**d, "installed": here} for d, here, _, _ in dependency_plan(manifest, core)],
@@ -561,9 +585,10 @@ def cmd_status(args, core):
         try:
             folder = kit.folder_of(name)
             manifest = kit.read(name, core["ROLES"], folder)
-            portable = kit.scan(folder, manifest)["portable"]
+            tier = tier_of(folder, manifest)
             rows.append({"name": name, "title": manifest["title"], "version": manifest["addon_version"],
-                         "enabled": name in on, "source": _source(folder), "portable": portable})
+                         "enabled": name in on, "source": _source(folder), "portable": tier == 1,
+                         "tier": tier})
         except (OSError, ValueError) as error:
             rows.append({"name": name, "error": str(error).splitlines()[0]})
     if args.json:
@@ -574,7 +599,7 @@ def cmd_status(args, core):
             say(f"  [??]  {r['name']:<16} {r['error']}")
             continue
         say(f"  {'[on] ' if r['enabled'] else '[off]'} {r['name']:<16} {r['version'] or '-':<12} "
-            f"{r['source']:<9} {'portable' if r['portable'] else 'runs its own code'}  {r['title']}")
+            f"{r['source']:<9} {tier_line(r['tier']):<17} {r['title']}")
     return 0
 
 
@@ -582,7 +607,7 @@ def cmd_config(args, core):
     name, _, manifest = load(args.name, core["ROLES"])
     specs = {s["key"]: s for s in manifest["settings"]}
     if not specs:
-        say(f"{manifest['title']} has no settings.")
+        say(f"{manifest['title']} ({tier_line(tier_of(kit.folder_of(name), manifest))}) has no settings.")
         return 0 if args.key is None else 1
     path = kit.settings_path(name)
     saved = {}
@@ -600,6 +625,7 @@ def cmd_config(args, core):
         say("Back to the default." if args.key else "All settings are back to their defaults.")
         return 0
     if args.key is None:
+        say(f"{manifest['title']} ({tier_line(tier_of(kit.folder_of(name), manifest))}): its settings")
         values = kit.settings(manifest)
         for key, s in specs.items():
             mark = "" if key in saved else "  (default)"
@@ -635,7 +661,7 @@ def cmd_enable(args, core):
     if report["problems"] and not kit.is_shipped(folder):
         raise kit.Invalid(name, report["problems"])
     rows = dependency_plan(manifest, core)
-    say(f"Enabling {manifest['title']} ({name})")
+    say(f"Enabling {manifest['title']} ({name}) — {kit.safe(kit.TIER_LINES[report['tier']])}")
     show_plan(rows)
     missing = [r[0]["app"] for r in rows if not r[1] and not r[0]["optional"]]
     if missing:
@@ -647,7 +673,7 @@ def cmd_enable(args, core):
         plan = subprocess.run([str(LAYER / "bin/prime-addon"), "info", name],
                               capture_output=True, text=True)
         say(plan.stdout.rstrip())
-        runs_code = not report["portable"] or bool(report.get("packages"))
+        runs_code = report["tier"] == 3
         if runs_code:
             say("Enabling runs its setup and installs the packages listed above.")
             confirm("Enable it?", args.yes)
@@ -749,10 +775,10 @@ ROLES_CACHE = [[]]
 
 
 def _cleanup_on_signals():
-    """SIGTERM/SIGHUP end the command through the normal clean-up (finally blocks)."""
+    """SIGTERM/SIGHUP/SIGQUIT end the command through the normal clean-up (finally blocks)."""
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
-    for sig in (signal.SIGTERM, signal.SIGHUP):
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(sig, stop)
 
 
@@ -800,18 +826,23 @@ def cmd_install(args, core, update=False):
         old = None
         if update:
             try:
-                old = kit.read(name, core["ROLES"], destination)["addon_version"]
+                old_manifest = kit.read(name, core["ROLES"], destination)
+                old = old_manifest["addon_version"]
+                old_report = kit.scan(destination, old_manifest, downloaded=_downloaded(destination),
+                                      strict_conf=False)
+                say("  What changes:")
+                for line in kit.changes(old_manifest, old_report, manifest, report):
+                    say(f"    {line}")
             except ValueError:
                 old = "unknown"
+                say("  What changes: the installed version can't be read, so treat everything above as new.")
             say(f"  Replaces version {old}. Your settings and data are kept.")
             if old and old != "unknown" and kit.version_key(manifest["addon_version"]) < kit.version_key(old):
                 say("  This is an OLDER version than the one installed.")
         say(f"  It goes in {destination} and stays off until you enable it." if not update else
             "  If it is on, it is switched off and on again around the update.")
-        if not report["portable"] and not args.allow_code:
-            raise ValueError("This add-on runs its own code or changes your system (see above). "
-                             "Nothing was installed. If you trust its author and have read every "
-                             "item, run again with --allow-code.")
+        if not kit.allowed(report["tier"], args.allow_commands, args.allow_code):
+            raise ValueError(kit.refusal(report["tier"]))
         confirm("Update it?" if update else "Install it?", args.yes)
         # Core never keeps a downloaded addon.conf: it writes its own from the checked
         # values, single-quoted, so the file Prime Desktop sources is always Core's.
@@ -820,7 +851,11 @@ def cmd_install(args, core, update=False):
             kit.write_conf(conf, kit.parse_conf(conf, ascii_only=True))
         else:
             conf.write_text(kit.conf_text(manifest), encoding="utf-8")
-        if manifest["menu"] and not (staging / "menu.json").is_file():
+        # A menu.json that only runs the add-on's own actions is rewritten by Core from
+        # its checked fields; without one, Core writes it from the manifest's menu.
+        if report["menu_json"] is not None:
+            (staging / "menu.json").write_text(kit.portable_menu_json(report["menu_json"], name), encoding="utf-8")
+        elif manifest["menu"] and not (staging / "menu.json").is_file():
             (staging / "menu.json").write_text(menu_json(manifest), encoding="utf-8")
         (staging / kit.MARKER).write_text(json.dumps({
             "archive": Path(args.archive).name, "sha256": digest,
@@ -1021,8 +1056,11 @@ def register(commands, roles):
         sub.add_argument("archive")
         sub.add_argument("--yes", action="store_true", help="agree to the summary without asking")
         sub.add_argument("--sha256", help="the checksum the author published")
+        sub.add_argument("--allow-commands", action="store_true",
+                         help="agree to install an add-on that runs the commands it lists")
         sub.add_argument("--allow-code", action="store_true",
-                         help="agree to install an add-on that runs its own code or changes your system")
+                         help="agree to install an add-on that runs its own code or changes your "
+                              "system (implies --allow-commands)")
     sub = verbs.add_parser("install-collection", help="install the official add-ons archive beside Core")
     sub.add_argument("archive")
     sub.add_argument("--yes", action="store_true")
@@ -1063,6 +1101,10 @@ def dispatch(args, core):
     ROLES_CACHE[0] = core["ROLES"]
     try:
         return HANDLERS[verb](args, core)
+    except BrokenPipeError:
+        raise
+    except RecursionError:
+        raise ValueError("A JSON file in the add-on is nested too deeply to read.") from None
     except (ValueError, OSError) as error:
         # messages can carry text from an archive: never let it reach the terminal raw
         raise ValueError(kit.safe(str(error), keep_newlines=True)) from None

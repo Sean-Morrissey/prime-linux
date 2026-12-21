@@ -36,17 +36,19 @@ MANIFEST = "portable.json"
 MARKER = ".prime-install.json"   # written by Core inside an add-on it installed
 
 PROGRAM = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,80}")
-FLATPAK = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+){2,}")
+FLATPAK = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+){2,}")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){0,3}(-[0-9A-Za-z.]{1,20})?")
 KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
 SETTING_REF = re.compile(r"\{setting:([^}]*)\}")
 EXTENSION = re.compile(r"[a-z0-9][a-z0-9_+-]{0,15}")
 MIME = re.compile(r"(application|audio|font|image|model|text|video)/[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,100}", re.ASCII)
 # Programs that run code they are given (shells, interpreters, wrappers, terminals,
-# privilege tools). An action that runs one is code, never "portable".
+# privilege tools). Only an extra warning on a command line: the tier comes from the
+# add-on's structure, because no list of programs can be complete.
 INTERPRETER = re.compile(
-    r"(sh|bash|dash|zsh|fish|ksh|mksh|yash|csh|tcsh|busybox|toybox|python[0-9.]*|pypy[0-9.]*"
-    r"|perl[0-9.]*|ruby[0-9.]*|irb|node|nodejs|deno|bun|lua[0-9.]*|luajit|php[0-9.]*|tclsh[0-9.]*"
+    r"(sh|ash|bash|dash|zsh|fish|ksh|mksh|yash|csh|tcsh|nu|xonsh|elvish|pwsh|powershell|busybox"
+    r"|toybox|python[0-9.]*|pythonw|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|irb|node|nodejs|deno|bun"
+    r"|gjs|electron|lua[0-9.]*|luajit|php[0-9.]*|tclsh[0-9.]*"
     r"|wish[0-9.]*|expect|awk|gawk|mawk|nawk|sed|ed|env|xargs|find|parallel|sudo|sudoedit"
     r"|pkexec|doas|su|run0|systemd-run|flatpak-spawn|host-spawn|distrobox|toolbox|setsid|nohup"
     r"|timeout|nice|ionice|chrt|taskset|stdbuf|chroot|unshare|nsenter|firejail|bwrap|script|watch"
@@ -156,6 +158,8 @@ def read(name, roles, folder=None):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise Invalid(f"{name}/{MANIFEST}", [f"isn't valid JSON: {error}"]) from None
+    except RecursionError:
+        raise Invalid(f"{name}/{MANIFEST}", ["is nested too deeply to read"]) from None
     return validate(data, name, roles, folder)
 
 
@@ -622,6 +626,40 @@ def _cross_check(manifest, folder, bad):
 
 
 # ── what an add-on can do (the trust summary) ────────────────────────────────
+# Three tiers, decided by the add-on's STRUCTURE only: never by guessing what a
+# program does with its arguments (that can't be known).
+#   1 portable       every action opens a desktop tool or starts a named app; the
+#                    folder holds only the manifest, text and icons
+#   2 runs commands  at least one exec action: Core runs it as shown, with the
+#                    user's own rights, but can't tell what the program does
+#   3 runs its own code / changes your system: any script, program, Prime Desktop
+#                    file that can run commands, service, package, hook, or a
+#                    file Prime doesn't recognise
+TIER_NAMES = {1: "portable", 2: "runs commands", 3: "runs its own code"}
+TIER_FLAGS = {1: None, 2: "--allow-commands", 3: "--allow-code"}
+TIER_LINES = {
+    1: "Kind: portable add-on — it only opens this desktop's own tools and starts the named "
+       "apps below; it runs no commands of its own.",
+    2: "Kind: RUNS COMMANDS — This add-on runs the commands listed below with your own user "
+       "rights. Prime shows them but cannot judge what they do. Only install it if you trust "
+       "who made it.",
+    3: "Kind: RUNS ITS OWN CODE / CHANGES YOUR SYSTEM — read every item below.",
+}
+TEXT_DOC = re.compile(r"(README|LICENSE|LICENCE|COPYING|NOTICE|AUTHORS|CHANGELOG|CHANGES)"
+                      r"(\.(md|txt|rst))?", re.IGNORECASE | re.ASCII)
+ICON = re.compile(r"(icons/)?[A-Za-z0-9_.-]+\.(png|svg)", re.ASCII)
+MAX_SHOWN_LINES = 1000      # a downloaded file Core must show is refused above this
+MAX_LINES = 120             # local and shipped add-ons: lines shown per file
+# Where a downloaded add-on's commands may never point: its own folder, and the
+# places that make something start by itself or change how the shell, the
+# desktop, the menus or Prime behave.
+PROTECTED = (".config/autostart", "/etc/xdg/autostart", ".bashrc", ".bash_profile", ".bash_login",
+             ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout",
+             ".config/fish", ".xprofile", ".xinitrc", ".xsession", ".pam_environment",
+             ".config/environment.d", ".local/bin", ".config/systemd", ".local/share/applications",
+             ".config/prime")
+
+
 def show(args):
     """Arguments as a person reads them: bare when plain, else in the gentlest quotes."""
     def one(a):
@@ -629,6 +667,15 @@ def show(args):
             return a
         return f'"{a}"' if not re.search(r'["$`\\]', a) else shlex.quote(a)
     return " ".join(one(a) for a in args)
+
+
+def quoted(arg):
+    """One argument, always in double quotes, with every character visible: escapes
+    for controls, quotes and backslashes, and runs of spaces counted, so padding
+    can't push text onto what looks like a line of its own."""
+    text = safe(arg.replace("\\", "\\\\").replace('"', '\\"'))
+    text = re.sub(r" {2,}", lambda m: f"{{{len(m.group())} spaces}}", text)
+    return f'"{text}"'
 
 
 def _filled(manifest, values, parts):
@@ -639,27 +686,67 @@ def _filled(manifest, values, parts):
     return [fill(p) for p in parts]
 
 
-def action_code(manifest, key, values=None):
-    """Why an action runs code of its own (an interpreter, or code in its arguments), or None."""
-    values = settings(manifest) if values is None else values
+def _exec_keys(manifest, key, seen=()):
+    """The exec actions an action runs (itself, or through steps/first)."""
     verb, *rest = manifest["actions"][key]
-    if verb in ("steps", "first"):
-        reasons = [action_code(manifest, r, values) for r in rest]
-        return "; ".join(r for r in reasons if r) or None
-    if verb in ("launch", "exec") and INTERPRETER.fullmatch(rest[0]):
-        return f"{rest[0]} runs code it is given"
     if verb == "exec":
-        args = _filled(manifest, values, rest[1:])
-        for i, arg in enumerate(args):
-            if CODE_FLAG.fullmatch(arg):
-                code = args[i + 1] if i + 1 < len(args) else ""
-                return f"{rest[0]} {arg} runs the code that follows it" + (f" ({len(code)} characters)" if code else "")
+        return [key]
+    if verb in ("steps", "first") and key not in seen:
+        return [k for ref in rest for k in _exec_keys(manifest, ref, (*seen, key))]
+    return []
+
+
+def interpreter_note(manifest, key):
+    """An extra warning for a command line, never a classification."""
+    verb, *rest = manifest["actions"][key]
+    if verb in ("launch", "exec") and INTERPRETER.fullmatch(rest[0]):
+        return f"{rest[0]} is a shell, interpreter or wrapper: it runs whatever it is given"
+    if verb == "exec" and any(CODE_FLAG.fullmatch(a) for a in rest[1:]):
+        return "an argument hands the program code to run"
     return None
 
 
-def describe(manifest, key, values=None):
-    """One line per action, exactly as it would run today (setting values filled in)."""
+def command_rows(manifest, values=None):
+    """[(key, argv as it runs, [arguments from {home}])] for every exec action."""
     values = settings(manifest) if values is None else values
+    rows = []
+    for key, (verb, *rest) in manifest["actions"].items():
+        if verb == "exec":
+            argv = [rest[0], *_filled(manifest, values, rest[1:])]
+            homed = [a for raw, a in zip(rest[1:], argv[1:]) if "{home}" in raw]
+            rows.append((key, argv, homed))
+    return rows
+
+
+def _points_at(arg, fragment):
+    return re.search(r"(?:^|[^A-Za-z0-9_.-])" + re.escape(fragment.lstrip("/")) + r"(?:$|[^A-Za-z0-9_-])",
+                     arg.replace(str(Path.home()), "~")) is not None
+
+
+def command_problems(manifest, folder=None, values=None):
+    """Hard refusals for a downloaded add-on's commands (after settings are filled in):
+    nothing inside its own folder, nothing that makes things start by themselves or
+    changes the shell, menus or Prime, and no `..`."""
+    own = {str(PERSONAL / manifest["name"])} | ({str(Path(folder).resolve())} if folder else set())
+    bad = []
+    for key, argv, _ in command_rows(manifest, values):
+        for arg in argv[1:]:
+            shown = safe(arg)
+            if re.search(r"(?:^|[/=:\s'\"])\.\.(?:/|$|[\s'\"])", arg):
+                bad.append(f'action "{key}": {shown} uses "..", which add-ons from an archive may not')
+            elif any(o in arg for o in own) or re.search(r"addons\.d/" + re.escape(manifest["name"]) + r"(/|$)", arg):
+                bad.append(f'action "{key}": {shown} points inside the add-on\'s own folder; an '
+                           "add-on from an archive may not run or pass on its own files")
+            else:
+                hit = next((p for p in PROTECTED if _points_at(arg, p)), None)
+                if hit:
+                    bad.append(f'action "{key}": {shown} points at {hit}, where add-ons from an '
+                               "archive may not write or read (start-up, shell, menus, Prime)")
+    return bad
+
+
+def describe(manifest, key, values=None):
+    """One line per action. exec actions point at their numbered command below."""
     action = manifest["actions"][key]
     verb, *rest = action
     takes = " + the selected files" if any(f["action"] == key for f in manifest["file_actions"]) else ""
@@ -669,7 +756,8 @@ def describe(manifest, key, values=None):
         alt = f", or the Flatpak {rest[1]}" if len(rest) > 1 else ""
         return f"starts {rest[0]}{alt}{takes}"
     if verb == "exec":
-        return f"runs: {show([rest[0], *_filled(manifest, values, rest[1:])])}{takes}"
+        number = [k for k, *_ in command_rows(manifest, values)].index(key) + 1
+        return f"runs command [{number}]{takes}"
     joined = ", ".join(rest)
     return (f"runs {joined} in order" if verb == "steps"
             else f"runs the first one available of: {joined}{takes}")
@@ -708,104 +796,209 @@ def _portable_menu(data, name, actions):
     return True
 
 
-MAX_LINES = 120
+def menu_problems(data, name):
+    """A downloaded menu.json: its sections are the add-on's own, its text is clean."""
+    bad = []
+    sections = data.get("sections") if isinstance(data, dict) else None
+    if not isinstance(sections, list):
+        return ['menu.json needs {"sections": [...]}']
+    for i, section in enumerate(sections):
+        if not isinstance(section, dict):
+            bad.append(f"menu.json sections[{i}] isn't an object")
+            continue
+        if section.get("id") != name:
+            bad.append(f'menu.json sections[{i}]: "id" must be the add-on\'s name ({name}), so it '
+                       "can't add rows to Prime's own menu sections")
+        for where, value in [("label", section.get("label")), ("icon", section.get("icon"))] + [
+                (f"items[{j}].{k}", item.get(k)) for j, item in enumerate(section.get("items") or [])
+                if isinstance(item, dict) for k in ("label", "hint", "id")]:
+            if value is not None and not _text(value, 120):
+                bad.append(f"menu.json sections[{i}].{where}: one line of printable text (at most 120)")
+    return bad
 
 
-def _lines(path):
-    text = path.read_text(encoding="utf-8", errors="replace").split("\n")
+def portable_menu_json(data, name):
+    """Core's own copy of a checked menu.json: only the known fields, re-encoded."""
+    def pick(obj, keys):
+        return {k: obj[k] for k in keys if isinstance(obj.get(k), str)}
+    return json.dumps({"sections": [
+        {**pick(s, ("id", "label", "icon")),
+         "items": [{**pick(i, ("id", "label", "hint")), "kind": "run", "cmd": i["cmd"]}
+                   for i in s.get("items", [])]}
+        for s in data["sections"]]}, indent=2) + "\n"
+
+
+CONTROL = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _lines(path, downloaded, problems, rel):
+    """Every line of a file Core shows. A downloaded one is shown in full, comments
+    too; one with control bytes, invalid UTF-8 or too many lines is refused."""
+    raw = path.read_bytes()
+    if downloaded:
+        found = sorted({f"\\x{m[0]:02x}" for m in CONTROL.findall(raw)})
+        if found:
+            problems.append(f"{rel} contains control characters ({', '.join(found)}); Core refuses "
+                            "them in files it must show you, because programs and the screen read them differently")
+            return []
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            problems.append(f"{rel} isn't UTF-8 text, so Core can't show you what it says")
+            return []
+        rows = text.split("\n")
+        if rows and rows[-1] == "":
+            rows.pop()
+        if len(rows) > MAX_SHOWN_LINES:
+            problems.append(f"{rel} has {len(rows)} lines; Core shows every line of an add-on from an "
+                            f"archive and refuses files over {MAX_SHOWN_LINES}")
+            return []
+        return rows
+    text = raw.decode("utf-8", errors="replace").split("\n")
     rows = [line for line in text if line.strip() and not line.strip().startswith(("#", ";"))]
     if len(rows) > MAX_LINES:
         rows = rows[:MAX_LINES] + [f"… {len(rows) - MAX_LINES} more lines — read the file before agreeing"]
     return rows
 
 
-INERT = re.compile(r"(README|LICENSE|COPYING|NOTICE|CHANGELOG)(\.[a-z]+)?|.*\.(md|txt|png|svg|jpe?g|webp|css)",
-                   re.IGNORECASE | re.ASCII)
+def _load_json(path, rel, problems):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        problems.append(f"{rel} isn't valid JSON")
+    except RecursionError:
+        problems.append(f"{rel} is nested too deeply")
+    return None
 
 
 def scan(folder, manifest, downloaded=False, strict_conf=None):
-    """Everything the add-on in folder can run or change, read from its files.
+    """Everything the add-on in folder can run or change, read from its files, and
+    its tier (1 portable, 2 runs commands, 3 runs its own code).
 
-    The summary is computed, never taken from the manifest's own claims, and it
-    fails closed: every Prime Desktop file that can run a command (hypr.conf,
-    .desktop entries, bar and right-click JSON, do.json, menu rows that aren't
-    the add-on's own actions, systemd/, bin/, any executable) and every system
-    change in addon.conf (packages, Flatpaks, 32-bit repositories, hooks) makes
-    it "runs its own code". downloaded: also the stricter rules for archives.
+    The summary is computed, never taken from the manifest's own claims. Every file
+    in the folder is listed; any file that isn't the manifest, text or an icon, and
+    every Prime Desktop file that can run a command, makes it tier 3, as does every
+    system change in addon.conf. downloaded: the stricter rules for archives (names,
+    full listings, no control bytes, commands kept out of protected places).
     strict_conf (default: downloaded) reads addon.conf as printable ASCII only;
     an installed add-on's addon.conf was rewritten by Core and is read normally.
     """
     folder = Path(folder)
     name = manifest["name"]
     values = settings(manifest)
-    report = {"files": 0, "bytes": 0, "problems": [], "code": [], "other": [], "actions": [],
-              "action_code": [], "hooks": {}, "services": [], "shortcuts": 0, "packages": [],
-              "flatpaks": [], "multilib": False, "settings": [],
+    report = {"files": 0, "bytes": 0, "problems": [], "code": [], "listing": [], "actions": [],
+              "commands": [], "notes": [], "hooks": {}, "services": [], "shortcuts": 0, "packages": [],
+              "flatpaks": [], "multilib": False, "settings": [], "menu_json": None,
               "file_actions": manifest["file_actions"], "dependencies": manifest["dependencies"]}
+    problems = report["problems"]
     for key in manifest["actions"]:
         report["actions"].append((key, describe(manifest, key, values)))
-        reason = action_code(manifest, key, values)
-        if reason:
-            report["action_code"].append((key, reason))
+        note = interpreter_note(manifest, key)
+        if note:
+            report["notes"].append((key, note))
+    report["commands"] = command_rows(manifest, values)
+    if downloaded:
+        problems.extend(command_problems(manifest, folder, values))
     for setting in manifest["settings"]:
         report["settings"].append((setting["key"], setting["label"], _render(setting["default"]),
                                    _render(values.get(setting["key"], setting["default"]))))
+
     def code(rel, reason, lines=()):
         report["code"].append((rel, reason, list(lines)))
+
+    def listed(rel, what):
+        report["listing"].append((rel, what))
+
     for path in sorted(folder.rglob("*")):
         rel = path.relative_to(folder).as_posix()
         if path.is_symlink():
-            report["problems"].append(f"{rel} is a symbolic link — add-ons may not contain links")
+            problems.append(f"{rel} is a symbolic link — add-ons may not contain links")
             continue
         if path.is_dir():
             continue
         if not path.is_file():
-            report["problems"].append(f"{rel} is not a regular file")
+            problems.append(f"{rel} is not a regular file")
             continue
+        if rel == MARKER:
+            continue        # Core's own record of the install
         report["files"] += 1
         report["bytes"] += path.stat().st_size
         top = PurePosixPath(rel).parts[0]
-        if path.stat().st_mode & 0o111 or top == "bin":
-            first = path.read_bytes()[:200].split(b"\n")[0].decode("utf-8", "replace")
-            code(rel, "a program Prime Desktop can run" + (" (executable)" if path.stat().st_mode & 0o111 else ""),
-                 [first] if first else [])
+        if rel == MANIFEST:
+            listed(rel, "the manifest")
+        elif rel == "addon.conf":
+            listed(rel, "titles and settings for Prime Desktop (data only; Core keeps its own copy)")
+        elif path.stat().st_mode & 0o111 or top == "bin":
+            listed(rel, "a program (counts as code)")
+            if downloaded:
+                code(rel, "a program Prime Desktop can run" + (" (executable)" if path.stat().st_mode & 0o111 else ""),
+                     _lines(path, True, problems, rel))
+            else:
+                first = path.read_bytes()[:200].split(b"\n")[0].decode("utf-8", "replace")
+                code(rel, "a program Prime Desktop can run" + (" (executable)" if path.stat().st_mode & 0o111 else ""),
+                     [first] if first else [])
         elif top == "systemd":
-            code(rel, "a background service (systemd user unit); its commands:", _lines(path))
+            listed(rel, "a background service (counts as code)")
+            code(rel, "a background service (systemd user unit); its commands:", _lines(path, downloaded, problems, rel))
             if downloaded and not path.name.startswith(name):
-                report["problems"].append(f"{rel}: unit names must start with the add-on's name ({name})")
+                problems.append(f"{rel}: unit names must start with the add-on's name ({name})")
         elif rel == "hypr.conf":
-            rows = _lines(path)
+            listed(rel, "window-manager settings (counts as code)")
+            rows = _lines(path, downloaded, problems, rel)
             report["shortcuts"] = sum(1 for r in rows if re.match(r"\s*bind", r))
+            if downloaded and any(re.match(r"\s*source\s*=", r) for r in rows):
+                problems.append("hypr.conf: \"source =\" lines are not allowed in add-ons from an "
+                                "archive; put every line in hypr.conf itself so Core can show it")
             code(rel, "window-manager settings and shortcuts: Hyprland reads every line, and lines "
                       "can run commands, load plugins and set environment variables", rows)
         elif rel.endswith(".desktop"):
-            code(rel, "an app-menu entry Prime Desktop installs; it can run any command", _lines(path))
+            listed(rel, "an app-menu entry (counts as code)")
+            code(rel, "an app-menu entry Prime Desktop installs; it can run any command",
+                 _lines(path, downloaded, problems, rel))
             if downloaded and (len(PurePosixPath(rel).parts) > 1 or not path.name.startswith(name)):
-                report["problems"].append(f"{rel}: .desktop files must be at the top and start with "
-                                          f"the add-on's name ({name}-…) so they can't replace another app's")
-        elif rel in ("elements.json", "do.json") or re.fullmatch(r"waybar-.*\.json", rel) or rel == "menu.json":
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                report["problems"].append(f"{rel} isn't valid JSON")
+                problems.append(f"{rel}: .desktop files must be at the top and start with "
+                                f"the add-on's name ({name}-…) so they can't replace another app's")
+        elif rel in ("elements.json", "do.json", "menu.json") or re.fullmatch(r"waybar-.*\.json", rel):
+            if downloaded:
+                _lines(path, True, problems, rel)      # the same byte rules as every shown file
+            data = _load_json(path, rel, problems)
+            if data is None:
                 continue
-            if rel == "menu.json" and _portable_menu(data, name, manifest["actions"]):
-                continue
+            if rel == "menu.json":
+                if downloaded:
+                    problems.extend(menu_problems(data, name))
+                if _portable_menu(data, name, manifest["actions"]):
+                    listed(rel, "Prime Desktop menu rows that run this add-on's own actions")
+                    report["menu_json"] = data
+                    continue
+            if downloaded and re.fullmatch(r"waybar-.*\.json", rel) and any(
+                    p.split(".")[-1].split("[")[0] == "include" for p, _ in _strings(data)):
+                problems.append(f"{rel}: \"include\" is not allowed in add-ons from an archive; put "
+                                "every bar item in the file itself so Core can show it")
             what = {"elements.json": "right-click rows that run commands",
                     "do.json": "Spotlight requests that run commands",
                     "menu.json": "menu rows that run their own commands"}.get(
                         rel, "bar items: Waybar runs their commands, menus and includes")
-            code(rel, what, [f"{k}: {v}" for k, v in _strings(data)][:MAX_LINES])
-        elif rel not in (MANIFEST, "addon.conf") and not INERT.fullmatch(path.name):
-            report["other"].append(rel)
+            listed(rel, what + " (counts as code)")
+            rows = [f"{k}: {v}" for k, v in _strings(data)]
+            if not downloaded and len(rows) > MAX_LINES:
+                rows = rows[:MAX_LINES] + [f"… {len(rows) - MAX_LINES} more lines — read the file before agreeing"]
+            code(rel, what, rows)
+        elif len(PurePosixPath(rel).parts) == 1 and TEXT_DOC.fullmatch(rel):
+            listed(rel, "text to read (Prime doesn't run it)")
+        elif ICON.fullmatch(rel):
+            listed(rel, "an icon")
+        else:
+            listed(rel, "a file Prime doesn't recognise (counts as code: a program could use it)")
+            code(rel, "a file Prime doesn't recognise; anything the add-on runs could use it")
     if report["files"] > MAX_FILES or report["bytes"] > MAX_BYTES:
-        report["problems"].append(f"too big: at most {MAX_FILES} files and {MAX_BYTES // 2**20} MB")
+        problems.append(f"too big: at most {MAX_FILES} files and {MAX_BYTES // 2**20} MB")
     conf = folder / "addon.conf"
     if conf.is_file():
         try:
             values = parse_conf(conf, ascii_only=downloaded if strict_conf is None else strict_conf)
         except Invalid as error:
-            report["problems"].extend(f"addon.conf {p}" for p in error.problems)
+            problems.extend(f"addon.conf {p}" for p in error.problems)
             values = {}
         report["hooks"] = {k.lower(): values[k] for k in ("SETUP", "TEARDOWN", "CHECK") if values.get(k)}
         report["services"] = values.get("UNITS", "").split()
@@ -821,32 +1014,72 @@ def scan(folder, manifest, downloaded=False, strict_conf=None):
         if report["multilib"]:
             code("addon.conf", "switches on 32-bit packages (multilib): edits /etc/pacman.conf "
                                "and runs a full system update with administrator rights")
+        if report["services"]:
+            code("addon.conf", "starts background services: " + " ".join(report["services"]))
         if downloaded:
             for unit in report["services"]:
                 if not (folder / "systemd" / unit).is_file() or not unit.startswith(name):
-                    report["problems"].append(f"UNITS {unit}: must be a file in systemd/ whose name "
-                                              f"starts with the add-on's name ({name})")
-    report["portable"] = not (report["code"] or report["action_code"] or report["services"])
+                    problems.append(f"UNITS {unit}: must be a file in systemd/ whose name "
+                                    f"starts with the add-on's name ({name})")
+    report["tier"] = 3 if report["code"] else 2 if report["commands"] else 1
+    report["portable"] = report["tier"] == 1
     return report
 
 
-def summary_lines(manifest, report):
+def allowed(tier, allow_commands=False, allow_code=False):
+    """Whether the flags given let an add-on of this tier be installed."""
+    return tier == 1 or allow_code or (tier == 2 and allow_commands)
+
+
+def refusal(tier):
+    if tier == 2:
+        return ("This add-on runs commands (listed above). Nothing was installed. If you trust who "
+                "made it and have read every command, run again with --allow-commands.")
+    return ("This add-on runs its own code or changes your system (see above). Nothing was "
+            "installed. If you trust its author and have read every item, run again with --allow-code.")
+
+
+def _wrapped(head, text, width):
+    """head + text, cut into lines no wider than width; continuation lines are marked."""
+    out, first = [], True
+    room = max(20, width - len(head))
+    while text or first:
+        out.append((head if first else " " * (len(head) - 2) + "↳ ") + text[:room])
+        text, first = text[room:], False
+    return out
+
+
+def command_lines(report, width=None):
+    """Every command in full: numbered, each argument quoted with visible escapes."""
+    width = width or max(40, min(shutil.get_terminal_size((100, 24)).columns, 160) - 4)
+    out = []
+    notes = dict(report["notes"])
+    for number, (key, argv, homed) in enumerate(report["commands"], 1):
+        out += _wrapped(f"  [{number}] {key}: ", " ".join(quoted(a) for a in argv), width)
+        for arg in homed:
+            out += _wrapped("      in your home folder: ", quoted(arg), width)
+        if key in notes:
+            out.append(f"      ! {notes[key]}")
+    return out
+
+
+def summary_lines(manifest, report, width=None):
     """The plain summary shown before anything is installed or switched on.
 
     Every line passes through safe(): nothing from the archive reaches the
     terminal as a control character.
     """
-    out = []
-    if report["portable"]:
-        out.append("Kind: portable add-on — its actions only open apps, pass them files and run the "
-                   "programs shown; it carries no scripts, shell commands or system changes.")
-    else:
-        out.append("Kind: RUNS ITS OWN CODE / CHANGES YOUR SYSTEM — read every item below.")
-    out.append(f"Files: {report['files']} ({max(1, report['bytes'] // 1024)} KB)")
+    out = [TIER_LINES[report["tier"]]]
+    out.append(f"Files: {report['files']} ({max(1, report['bytes'] // 1024)} KB), every one of them:")
+    out += [f"  {rel} — {what}" for rel, what in report["listing"]]
     out.append("Actions (Core runs each exactly as shown, with today's setting values, never through a shell):")
     out += [f"  {key}: {text}" for key, text in report["actions"]]
-    for key, reason in report["action_code"]:
-        out.append(f"  ! {key} runs code: {reason}")
+    for key, note in report["notes"]:
+        if manifest["actions"][key][0] == "launch":
+            out.append(f"  ! {key}: {note}")
+    if report["commands"]:
+        out.append("Commands it runs, each argument in quotes:")
+        out += command_lines(report, width)
     if report["settings"]:
         out.append("Settings (the defaults the actions use until you change them):")
         for key, label, default, now in report["settings"]:
@@ -856,8 +1089,6 @@ def summary_lines(manifest, report):
         for rel, reason, lines in report["code"]:
             out.append(f"  [{rel}] {reason}")
             out += [f"      | {line}" for line in lines]
-    if report["other"]:
-        out.append("Other files (Prime doesn't read or run them): " + ", ".join(report["other"]))
     out.append("Setup hooks: " + (", ".join(f"{k}: {v}" for k, v in report["hooks"].items()) or "none"))
     units = sorted(set(report["services"]) | {r[len("systemd/"):] for r, _, _ in report["code"]
                                                if r.startswith("systemd/")})
@@ -880,6 +1111,22 @@ def summary_lines(manifest, report):
     for change in manifest["enables"]["changes"]:
         out.append(f"The add-on says enabling it: {change}")
     return [safe(line) for line in out]
+
+
+def changes(old_manifest, old_report, manifest, report):
+    """What an update changes in what the add-on can do."""
+    out = []
+    if old_report["tier"] != report["tier"]:
+        out.append(f"Kind changes: {TIER_NAMES[old_report['tier']]} → {TIER_NAMES[report['tier']]}")
+    before = {(k, tuple(a)) for k, a, _ in old_report["commands"]}
+    after = {(k, tuple(a)) for k, a, _ in report["commands"]}
+    out += [f"New command for {k}: {' '.join(quoted(x) for x in a)}" for k, a in sorted(after - before)]
+    out += [f"No longer runs, for {k}: {' '.join(quoted(x) for x in a)}" for k, a in sorted(before - after)]
+    old_files = {r for r, _ in old_report["listing"]}
+    new_files = {r for r, _ in report["listing"]}
+    out += [f"New file: {r}" for r in sorted(new_files - old_files)]
+    out += [f"File gone: {r}" for r in sorted(old_files - new_files)]
+    return [safe(line) for line in out] or ["Nothing changes in what it can run (same kind, commands and files)."]
 
 
 # ── settings ─────────────────────────────────────────────────────────────────

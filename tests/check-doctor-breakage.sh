@@ -70,6 +70,11 @@ ck "nothing showing: says so, changes nothing" "doc | grep -q 'Minimised windows
 
 echo "== a bar item pointing at something that isn't there"
 ck "a clean bar passes"                        "doc | grep -q 'Everything in the top bar can still run'"
+mkdir -p "$HOME/.config/hypr"
+printf '{"custom/keyboard":{"exec":"echo --on file:~/.config/hypr/keyboard.conf"}}\n' > "$XDG_RUNTIME_DIR/prime-bar/top.json"
+ck "a missing watched file is reported"        "doc | grep -q 'point at something that isn.t there'"
+touch "$HOME/.config/hypr/keyboard.conf"
+ck "a keyboard watch resolves the home folder" "doc | grep -q 'Everything in the top bar can still run'"
 printf '{"custom/x":{"exec":"/does/not/exist/script.sh"}}\n' > "$XDG_RUNTIME_DIR/prime-bar/top.json"
 ck "a missing script is caught"                "doc | grep -q 'point at something that isn.t there'"
 ck "…and it is a problem, not a remark"        "doc | grep -q 'Needs you'"

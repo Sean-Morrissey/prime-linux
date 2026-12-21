@@ -6,6 +6,7 @@ Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE
 ## v2026.12.3-rc.5 — 2026-12-21
 
 - Timetable reminders, automatic backups, night light and quiet hours can be switched back on after an upgrade or a change in Settings. Turning them off keeps their timer files available.
+- Check and fix now finds the keyboard layout file in your home folder when checking the top bar.
 
 ## v2026.12.3-rc.4 — 2026-12-21
 

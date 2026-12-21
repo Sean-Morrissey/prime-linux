@@ -241,7 +241,9 @@ keys = ("exec", "exec-if", "on-click", "on-click-right", "on-click-middle", "pat
 ACTIONS = {"activate", "deactivate", "close"}
 bad = []
 # any ~/… or /… that looks like a file, including one buried in `bash -c '…'`
-PATH_RE = re.compile(r'(?<![\w:])(?:~|/)[\w./@+-]*/[\w./@+-]+')
+# Include the tilde after prime-bar-watch's file: prefix so expanduser
+# checks the same path as the watcher.
+PATH_RE = re.compile(r'(?<![\w:])(?:file:)?((?:~|/)[\w./@+-]*/[\w./@+-]+)')
 
 def check(mod, key, cmd):
     if not isinstance(cmd, str) or not cmd.strip():

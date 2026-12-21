@@ -5,7 +5,9 @@
 # (nothing in it needs more), and Back / Skip / Continue lie wholly inside it.
 # Then the keyboard, with real key presses: Tab reaches every control on the step
 # and the Continue button, with the focus ring showing; Enter in the name field
-# continues; Escape doesn't throw the setup away. Runs in Xvfb with a throwaway
+# continues; Escape goes back one step (a popover open: closes just that), does
+# nothing on the first and last steps, and never closes Welcome or marks the setup
+# skipped. Runs in Xvfb with a throwaway
 # HOME; nothing is applied (the settings calls are stand-ins).
 #
 #   tests/check-welcome-narrow.sh            PRIME_WELCOME=path  checks another copy
@@ -20,6 +22,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -m700 "$T/run"
 cat > "$T/check.py" <<'PY'
 import os, runpy, shutil, subprocess, sys, time, traceback
+from pathlib import Path
 import faulthandler; faulthandler.dump_traceback_later(70, exit=True)   # a hang says where it is
 from unittest.mock import Mock, patch
 import gi
@@ -170,17 +173,60 @@ def exercise(app, argv):
             check(f"{where} Tab reaches every control and Continue", not missing, f"(missing {missing})")
             check(f"{where} the focus ring shows", ring and seen)
             check(f"{where} each focused control is scrolled into view", not hidden, f"({hidden})")
+    marker = Path(g["MARKER"])
+    untouched = lambda: win.get_visible() and win in app.get_windows() and not marker.exists()
     show(win, "welcome")
+    win.name_row.set_text("Sam")
     win.name_row.grab_focus()
     settle(.2)
+    press(win, "Escape")
+    settle(.3)
+    check("Escape on the first step does nothing: same step, still open, setup not marked skipped",
+          win.stack.get_visible_child_name() == "welcome" and untouched())
     press(win, "Return")
     settle(.5)                              # a button pressed by Enter clicks a moment later
     check("Enter in the name field continues", win.stack.get_visible_child_name() == win.pages[1],
           win.stack.get_visible_child_name())
+    # choices on the way, then Escape all the way back: one step each, nothing lost or closed
+    swatch = next(w for w in walk(win.stack.get_child_by_name("look"))
+                  if isinstance(w, Gtk.ToggleButton) and w.has_css_class("swatch-34d399"))
+    swatch.set_active(True)
+    win.go(1)
+    win.use_checks["coding"].set_active(True)
+    win.go(1)
+    win.upd["ask"].set_active(True)
+    while win.stack.get_visible_child_name() != "autonomy":
+        win.go(1)
+    win.auto_rows["suggest"].set_active(True)
+    settle(.2)
+    # a popover is open: Escape closes it first and doesn't go back as well
+    pop = Gtk.Popover(child=Gtk.Label(label="a popover"))
+    pop.set_parent(win.next)
+    pop.popup()
+    settle(.4)
+    was_open = pop.get_visible()
     press(win, "Escape")
-    settle(.5)
-    check("Escape keeps Welcome open, on the same step", win.get_visible() and
-          win.stack.get_visible_child_name() == win.pages[1])
+    settle(.4)
+    check("with a popover open, Escape closes only the popover", was_open and not pop.get_visible()
+          and win.stack.get_visible_child_name() == "autonomy" and untouched(),
+          f"(popover was open {was_open}, now {pop.get_visible()}, step {win.stack.get_visible_child_name()})")
+    pop.unparent()
+    steps = []
+    for _ in range(len(win.pages) + 1):
+        before = win.pages.index(win.stack.get_visible_child_name())
+        press(win, "Escape")
+        settle(.2)
+        steps.append((before, win.pages.index(win.stack.get_visible_child_name()), untouched()))
+    check("Escape goes back one step at a time to the first and never closes or marks setup skipped",
+          all(b - a == (1 if b else 0) and ok for b, a, ok in steps) and steps[-1][1] == 0, steps)
+    check("going back with Escape keeps every choice", win.name_row.get_text() == "Sam" and swatch.get_active()
+          and win.a["accent"] == "34d399" and win.use_checks["coding"].get_active() and win.upd["ask"].get_active()
+          and win.auto_rows["suggest"].get_active() and win.a["autonomy"] == "suggest")
+    show(win, "done")
+    press(win, "Escape")
+    settle(.3)
+    check("on the last step, with no Back, Escape does nothing", not win.back.get_visible()
+          and win.stack.get_visible_child_name() == "done" and untouched())
     print(f"scale {scale}x: {passes[0]} passed, {len(fails)} failed")
     win.destroy()
 

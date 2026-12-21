@@ -492,6 +492,12 @@ def gui(screenshots=None):
             self.set_content(self.toast)
             self.set_accent(self.a["accent"])
             self.connect("close-request", self.on_close)
+            # Escape is Back: one step, only where Back is offered; it never closes Welcome.
+            # Popovers and menus are surfaces of their own and take their Escape first.
+            esc = Gtk.ShortcutController()
+            esc.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("Escape"),
+                                          action=Gtk.CallbackAction.new(self.on_escape)))
+            self.add_controller(esc)
             self.breakpoints = {}
             for name, width in BREAKPOINTS:
                 bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {width}sp"))
@@ -499,6 +505,11 @@ def gui(screenshots=None):
                 self.breakpoints[name] = bp
             self.connect("notify::current-breakpoint", self.on_breakpoint)
             self.update_nav()
+
+        def on_escape(self, *_):
+            if self.back.get_visible() and self.back.is_sensitive():
+                self.go(-1)
+            return True
 
         def on_breakpoint(self, *_):
             """Narrow: the step count goes to the top, Skip says less, the margins shrink.

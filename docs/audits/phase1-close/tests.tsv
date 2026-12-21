@@ -49,7 +49,7 @@ rc5-supplement	tests/check-cli-metadata.sh	6
 rc5-supplement	tests/check-bar-workspaces.sh	14
 rc5-supplement	tests/check-gpu-detect.sh	8
 rc5-supplement	tests/check-doctor-hypr-errors.sh	9
-rc5-supplement	tests/check-window.sh	19
+rc5-supplement	tests/check-window.sh	29
 rc5-supplement	tests/check-help.sh	5
 rc5-supplement	tests/check-portable.sh	8
 rc5-supplement	tests/check-checkup.sh	12

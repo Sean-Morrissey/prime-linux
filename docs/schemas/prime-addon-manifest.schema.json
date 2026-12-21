@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prime-linux.invalid/schemas/prime-addon-manifest.schema.json",
+  "title": "Prime add-on manifest (portable.json, format 2)",
+  "description": "What a Prime add-on is, what it can run and what enabling it does. prime-core validate enforces these rules and a few more that a schema can't express (actions that refer to other actions, settings used in arguments, agreement with addon.conf). See docs/ADDON-DEVELOPMENT.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name",
+    "title",
+    "description",
+    "addon_version",
+    "core_api",
+    "actions"
+  ],
+  "properties": {
+    "version": {
+      "const": 2,
+      "description": "Manifest format. 1 is the older actions-only format."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$",
+      "description": "Same as the add-on's folder name."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "addon_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,5})(\\.(0|[1-9][0-9]{0,5})){0,3}(-[0-9A-Za-z.]{1,20})?$",
+      "description": "The add-on's own version, e.g. 1.0.0."
+    },
+    "core_api": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The Prime Core API it was written for. Core refuses a newer API than its own."
+    },
+    "min_core": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,5})(\\.(0|[1-9][0-9]{0,5})){0,3}(-[0-9A-Za-z.]{1,20})?$",
+      "description": "Oldest Prime Core release it works with."
+    },
+    "kind": {
+      "enum": [
+        "addon",
+        "pack"
+      ]
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "homepage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "actions": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 50,
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/action"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "app"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$",
+            "description": "Portable app name; Core translates it to the distribution's package."
+          },
+          "optional": {
+            "type": "boolean",
+            "default": false
+          },
+          "flatpak": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+){2,}$"
+          },
+          "command": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,80}$",
+            "description": "Program that shows it is installed (default: app)."
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        }
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suggest_when"
+      ],
+      "properties": {
+        "suggest_when": {
+          "type": "string",
+          "pattern": "^\\S+( \\S+)*$",
+          "description": "Detection tests from docs/PACKS.md; | is or, a space is and."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "menu": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "label"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        }
+      }
+    },
+    "file_actions": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "label"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "extensions"
+            ]
+          },
+          {
+            "required": [
+              "mime_types"
+            ]
+          }
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_+-]{0,15}$"
+            }
+          },
+          "mime_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.+-]*/[a-zA-Z0-9][a-zA-Z0-9.+-]*$"
+            }
+          },
+          "selection": {
+            "enum": [
+              "single",
+              "multiple"
+            ],
+            "default": "multiple"
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/setting"
+      }
+    },
+    "enables": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hooks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "setup": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "teardown": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "check": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          }
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.@-]+\\.(service|timer|path|socket)$"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "action": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+      },
+      "oneOf": [
+        {
+          "prefixItems": [
+            {
+              "const": "open"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "maxItems": 2,
+          "description": "[\"open\", ROLE]: the desktop's own tool for a role (files, terminal, display, music, notes\u2026)."
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "launch"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+){2,}$"
+            }
+          ],
+          "maxItems": 3,
+          "description": "[\"launch\", program, optional Flathub id]."
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "exec"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,80}$"
+            }
+          ],
+          "description": "[\"exec\", program, arg, \u2026]: arguments are passed literally; {setting:KEY} and {home} are filled in."
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "steps"
+            }
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+          },
+          "maxItems": 11,
+          "description": "[\"steps\", action, \u2026]: run other actions in order."
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "first"
+            }
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+          },
+          "maxItems": 11,
+          "description": "[\"first\", action, \u2026]: run the first one whose program is installed."
+        }
+      ]
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "type",
+        "default"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,40}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "help": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "type": {
+          "enum": [
+            "bool",
+            "choice",
+            "number",
+            "text"
+          ]
+        },
+        "default": {},
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bool"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "number"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "choices"
+            ],
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

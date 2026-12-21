@@ -20,7 +20,11 @@ reg=""; for r in /usr/lib/at-spi2-registryd /usr/libexec/at-spi2-registryd /usr/
     [ -x "$r" ] && { reg=$r; break; }; done
 [ -n "$bus" ] && [ -n "$reg" ] || { echo "needs at-spi2-core (bus launcher and registry)"; exit 1; }
 tmp=$(mktemp -d)
-cleanup() { [ -f "$tmp/orca.pid" ] && kill "$(cat "$tmp/orca.pid")" 2>/dev/null; rm -rf "$tmp"; }
+cleanup() {
+    if [ -f "$tmp/orca.pid" ]; then kill "$(cat "$tmp/orca.pid")" 2>/dev/null || true; fi
+    # The private bus can exit a little before GVfs releases its mount.
+    rm -rf --one-file-system "$tmp" 2>/dev/null || { sleep 1; rm -rf --one-file-system "$tmp"; }
+}
 trap cleanup EXIT
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"

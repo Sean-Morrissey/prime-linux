@@ -10,7 +10,11 @@ gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
 [ -x "$gen" ] || gen=/lib/systemd/user-generators/systemd-xdg-autostart-generator
 [ -x "$gen" ] || { echo "SKIP: systemd's xdg-autostart generator is not installed"; exit 0; }
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# The private bus can exit a little before GVfs releases its mount.
+cleanup() {
+    rm -rf --one-file-system "$tmp" 2>/dev/null || { sleep 1; rm -rf --one-file-system "$tmp"; }
+}
+trap cleanup EXIT
 mkdir -p "$tmp"/{run,share/applications,cfg,xdg,bin,sys} && chmod 700 "$tmp/run"
 # The computer's icons, file types and schemas, but none of its apps: the only apps
 # this test can see are the made-up ones below.

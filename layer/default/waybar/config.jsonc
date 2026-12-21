@@ -68,7 +68,9 @@
   "custom/toggles": {
     "exec": "~/.local/share/prime-linux/layer/bin/prime-toggle status",
     "return-type": "json",
-    "interval": 5,
+    // redrawn when signalled (prime-toggle, prime-settings' night light, keep awake
+    // stopping); 60 s only catches hyprsunset quitting by itself
+    "interval": 60,
     "signal": 10,
     "tooltip": true,
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-quick-settings",

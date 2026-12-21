@@ -24,7 +24,18 @@ IDLE_CONF="$BIN/../default/hypr/hypridle.conf"
 AWAKE_UNIT=prime-keep-awake.service
 
 note()   { notify-send -a Prime -t 2500 -h string:x-canonical-private-synchronous:prime-toggle "$1" "${2:-}" >/dev/null 2>&1 || true; }
+# The bar's Quick Settings item doesn't poll: everything that changes what
+# `status` reports signals it (signal 10). A 60 s safety interval in the bar
+# covers hyprsunset quitting by itself, which nothing here can see.
 bar()    { pkill -RTMIN+10 -x waybar 2>/dev/null || true; }
+settled() {   # settled <name> on|off [tenths]: wait until it really is, so the bar reads it right
+    local i
+    for ((i = 0; i < ${3:-10}; i++)); do
+        if is_on "$1"; then [ "$2" = on ] && return 0; else [ "$2" = off ] && return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
 detach() { setsid -f "$@" >/dev/null 2>&1 </dev/null; }
 
 is_on() {
@@ -44,6 +55,7 @@ set_state() {   # set_state <name> on|off
                 "$BIN/prime-settings" run change_setting "{\"setting\":\"night_light\",\"value\":\"$NL_TEMP\"}" >/dev/null 2>&1 || true
             fi
             is_on nightlight || detach hyprsunset -t "$NL_TEMP"
+            settled nightlight on || true
             printf '%s\n' "$NL_TEMP" > "$NL_FILE"
             note "Night light on" "Warmer colours — easier on the eyes at night" ;;
         nightlight:off)
@@ -51,6 +63,7 @@ set_state() {   # set_state <name> on|off
                 "$BIN/prime-settings" run change_setting '{"setting":"night_light","value":"off"}' >/dev/null 2>&1 || true
             fi
             pkill -x hyprsunset 2>/dev/null || true
+            settled nightlight off || true
             rm -f "$NL_FILE"
             note "Night light off" ;;
         dnd:on)
@@ -63,8 +76,10 @@ set_state() {   # set_state <name> on|off
         idle:on)
             # An idle inhibitor, not stopping hypridle: the idle timers pause, but closing
             # the lid or choosing Sleep still locks the screen first. Ends with the session.
+            # however it stops (here, the session, anything else), it tells the bar
             is_on idle || systemd-run --user --quiet --collect --unit="$AWAKE_UNIT" \
                 -p PartOf=graphical-session.target -p Description="Prime: keep awake" \
+                -p ExecStopPost="-$(command -v pkill || echo /usr/bin/pkill) -RTMIN+10 -x waybar" \
                 systemd-inhibit --what=idle --who=Prime --why="Keep awake is on" --mode=block \
                 sleep infinity >/dev/null 2>&1
             is_on idle || { note "Keep awake didn't switch on"; bar; exit 1; }
@@ -106,7 +121,13 @@ case "${1:-}" in
             *"Keep awake")     flip idle ;;
         esac ;;
     restore)
-        if [ -f "$NL_FILE" ] && ! is_on nightlight; then detach hyprsunset -t "$(cat "$NL_FILE")"; fi; exit 0 ;;
+        # at login: the session may also be starting it (exec-once), and the bar may
+        # already have drawn itself without it — wait for it, then tell the bar
+        if [ -f "$NL_FILE" ]; then
+            settled nightlight on 20 || { detach hyprsunset -t "$(cat "$NL_FILE")"; settled nightlight on || true; }
+            bar
+        fi
+        exit 0 ;;
     status)
         if [ -n "${2:-}" ]; then if is_on "$2"; then echo on; else echo off; fi; else status_json; fi ;;
     *) sed -n '2,14p' "$0"; exit 2 ;;

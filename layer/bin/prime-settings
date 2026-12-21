@@ -851,6 +851,12 @@ def apply_night_light(value, temp=None, settings=None):
     if not live():
         return
     run(["pkill", "-x", "hyprsunset"])
+    # The bar's Quick Settings icon is redrawn only when signalled (no polling),
+    # so the old hyprsunset has to be gone before the bar asks whether it runs.
+    for _ in range(20):
+        if run(["pgrep", "-x", "hyprsunset"]).returncode != 0:
+            break
+        time.sleep(0.05)
     if warm is not None:
         subprocess.Popen(["hyprsunset", "-t", str(warm)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)

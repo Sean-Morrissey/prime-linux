@@ -1,0 +1,3 @@
+# Commits up to and including this one are not scanned by tests/check-identity-metadata.py.
+# Format: <commit hash> <one-line reason>. The scan checks <hash>..HEAD.
+5eaaffea79a6406eb205648817fb06826be5277e signed v2026.12.3-rc.5; earlier history is published or signed and is recorded as a known limitation

@@ -135,7 +135,18 @@ detect_app() {
         done
         return 1
     elif [[ "$x" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+\.[A-Za-z0-9_-]+$ ]]; then
-        _det_have flatpak && flatpak info "$x" >/dev/null 2>&1
+        # Even "flatpak info" can initialize a repository and caches in an
+        # empty home. Read active deployments for the suggestion instead.
+        for d in "${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}" \
+                 "${FLATPAK_SYSTEM_DIR:-/var/lib/flatpak}"; do
+            [ -f "$d/app/$x/current/active/metadata" ] && return 0
+        done
+        # Extra installations can also publish their exports on the desktop.
+        IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-}"
+        for d in "${dirs[@]}"; do
+            [[ "$d" == */exports/share ]] && [ -f "$d/applications/$x.desktop" ] && return 0
+        done
+        return 1
     else
         _det_have "$x"
     fi

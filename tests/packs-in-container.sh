@@ -21,10 +21,17 @@ if ! docker image inspect "$BASE" >/dev/null 2>&1; then
     docker exec "$NAME-base" bash -c 'pacman -Syu --noconfirm --needed sudo git $(grep -vE "^\s*(#|$)" /tmp/packages.txt) >/dev/null 2>&1; pacman -Q hyprland waybar >/dev/null'
     docker commit "$NAME-base" "$BASE" >/dev/null; docker rm -f "$NAME-base" >/dev/null
 fi
-docker run -d --name "$NAME" "$BASE" sleep infinity >/dev/null
+docker run -d --cap-add NET_ADMIN --name "$NAME" "$BASE" sleep infinity >/dev/null    # firewall setup needs it, as in install-in-container.sh
 docker exec "$NAME" bash -c 'useradd -m alex && echo "alex ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/alex &&
     install -d -m 700 -o alex -g alex /run/user/$(id -u alex) && touch /home/alex/.bashrc && chown alex: /home/alex/.bashrc &&
     pacman -Sy >/dev/null'
+# no init in a container: the same test-only systemctl stand-in as install-in-container.sh,
+# so the installer can tell the firewall is on and call remote sign-in home-only
+docker exec -i "$NAME" bash -c 'cat > /usr/local/bin/systemctl && chmod 755 /usr/local/bin/systemctl' <<'SHIM'
+#!/bin/sh
+case " $* " in *" is-active "*" ufw.service "*) ufw status 2>/dev/null | head -1 | grep -q "^Status: active"; exit $? ;; esac
+exec /usr/bin/systemctl "$@"
+SHIM
 git -C "$REPO" bundle create /tmp/prime-$$.bundle HEAD >/dev/null 2>&1
 docker cp /tmp/prime-$$.bundle "$NAME":/tmp/prime.bundle; rm -f /tmp/prime-$$.bundle
 docker exec -u alex "$NAME" git clone -q /tmp/prime.bundle /home/alex/src
@@ -35,7 +42,7 @@ docker exec "$NAME" bash -c 'rm -rf /home/alex/src-worktree/.git && cp -a /home/
 ENV=(-e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e USER=alex -e "PRIME_GPU=${PRIME_GPU:-none}"
      -e "PRIME_ADDON_PACKAGES=$([ "${FULL:-0}" = 1 ] && echo install || echo check)")
 echo "== install"
-docker exec -u alex "${ENV[@]}" "$NAME" bash /home/alex/src/install.sh >/dev/null
+docker exec -u alex "${ENV[@]}" "$NAME" bash /home/alex/src/install.sh > "${TMPDIR:-/tmp}/prime-packs-install.log" 2>&1 || { echo "install failed — last lines:"; tail -n 25 "${TMPDIR:-/tmp}/prime-packs-install.log"; exit 1; }
 echo "== install checks"
 docker cp "$REPO/tests/check-install.sh" "$NAME":/tmp/check-install.sh
 docker exec -u alex "${ENV[@]}" "$NAME" bash /tmp/check-install.sh | tail -1

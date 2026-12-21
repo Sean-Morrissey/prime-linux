@@ -1,11 +1,37 @@
 #!/usr/bin/env bash
 # Pack checks, run inside a fresh install (by packs-in-container.sh, or by hand in a
-# throwaway account). Enables every pack non-interactively, checks what each one
+# throwaway account with PRIME_TEST_THROWAWAY_ACCOUNT=1; it refuses anywhere else). Enables every pack non-interactively, checks what each one
 # adds, then disables it again and checks it's all gone.
 #
 #   PRIME_ADDON_PACKAGES=check (default) resolve packages + Flathub ids, install nothing
 #   PRIME_ADDON_PACKAGES=install          really install everything (slow, many GB)
 set -u
+
+# Refuse to run in a real account (D65): enabling the packs rewrites the account's settings,
+# and on 2026-12-17 it replaced the owner's git identity. Run it through
+# tests/packs-in-container.sh, or declare a throwaway account with PRIME_TEST_THROWAWAY_ACCOUNT=1.
+in_container() {
+    local m; for m in ${PRIME_TEST_CONTAINER_MARKERS:-/.dockerenv /run/.containerenv}; do [ -e "$m" ] && return 0; done
+    return 1
+}
+if ! in_container && [ "${PRIME_TEST_THROWAWAY_ACCOUNT:-0}" != 1 ]; then
+    echo "check-packs.sh: refusing to run here — it changes this account's settings." >&2
+    echo "  Run tests/packs-in-container.sh, or set PRIME_TEST_THROWAWAY_ACCOUNT=1 in a throwaway account." >&2
+    exit 2
+fi
+
+# >>> git isolation (D65; tests/check-test-isolation.sh runs this block on its own)
+# Every `git config --global` goes to a temp file, never ~/.gitconfig or ~/.config/git/config,
+# even in a throwaway account. Inherited overrides are scrubbed so they can't redirect it.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_NAMESPACE GIT_CONFIG \
+      GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL
+for _v in $(compgen -e | grep -E '^GIT_CONFIG_(KEY|VALUE)_[0-9]+$'); do unset "$_v"; done; unset _v
+PRIME_TEST_GIT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/prime-test-git.XXXXXX")" || exit 2
+export PRIME_TEST_GIT_DIR GIT_CONFIG_GLOBAL="$PRIME_TEST_GIT_DIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: > "$GIT_CONFIG_GLOBAL"
+trap 'rm -rf "$PRIME_TEST_GIT_DIR"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# <<< git isolation
 P="$HOME/.local/share/prime-linux"; L="$P/layer"; A="$L/bin/prime-addon"; fail=0
 export PRIME_NONINTERACTIVE=1 PRIME_GPU="${PRIME_GPU:-none}" PRIME_ADDON_PACKAGES="${PRIME_ADDON_PACKAGES:-check}"
 export PRIME_GIT_NAME="Alex Example" PRIME_GIT_EMAIL="alex@example.com"

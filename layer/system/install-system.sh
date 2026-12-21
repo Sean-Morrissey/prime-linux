@@ -311,11 +311,31 @@ review_limine_snapper_sync() { # review_limine_snapper_sync FRESH(0|1)
   boot_unit_on "$L" limine-snapper-sync.service "new snapshots appear in the boot menu"
   return 0
 }
+# rc.5 and older switched the watcher on wherever grub-btrfs and a /boot/grub
+# folder were present, which includes systemd-boot and Limine computers with GRUB
+# files left over. Once per computer, on an update (never a first install), when
+# the boot menu in use is known not to be GRUB and that old condition still
+# holds, switch it back off and say so. Done once, so a later choice stands.
+GRUB_REVIEWED="var/lib/prime-linux/grub-btrfsd-reviewed"
+undo_old_grub_watcher() { # undo_old_grub_watcher FRESH LOADER -> 0 when it switched the watcher off
+  [ -e "$SYS/$GRUB_REVIEWED" ] && return 1
+  mkdir -p "$(dirname "$SYS/$GRUB_REVIEWED")" && : > "$SYS/$GRUB_REVIEWED"
+  [ "${1:-0}" = 1 ] && return 1                                   # Prime never switched it on here
+  case "$2" in systemd-boot|limine|refind) ;; *) return 1 ;; esac  # only when the answer is sure
+  [ -d "$SYS/boot/grub" ] || return 1                             # not what the old installer keyed on
+  [ "$(systemctl is-enabled grub-btrfsd.service 2>/dev/null)" = enabled ] || return 1
+  systemctl disable --now grub-btrfsd.service >/dev/null 2>&1 || return 1
+  systemctl reset-failed grub-btrfsd.service >/dev/null 2>&1
+  say "GRUB snapshot watcher: switched off, $(starts_with "$2") (an earlier Prime switched it on because GRUB files were left on the disk)"
+}
 review_grub_btrfsd() { # review_grub_btrfsd FRESH(0|1)
   local L="GRUB snapshot watcher" loader
   pacman -Qq grub-btrfs >/dev/null 2>&1 || return 0            # not a GRUB snapshot setup
   loader="$(bootloader_in_use)"
-  if [ "$loader" != grub ]; then say "$L: skipped, $(starts_with "$loader")"; return 0; fi
+  if [ "$loader" != grub ]; then
+    undo_old_grub_watcher "${1:-0}" "$loader" || say "$L: skipped, $(starts_with "$loader")"
+    return 0
+  fi
   snapshots_ready "$L" || return 0
   boot_unit_state "$L" grub-btrfsd.service "${1:-0}" || return 0
   if ! command -v inotifywait >/dev/null 2>&1; then

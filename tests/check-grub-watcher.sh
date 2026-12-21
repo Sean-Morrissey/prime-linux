@@ -19,8 +19,8 @@ ck() { if ( eval "$2" ) >"$T/out" 2>&1; then echo "  PASS  $1"; else echo "  FAI
 IS="$L/system/install-system.sh"; EN="$L/system/updates/prime-system-update"
 
 # the installer's say() and boot-menu review functions, exactly as shipped
-{ sed -n '/^say() {/p' "$IS"
-  for f in bootloader_in_use starts_with boot_unit_state boot_unit_on snapshots_ready review_limine_snapper_sync review_grub_btrfsd; do
+{ sed -n '/^say() {/p;/^GRUB_REVIEWED=/p' "$IS"
+  for f in bootloader_in_use starts_with boot_unit_state boot_unit_on snapshots_ready review_limine_snapper_sync undo_old_grub_watcher review_grub_btrfsd; do
     sed -n "/^$f() {/,/^}/p" "$IS"; done; } > "$T/fn.sh"
 ck "the installer has both reviews" "grep -q '^review_grub_btrfsd()' '$T/fn.sh' && grep -q '^review_limine_snapper_sync()' '$T/fn.sh'"
 ck "the installer calls them with the first-install flag" \
@@ -29,7 +29,7 @@ ck "the installer never switches either service on anywhere else" \
    "! grep -E 'enable (--now )?(grub-btrfsd|limine-snapper-sync)' '$IS' && [ \$(grep -c 'systemctl enable --now \"\$2\"' '$IS') = 1 ] \
     && [ \$(grep -c 'boot_unit_on \"\$L\"' '$IS') = 2 ]"
 ck "the installer asks the updater which boot menu is in use (one detection)" \
-   "grep -q 'prime-system-update\" bootloader' '$IS' && ! grep -nE '\[ (! )?-d \"?\\\$SYS/boot/grub' '$IS'"
+   "grep -q 'prime-system-update\" bootloader' '$IS' && ! sed -n '/^review_grub_btrfsd() {/,/^}/p;/^review_limine_snapper_sync() {/,/^}/p' '$IS' | grep -n 'boot/grub'"
 
 mkdir -p "$T/fake" "$T/sys"
 for t in bash env grep sed cat mkdir touch rm printf tail tr od ls head cut sort dirname readlink id basename date; do p="$(command -v "$t")" && ln -sf "$p" "$T/sys/$t"; done
@@ -149,6 +149,27 @@ ck "GRUB in use, the watcher won't start: switched back off, no failed unit, say
    "enabled && oneline 'could not be started' && [ \"\$(unit enabled)\" = disabled ] && nofailed"
 setup grub; rm "$T/state/pkg-grub-btrfs"; review 1
 ck "grub-btrfs not installed: untouched and quiet" "! enabled && [ ! -s '$T/said' ] && ! grep -q '^systemctl' '$T/log'"
+
+echo "-- once, on the update: a watcher an older Prime switched on beside another boot menu"
+MK="$T/root/var/lib/prime-linux/grub-btrfsd-reviewed"
+setup sdboot_leftover; echo enabled > "$T/state/enabled-grub-btrfsd"; echo failed > "$T/state/active-grub-btrfsd"; review 0
+ck "update, systemd-boot + leftover /boot/grub, watcher on and failing: switched off, failure cleared, says why" \
+   "[ \"\$(unit enabled)\" = disabled ] && nofailed && oneline 'switched off, this computer starts with systemd-boot' && [ -e '$MK' ]"
+echo enabled > "$T/state/enabled-grub-btrfsd"; : > "$T/log"; review 0
+ck "switched on again by the administrator after that: left on (once per computer)" \
+   "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log' && oneline 'skipped, this computer starts with systemd-boot'"
+setup limine; mkdir -p "$T/root/boot/grub"; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
+ck "update, Limine + leftover /boot/grub, watcher on: switched off" "[ \"\$(unit enabled)\" = disabled ] && oneline 'switched off, this computer starts with Limine'"
+setup sdboot_leftover; echo enabled > "$T/state/enabled-grub-btrfsd"; review 1
+ck "first install, systemd-boot, watcher already on: Prime didn't do it, left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log' && [ -e '$MK' ]"
+setup sdboot_leftover_novars; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
+ck "update, boot menu unknown, watcher on: left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log'"
+setup sdboot; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
+ck "update, systemd-boot without a /boot/grub folder, watcher on: not the old mistake, left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log'"
+setup sdboot_leftover; echo masked > "$T/state/enabled-grub-btrfsd"; review 0
+ck "update, systemd-boot, watcher masked: left masked" "[ \"\$(unit enabled)\" = masked ] && ! grep -q 'systemctl disable' '$T/log'"
+setup grub; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
+ck "update, GRUB in use, watcher on: left on, nothing said" "[ \"\$(unit enabled)\" = enabled ] && [ ! -s '$T/said' ]"
 
 echo "-- Limine snapshot entries (limine-snapper-sync)"
 LS="Limine snapshot entries"

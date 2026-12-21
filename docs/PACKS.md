@@ -25,6 +25,29 @@ Turning a pack **off** removes its menu section, shortcuts, bar items and any
 lines it added to your shell — the apps stay installed so nothing you made is
 lost. It lists them, with the exact command to remove them too.
 
+### Suggested for this computer
+
+Prime looks at the computer (a graphics card, a battery, Bluetooth…) and
+suggests the packs that fit it. It only suggests: nothing is installed or
+switched on until you choose it.
+
+- The installer ends with a **Suggested for this computer** list, and why.
+- Welcome, at the first login, ticks the suggested packs on *What will you use
+  this computer for?*, with the reason under each. Untick any you don't want.
+  Its first line says what Prime found ("Desktop · AMD graphics card (16 GB) ·
+  Bluetooth"). With no web browser on the computer it also offers Firefox,
+  ticked; the installer adds Firefox in that case too.
+- Settings → Apps shows them above *Getting apps*, each with **Switch on**.
+
+```bash
+prime-addon detect           # what Prime found: laptop, gpu:amd, gpu:discrete, vram:16, bluetooth…
+prime-addon suggest          # the packs and add-ons that fit and are off, and why
+```
+
+Today the Gaming pack is suggested when the computer has a graphics card of its
+own, or Steam is installed. Coding, Student, Creator and Ask Prime are never
+suggested: nothing about a computer says what you want to do with it.
+
 ### Gaming — `Super+Alt+G`
 
 | You get | Details |
@@ -118,7 +141,27 @@ own with the same name and different contents is never replaced.
 | `SETUP` | Runs after the packages, e.g. `"bin/prime-<name> setup"`. Must be safe to run again. A failure leaves the pack off. |
 | `TEARDOWN` | Runs on disable: undo runtime state and anything written outside the pack (shell lines, bookmarks). Don't delete the user's files or settings. |
 | `UNITS` | User units from the add-on's `systemd/` folder to enable and start when it is switched on (stopped and unlinked when it is switched off). |
+| `SUGGEST_WHEN` | When to suggest it (never switched on by itself): tests from the list below, separated by spaces, **all** of which must be true. `\|` inside a term means *or*: `"gpu:discrete\|app:steam"`, `"laptop camera\|touchscreen"`. Unset or an unknown test: never suggested. Use only rules that are right for nearly everyone they match. |
+| `SUGGEST_WHY` | One plain line saying why, shown under it in Welcome, Settings and the installer. |
 | `CHECK` | Prints health lines `ok<TAB>text`, `warn<TAB>text` or `bad<TAB>text` (helpers `ck_ok`/`ck_warn`/`ck_bad`). Say what's wrong and the one command or menu row that fixes it. prime-addon already checks the packages and Flatpaks. |
+
+### Detection tests (`SUGGEST_WHEN`)
+
+`layer/addons/_lib/detect.sh`. Each one only reads, and answers at once.
+
+| Test | True when |
+|---|---|
+| `laptop` | A battery powers the computer (type Battery, scope not "Device": a wireless mouse's battery doesn't count). |
+| `gpu:amd` / `gpu:intel` / `gpu:nvidia` | A graphics device (PCI class 03) from that maker, by PCI vendor id 1002 / 8086 / 10de. |
+| `gpu:discrete` | A graphics card of its own: NVIDIA graphics; AMD graphics the kernel gives memory of its own (the driver names the memory's maker, or reports more than 2 GiB — AMD's built-in graphics only borrow 512 MB–2 GB of system memory); Intel graphics anywhere but 00:02.0 (an Arc card); or two or more graphics devices from those makers (a hybrid laptop, or a desktop with the CPU's graphics on). A virtual machine's graphics never count. |
+| `vram:N` | At least N GB of graphics memory, where the kernel says (AMD). Unknown is false. |
+| `printer` | A USB printer is plugged in, or `lpstat -v` lists a print queue. |
+| `camera` | A USB camera, or any video capture device. |
+| `bluetooth` | A Bluetooth adapter. |
+| `touchscreen` | Best effort: an input device that is "direct" and tracks several fingers. |
+| `vm` | A virtual machine (QEMU/KVM, VMware, VirtualBox, Hyper-V, Xen, Parallels). |
+| `browser` | A web browser is installed: one `prime-browser` knows, or the default web browser. |
+| `app:<x>` | That app is installed: a command (`app:steam`), an app-list entry (`app:org.gnome.Maps.desktop`) or a Flatpak (`app:com.valvesoftware.Steam`). |
 
 ### Rules of thumb
 
@@ -148,5 +191,10 @@ The default mode resolves every package (for every GPU vendor) and every Flathub
 ID without installing them, then checks the config Hyprland would load, the menu,
 the bar, each pack's setup and that `disable` removes it all again.
 
+`tests/check-detect.sh` checks detection against fake `/sys` trees (desktops,
+laptops, a virtual machine) and what is suggested for each, with and without the
+pack on.
+
 Hooks for automation: `PRIME_NONINTERACTIVE=1`, `PRIME_GPU`, `PRIME_ADDON_PACKAGES=check|skip|install`,
+`PRIME_DETECT="laptop gpu:discrete"` (exactly these tests are true; empty: none), `PRIME_SYS_ROOT=/dir` (read `/dir` instead of `/sys`),
 `PRIME_GIT_NAME`/`PRIME_GIT_EMAIL`, `PRIME_LANGS="python node"` (coding), `PRIME_FOCUS_MINUTES` (student).

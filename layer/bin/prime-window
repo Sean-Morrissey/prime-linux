@@ -5,6 +5,8 @@
 #   prime-window minimise [ADDRESS]   hide it (the title bar's − and Super+minus)
 #   prime-window restore              bring a minimised window back to this desktop
 #   prime-window send-to              put this window on another desktop
+#   prime-window next                 ask which desktop the next window opens on
+#                                     (press again while waiting to cancel)
 #   prime-window show-desktop         hide or restore windows on this desktop
 #   prime-window zoom in|out|reset    adjust screen magnification
 #
@@ -49,6 +51,49 @@ pick() {   # pick <prompt> <hint>  — one choice per line on stdin, the line ba
     ROFI_HINT="$2" "$BIN/prime-rofi" -dmenu -i -p "$1" -theme spotlight
 }
 
+desk_menu() {   # desk_menu [ADDRESS-TO-LEAVE-OUT] — "N  ·  apps on it" for desktops 1–10
+    local clients here _special id apps mark
+    clients="$(hyprctl -j clients 2>/dev/null || echo '[]')"
+    [ -n "$clients" ] || clients='[]'
+    IFS=$'\t' read -r here _special < <(focused)
+    for id in 1 2 3 4 5 6 7 8 9 10; do
+        apps="$(jq -r --argjson w "$id" --arg skip "${1:-}" '[.[] | select(.workspace.id == $w and .address != $skip) | .class] | unique | join(", ")' <<<"$clients" 2>/dev/null || true)"
+        [ -n "$apps" ] || apps="empty"
+        mark=""; [ "$id" = "${here:-}" ] && mark="   ← you are here"
+        printf '%s  ·  %s%s\n' "$id" "$apps" "$mark"
+    done
+}
+
+# The first window that opens from now on: "ADDRESS<TAB>CLASS", or nothing after
+# $1 seconds. Launchers are not windows you opened. Hyprland's event socket is
+# read directly (no socat), and the reader exits at the first match, so nothing
+# is left behind. PRIME_WINDOW_EVENTS names a file of events instead (tests).
+# Exit 3: the desktop's event socket can't be reached.
+next_window() {
+    timeout --foreground "${1:-90}" python3 -c '
+import os, socket, sys
+src = os.environ.get("PRIME_WINDOW_EVENTS")
+if src:
+    f = open(src, encoding="utf-8", errors="replace")
+else:
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(os.path.join(run, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket2.sock"))
+    except OSError:
+        sys.exit(3)
+    f = s.makefile("r", encoding="utf-8", errors="replace")
+skip = {"", "rofi", "Rofi", "prime-spotlight", "prime-rofi"}
+for line in f:
+    if not line.startswith("openwindow>>"):
+        continue
+    parts = line[len("openwindow>>"):].rstrip("\n").split(",", 3)
+    if len(parts) >= 3 and parts[2] not in skip:
+        print("0x" + parts[0].removeprefix("0x") + "\t" + parts[2])
+        break
+'
+}
+
 case "${1:-}" in
   minimise|minimize)
     addr="${2:-}"
@@ -84,21 +129,50 @@ case "${1:-}" in
   send-to)
     addr="$(hyprctl -j activewindow 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
     case "$addr" in 0x*) ;; *) say "Move this window" "No window is focused."; exit 0 ;; esac
-    clients="$(hyprctl -j clients 2>/dev/null || echo '[]')"
-    [ -n "$clients" ] || clients='[]'
-    IFS=$'\t' read -r here _special < <(focused)
-    menu=""
-    for id in 1 2 3 4 5 6 7 8 9 10; do
-        apps="$(jq -r --argjson w "$id" '[.[] | select(.workspace.id == $w) | .class] | unique | join(", ")' <<<"$clients" 2>/dev/null || true)"
-        [ -n "$apps" ] || apps="empty"
-        mark=""; [ "$id" = "${here:-}" ] && mark="   ← you are here"
-        menu="$menu$id  ·  $apps$mark"$'\n'
-    done
-    sel="$(printf '%s' "$menu" | pick "Put this window on…" "Enter moves it and takes you there · Esc closes")" || exit 0
+    sel="$(desk_menu "" | pick "Put this window on…" "Enter moves it and takes you there · Esc closes")" || exit 0
     [ -n "${sel:-}" ] || exit 0
     to="${sel%% *}"
     case "$to" in [1-9]|10) ;; *) exit 0 ;; esac
     "$HYPR" dispatch movetoworkspace "$to,address:$addr" >/dev/null 2>&1
+    ;;
+
+  next)
+    # Its own process group, so cancelling stops the reader and everything else
+    # it started, not just this script.
+    if [ -z "${PRIME_WINDOW_LEADER:-}" ]; then
+        PRIME_WINDOW_LEADER=1 exec setsid -w "$BASH" "$0" next
+    fi
+    run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; lock="$run/prime-window-next.lock"
+    exec 9>>"$lock"
+    if ! flock -n 9; then
+        # One is waiting: this press cancels it. The lock proves it is alive; the
+        # command line proves the number is still that waiter's.
+        pid="$(cat "$lock" 2>/dev/null)"
+        case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
+        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'prime-window next'; then
+            kill -TERM -- "-$pid" 2>/dev/null
+            say "Open on a desktop" "Cancelled — the next window opens here as usual."
+        fi
+        exit 0
+    fi
+    echo $$ > "$lock"
+    say "Open on a desktop" "Open an app now, and you'll be asked which desktop it goes on."
+    found="$(next_window "${PRIME_WINDOW_WAIT:-90}")"; got=$?
+    IFS=$'\t' read -r addr class <<<"$found"
+    case "${addr:-}" in
+        0x?*) ;;
+        *) if [ "$got" = 3 ]; then say "Open on a desktop" "Can't follow new windows right now (the desktop's event socket isn't answering)."
+           else say "Open on a desktop" "Nothing opened — stopped waiting."; fi
+           exit 0 ;;
+    esac
+    rc=0
+    sel="$(desk_menu "$addr" | ROFI_HINT="Enter takes you there with it · Alt+Enter sends it, you stay here · Esc leaves it here" \
+           "$BIN/prime-rofi" -dmenu -i -p "Open $class on…" -theme spotlight -kb-custom-1 Alt+Return)" || rc=$?
+    case "$rc" in 0) how=movetoworkspace ;; 10) how=movetoworkspacesilent ;; *) exit 0 ;; esac
+    to="${sel%% *}"
+    case "$to" in [1-9]|10) ;; *) exit 0 ;; esac
+    "$HYPR" dispatch "$how" "$to,address:$addr" >/dev/null 2>&1
+    [ "$how" = movetoworkspacesilent ] && say "Open on a desktop" "$class opened on desktop $to."
     ;;
 
   show-desktop)

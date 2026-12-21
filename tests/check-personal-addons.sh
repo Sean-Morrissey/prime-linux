@@ -31,6 +31,7 @@ UNITS="studio-helper.service"
 EOF
 cat > "$P/hypr.conf" <<'EOF'
 bindd = SUPER SHIFT, F9, Open my studio notes, exec, true
+bindd = CTRL SUPER, b, My own browser, exec, true
 EOF
 cat > "$P/menu.json" <<'EOF'
 {"sections": [{"id": "studio", "label": "My studio", "icon": "*",
@@ -58,6 +59,8 @@ ck "a bad name is refused"                        "! $L/bin/prime-addon enable .
 echo "-- enabled"
 ck "enable switches it on"                        "$L/bin/prime-addon enable studio && grep -qx studio $HOME/.config/prime/addons"
 ck "Hyprland loads its shortcuts"                 "grep -qx 'source = $P/hypr.conf' $HOME/.config/hypr/addons.conf"
+ck "a key Prime also uses: the add-on's wins"     "grep -qx 'unbind = CTRL SUPER, b' $HOME/.config/hypr/addons.conf && [ \$(grep -n 'unbind = CTRL SUPER, b' $HOME/.config/hypr/addons.conf | cut -d: -f1) -lt \$(grep -n 'source = $P/hypr.conf' $HOME/.config/hypr/addons.conf | cut -d: -f1) ]"
+ck "…and only keys Prime uses are unbound"       "! grep -q 'F9' $HOME/.config/hypr/addons.conf"
 ck "its background service is linked"             "[ \"\$(readlink $HOME/.config/systemd/user/studio-helper.service)\" = $P/systemd/studio-helper.service ]"
 ck "bar: its module is placed and styled"         "python3 $L/bin/prime-bar --print top | jq -e '.\"modules-right\" | index(\"custom/studio\")' && python3 $L/bin/prime-bar --print-css top 2>/dev/null | grep -q custom-studio || python3 $L/bin/prime-bar --print top | jq -e '.\"custom/studio\".exec == \"echo S\"'"
 ck "menu: its section and row are there"           "$L/bin/prime-menu --list | grep -q '^studio	' && $L/bin/prime-menu --list --section studio | grep -q '^studio.notes'"

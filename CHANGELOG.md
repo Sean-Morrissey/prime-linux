@@ -3,6 +3,32 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.2 — 2026-12-21
+
+Release candidate. Everything from rc.1, plus the things the owner's desktop had that a fresh Prime did not: every computer now gets the same desktop, sized to its hardware.
+
+### New
+
+- **Windows open side by side.** Tidy is now the default window layout, so a new window snaps into place instead of opening at the app's own size. This includes existing installs that never chose a layout. Free is still in Settings → Appearance.
+- **A sound panel under the volume icon.** Click the volume icon for every speaker, pair of headphones, screen and Bluetooth device as a button, with volume, mute and a test sound, and the microphone with its level. Choosing an output moves what is already playing. A headset or Bluetooth device appears as soon as it connects.
+- **Choose where the next window opens.** Press Super+Shift+=, then open an app any way you like. Prime asks which desktop it goes on. Enter takes you there with it, and Alt+Enter sends it while you stay.
+- **Five desktops, always there.** Desktops 1–5 show on the bar from the start. Before, a new install showed a single dot until you used the others.
+- **App shortcuts that open your own apps.** Super+M opens your music app, Super+N your notes, Super+Shift+D your chat app, Super+Ctrl+M your email and Super+Ctrl+C the calculator. Prime picks the best one you have installed, and Settings → Apps → Shortcut apps lets you choose. With none installed, the shortcut offers the App Store.
+- **Your add-ons' shortcuts win.** If an add-on puts its own shortcut on a key Prime also uses, only the add-on's runs. Before, one press did both.
+- **Private browser window.** Super+Ctrl+B opens a private window in your default browser, whether it is Firefox, Chrome, Chromium, Brave, Edge, Opera or another of their family.
+
+## v2026.12.3-rc.1 — 2026-12-21
+
+Release candidate. A quieter, sturdier desktop: the top bar stops waking the processor every second, and Prime's own tests can no longer change the account they run in.
+
+### Fixed
+
+- **The top bar uses far less power.** The music controls, volume, recording dot and keyboard layout now update when something changes instead of re-checking every second or two. Measured on two computers, the bar's helpers use about 92–93% less processor time. A media control also disappears within a few seconds of its player closing.
+- **The drag-and-drop bar can't fall behind.** If the optional drag-and-drop bar was built for an older Waybar than the one installed, Prime uses the standard bar and says so once, instead of running an outdated copy.
+- **Workspace clicks on Hyprland 0.57.** Prime read Waybar's version wrongly (it took the time stamp of Waybar's first message), so the fix for workspace clicks on Hyprland 0.57 could never switch on. Fixed.
+- **Updates tidy up after themselves.** A background service that Prime no longer ships is removed from your account on the next update, instead of leaving a broken link behind.
+- **Tests never touch the real account.** The pack tests refuse to run outside a throwaway account, and git settings always go to a temporary file. They once replaced the owner's git name and email.
+
 ## v2026.12.2 — 2026-12-20
 
 The Settings release. Everything you would look for in a computer's settings is now in one app, and each page was tested against the real thing it controls.

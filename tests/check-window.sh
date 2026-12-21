@@ -37,7 +37,7 @@ chmod +x "$T/bin"/*
 BINDIR="$T/layerbin"; mkdir -p "$BINDIR"
 cp "$L/bin/prime-window" "$BINDIR/"
 cp "$T/bin/prime-hypr-fake" "$BINDIR/prime-hypr"; chmod +x "$BINDIR/prime-hypr"
-printf '#!/usr/bin/env bash\ncat > "$FIX/offered"\nhead -1 "$FIX/choose" 2>/dev/null\n' > "$BINDIR/prime-rofi"
+printf '#!/usr/bin/env bash\necho "$*" > "$FIX/args"\ncat > "$FIX/offered"\nhead -1 "$FIX/choose" 2>/dev/null\nexit "$(cat "$FIX/rc" 2>/dev/null || echo 0)"\n' > "$BINDIR/prime-rofi"
 chmod +x "$BINDIR/prime-rofi"
 W="$BINDIR/prime-window"
 echo '[]' > "$FIX/clients"; echo "special:minimized" > "$FIX/special"
@@ -82,7 +82,44 @@ ck "…says what is on them"                     "grep -q 'Steam' $FIX/offered"
 ck "…and marks where you are"                  "grep -q 'you are here' $FIX/offered"
 ck "the window moves to the one you picked"    "grep -q 'movetoworkspace 4,address:0xaaa' $CALLS"
 
+echo "== asking which desktop the next window opens on"
+printf '[{"address":"0xccc","class":"Steam","title":"Library","workspace":{"id":2}},{"address":"0xddd","class":"kitty","title":"new","workspace":{"id":3}}]\n' > "$FIX/clients"
+export PRIME_WINDOW_WAIT=5
+# Events as Hyprland's socket sends them: a launcher first, then the new window.
+# Events as Hyprland's socket sends them: a launcher first, then the new window.
+printf 'workspace>>3\nopenwindow>>eee,3,rofi,Run\nopenwindow>>ddd,3,kitty,new, with a comma\n' > "$T/events"
+export PRIME_WINDOW_EVENTS="$T/events"
+printf '6  ·  empty\n' > "$FIX/choose"; echo 0 > "$FIX/rc"
+: > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "the new window goes where you picked, and you follow" "grep -q 'dispatch movetoworkspace 6,address:0xddd' $CALLS"
+ck "…a launcher opening first is not that window"  "! grep -q 0xeee $CALLS"
+ck "…the chooser names the app"                     "grep -q 'Open kitty on' $FIX/args"
+ck "…and doesn't count it where it is now"          "grep -q '^3  ·  empty' $FIX/offered"
+echo 10 > "$FIX/rc"; : > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "Alt+Enter sends it and you stay"                "grep -q 'dispatch movetoworkspacesilent 6,address:0xddd' $CALLS"
+echo 1 > "$FIX/rc"; : > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "Esc leaves it where it opened"                  "[ ! -s $CALLS ]"
+echo 0 > "$FIX/rc"
+printf 'workspace>>3\n' > "$T/events"
+: > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "nothing opens: it gives up, moves nothing"      "[ ! -s $CALLS ]"
+# A waiter that blocks: a pipe nobody writes to, like a quiet desktop.
+mkfifo "$T/quiet"; export PRIME_WINDOW_EVENTS="$T/quiet"
+PRIME_WINDOW_WAIT=20 bash "$W" next >/dev/null 2>&1 & waiter=$!
+sleep 1
+ck "while waiting, its reader runs in its own group" "[ -n \"\$(pgrep -g $waiter -f python3)\" ]"
+bash "$W" next >/dev/null 2>&1; sleep 0.5
+ck "pressing it again cancels it"                    "! kill -0 $waiter 2>/dev/null && [ ! -s $CALLS ]"
+ck "…and nothing it started is left running"         "[ -z \"\$(pgrep -g $waiter)\" ]"
+echo 99999999 > "$XDG_RUNTIME_DIR/prime-window-next.lock"
+printf 'workspace>>3\n' > "$T/events"; export PRIME_WINDOW_EVENTS="$T/events"
+: > "$CALLS"; bash "$W" next >/dev/null 2>&1
+ck "a stale number left behind is never killed or obeyed" "[ ! -s $CALLS ]"
+unset PRIME_WINDOW_EVENTS PRIME_WINDOW_WAIT
+
 echo "== it is wired into the desktop"
+ck "Super+Shift+= asks for the next window"     "grep -q 'SUPER SHIFT, equal, .*prime-window next' $L/default/hypr/bindings.conf"
+ck "desktops 1–5 are always there, on any screen" "[ \$(grep -cE '^workspace = [1-5], persistent:true\$' $L/default/hypr/windows.conf) = 5 ]"
 ck "Super+minus minimises through it"          "grep -q 'SUPER, minus, Minimise window, exec, \$bin/prime-window minimise' $L/default/hypr/bindings.conf"
 ck "the title bar's − button too"              "grep -q 'prime-window minimise' $L/default/hypr/plugins.conf"
 ck "bringing one back has a shortcut"          "grep -q 'prime-window restore' $L/default/hypr/bindings.conf"

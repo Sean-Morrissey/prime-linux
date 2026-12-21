@@ -66,7 +66,7 @@ The ones still missing are listed at the bottom with an owner.
 | Capability | Omarchy | Prime | Status |
 |---|---|---|---|
 | Volume/brightness OSD | swayosd (`omarchy-osd`) | swayosd via `prime-osd`; keys still work if the popup service is down | built |
-| Output/input device switcher | `audio-output-switch`, wiremix TUI | `prime-sound`: click the volume pill → speakers/headphones/mics list → full mixer | built (GUI, not TUI) |
+| Output/input device switcher | `audio-output-switch`, wiremix TUI | `prime-sound-panel`: click the volume pill → panel with every output (Bluetooth/headphones/HDMI labelled), volume, mute, test sound, microphone, per-app volume | built (GUI, not TUI) |
 | Wi-Fi picker | impala (iwd) | `prime-wifi`: click the bar icon → networks by strength → password prompt; NetworkManager (what CachyOS uses — impala needs iwd) | built |
 | Bluetooth picker | bluetui | `prime-bluetooth`: paired devices one click to (dis)connect; blueman for first pairing | built |
 | Advanced network (VPN, static IP) | nmtui-ish | nm-connection-editor (menu + right-click) | have |

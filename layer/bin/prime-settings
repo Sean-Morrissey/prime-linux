@@ -860,7 +860,7 @@ def apply_night_light(value, temp=None, settings=None):
 def sync_layout(state):
     """Regenerate theme tokens when layout or theme-coupled settings change."""
     s = state["settings"]
-    want_free = s.get("window_layout", "free") != "tidy"
+    want_free = s.get("window_layout", "tidy") != "tidy"
     theme_hypr = os.path.join(CFG, "theme/hyprland.conf")
     th = read_theme()
     need_apply = False

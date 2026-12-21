@@ -387,6 +387,19 @@ for u in "$LAYER"/systemd/*; do
         ln -sfn "$u" "$u_dst"
     fi
 done
+# >>> prune dropped units (D64; tests/check-public-units.sh runs this block on its own)
+# A unit Prime no longer ships leaves a dead link behind (and its enable link): remove
+# those, and only those — links that point anywhere else are left alone.
+u_gone=" "
+[ -d "$LAYER/systemd" ] && for u_dst in "$HOME/.config/systemd/user"/*; do   # no layer units dir: prune nothing
+    [ -L "$u_dst" ] && [ ! -e "$u_dst" ] || continue
+    case "$(readlink "$u_dst")" in "$LAYER"/systemd/*) rm -f "$u_dst"; u_gone="$u_gone$(basename "$u_dst") " ;; esac
+done
+for u_dst in "$HOME/.config/systemd/user"/*.wants/*; do
+    [ -L "$u_dst" ] && [ ! -e "$u_dst" ] && [[ "$u_gone" == *" $(basename "$u_dst") "* ]] && rm -f "$u_dst"
+done
+unset u_gone
+# <<< prune dropped units
 for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
          prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
          prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \

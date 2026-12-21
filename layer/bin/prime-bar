@@ -386,6 +386,23 @@ def apply_clock(cfg, settings):
             else SHIPPED_CLOCK["format-alt"]
 
 
+SHIPPED_INTERVAL = 60
+SECONDS = re.compile(r"%[0-9_^#-]*[EO]?[STrXc]")   # seconds: %S, %T, %r; %X and %c show them too
+
+
+def apply_clock_interval(cfg):
+    """Redraw the clock once a minute, or every second only while it shows them
+    (format or format-alt, including a format someone wrote themselves). Waybar
+    sleeps to the next multiple of the interval since the epoch, so 60 still
+    turns the minute over on time. A clock whose interval someone chose (an
+    add-on, say) keeps it."""
+    clock = cfg.get("clock")
+    if not isinstance(clock, dict) or clock.get("interval", SHIPPED_INTERVAL) != SHIPPED_INTERVAL:
+        return
+    shows = any(isinstance(clock.get(k), str) and SECONDS.search(clock[k]) for k in ("format", "format-alt"))
+    clock["interval"] = 1 if shows else SHIPPED_INTERVAL
+
+
 def bar_items():
     """The catalogue behind Settings › Top Bar (layer/default/bar-items.json)."""
     try:
@@ -430,9 +447,11 @@ def build(which, write=True):
     default_cfg = os.path.join(LAYER, "default/waybar", cfg_name)
     user_cfg = os.path.join(HOME, ".config/waybar", cfg_name)
     cfg = None
+    own = False
     if os.path.exists(user_cfg):
         try:
             cfg = jsonc(user_cfg)
+            own = True
         except (OSError, ValueError) as exc:
             print(f"prime-bar: ignoring invalid {user_cfg} ({exc}), using shipped default", file=sys.stderr)
     if cfg is None:
@@ -476,6 +495,8 @@ def build(which, write=True):
     cfg = _expand_layer(cfg)
     settings = prime_settings()
     apply_clock(cfg, settings)
+    if not own:   # a waybar config of your own keeps the interval you gave it
+        apply_clock_interval(cfg)
     if workspace_clicks_broken():
         use_ext_workspaces(cfg)
     if which != "side":

@@ -100,13 +100,22 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(command, expected.split())
         with self.assertRaises(ValueError):
             core["package_command"]("unknown", ["blender"])
-        with patch("platform.freedesktop_os_release", return_value={"ID": "ubuntu"}), \
+        # A fake Ubuntu root with downloaded package lists; apt-cache finds gh.
+        (self.home / "etc").mkdir()
+        (self.home / "etc/os-release").write_text("ID=ubuntu\nID_LIKE=debian\n")
+        (self.home / "var/lib/apt/lists").mkdir(parents=True)
+        (self.home / "var/lib/apt/lists/archive_dists_noble_main_binary-amd64_Packages").touch()
+        policy = subprocess.CompletedProcess([], 0, "gh:\n  Installed: (none)\n  Candidate: 2.4\n", "")
+        installed = subprocess.CompletedProcess([], 7)
+        with patch.dict(os.environ, {"PRIME_OS_ROOT": str(self.home)}), \
              patch("sys.argv", ["prime-core", "install", "github-cli"]), \
+             patch("sys.stdin.isatty", return_value=True), \
              patch("os.geteuid", return_value=1000), patch("shutil.which", return_value="/fake"), \
-             patch("subprocess.run") as run:
-            run.return_value.returncode = 7
+             patch("subprocess.run", side_effect=[policy, installed]) as run:
             self.assertEqual(core["main"](), 7)
-            run.assert_called_once_with(["sudo", "apt-get", "install", "gh"])
+            self.assertEqual(run.call_args_list[0].args[0], ["apt-cache", "policy", "--", "gh"])
+            run.assert_called_with(["sudo", "apt-get", "install", "gh"])
+            self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "title": "Ask Prime",
+  "actions": {
+    "ask": ["exec", "gtk-launch", "prime-ask.desktop"],
+    "tutor": ["exec", "gtk-launch", "prime-tutor.desktop"]
+  }
+}

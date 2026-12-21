@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "title": "Creator",
+  "actions": {
+    "blender": ["launch", "blender", "org.blender.Blender"],
+    "krita": ["launch", "krita", "org.kde.krita"],
+    "kdenlive": ["launch", "kdenlive", "org.kde.kdenlive"],
+    "obs": ["launch", "obs", "com.obsproject.Studio"]
+  }
+}

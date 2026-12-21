@@ -38,6 +38,24 @@ class CoreTests(unittest.TestCase):
         self.assertIn("manager", json.loads(self.cli("status", "--json")))
         self.cli("plan", "--bad-flag", ok=False)
 
+    def test_main_addons(self):
+        output = self.cli("list")
+        for name in ("ai", "coding", "creator", "gaming", "student"):
+            self.assertIn(name + " (", output)
+        self.assertEqual(self.cli("run", "coding", "files"), str(self.home))
+        self.assertEqual(self.cli("run", "ai", "ask", "--preview"), "gtk-launch prime-ask.desktop")
+        self.cli("run", "student", "missing", ok=False)
+        self.cli("run", "../gaming", "steam", ok=False)
+        self.env["PATH"] = str(self.home) + ":/usr/bin"
+        # Force a deterministic fallback even on a workstation with Blender.
+        with patch("shutil.which", side_effect=[None, "/fake/flatpak"]), \
+             patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            modules = runpy.run_path(str(CORE))["prime_modules"]
+            _, actions = modules.read("creator", ["files"])
+            self.assertEqual(modules.command(actions["blender"], None),
+                             ["flatpak", "run", "org.blender.Blender"])
+
     def test_package_routes(self):
         core = runpy.run_path(str(CORE))
         for system, expected in [

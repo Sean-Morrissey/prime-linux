@@ -14,6 +14,7 @@ import sys
 LAYER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LAYER / "lib"))
 import prime_apps
+import prime_modules
 
 MANAGERS = {
     "arch": ["pacman", "-S", "--needed"],
@@ -101,7 +102,30 @@ def main():
         apps = commands.add_parser(verb, help="preview native packages" if verb == "plan"
                                    else "ask the native package manager to install apps")
         apps.add_argument("apps", nargs="+", choices=sorted(PACKAGES))
+    commands.add_parser("list", help="show portable add-ons and their actions")
+    action = commands.add_parser("run", help="run an add-on action")
+    action.add_argument("name")
+    action.add_argument("action")
+    action.add_argument("--preview", action="store_true")
     args = parser.parse_args()
+    if args.verb == "list":
+        names = prime_modules.names()
+        if not names:
+            print("No portable add-ons yet. Unpack the main add-ons beside Core.")
+        failed = False
+        for name in names:
+            try:
+                title, actions = prime_modules.read(name, ROLES)
+                print(f"{name} ({title})  {'  '.join(actions)}")
+            except (OSError, ValueError) as error:
+                print(f"{name} — {error}", file=sys.stderr)
+                failed = True
+        return int(failed)
+    if args.verb == "run":
+        _, actions = prime_modules.read(args.name, ROLES)
+        if args.action not in actions:
+            raise ValueError(f"Choose an action from {', '.join(actions)}.")
+        return execute(prime_modules.command(actions[args.action], desktop_command), args.preview)
     system = distro()
     if args.verb == "status":
         manager = MANAGERS.get(system, [None])[0]

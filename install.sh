@@ -414,7 +414,7 @@ else
     for u in prime-text-sync.path prime-hyprpm-watch.timer; do
         run systemctl --user enable --now "$u" 2>/dev/null || info "($u switches on at next login)"
     done
-    for c in prime-update prime-uninstall prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
+    for c in prime-update prime-uninstall prime-core prime-addon prime-theme prime-doctor prime-about prime-migrate prime-webapp prime-help \
              prime-security prime-update-policy prime-updates-settings prime-settings prime-welcome \
              prime-notify prime-text-sync prime-hyprpm-doctor prime-screen-reader \
              prime-control prime-switch prime-import; do

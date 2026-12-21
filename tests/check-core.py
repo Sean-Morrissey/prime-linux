@@ -1,0 +1,67 @@
+"""Run the portable CLI in a disposable home with fake desktop and package tools."""
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "layer/bin/prime-core"
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.env = dict(HOME=directory.name, PATH=f"{directory.name}:/usr/bin:/bin",
+                        PYTHONDONTWRITEBYTECODE="1", PRIME_NO_LIVE="1",
+                        PRIME_NONINTERACTIVE="1", PRIME_GPU="none",
+                        XDG_CURRENT_DESKTOP="GNOME")
+        for name in ("gnome-control-center", "xdg-open", "xdg-terminal-exec", "notify-send"):
+            tool = self.home / name
+            tool.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            tool.chmod(0o755)
+
+    def cli(self, *args, ok=True, program=CORE):
+        result = subprocess.run([program, *args], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr + result.stdout)
+        return result.stdout.strip()
+
+    def test_roles(self):
+        self.assertEqual(self.cli("open", "files"), str(self.home))
+        self.assertEqual(self.cli("open", "display"), "display")
+        self.assertEqual(self.cli("open", "terminal", "--preview"), "xdg-terminal-exec")
+        self.assertIn("manager", json.loads(self.cli("status", "--json")))
+        self.cli("plan", "--bad-flag", ok=False)
+
+    def test_package_routes(self):
+        core = runpy.run_path(str(CORE))
+        for system, expected in [
+            ("arch", "pacman -S --needed libreoffice-fresh github-cli"),
+            ("cachyos", "pacman -S --needed libreoffice-fresh github-cli"),
+            ("ubuntu", "apt-get install libreoffice gh"),
+            ("debian", "apt-get install libreoffice gh"),
+            ("fedora", "dnf install libreoffice gh"),
+            ("opensuse-leap", "zypper install libreoffice gh"),
+            ("opensuse-tumbleweed", "zypper install libreoffice gh"),
+        ]:
+            with self.subTest(system=system):
+                command = core["package_command"](system, ["libreoffice", "github-cli", "libreoffice"])
+                self.assertEqual(command, expected.split())
+        with self.assertRaises(ValueError):
+            core["package_command"]("unknown", ["blender"])
+        with patch("platform.freedesktop_os_release", return_value={"ID": "ubuntu"}), \
+             patch("sys.argv", ["prime-core", "install", "github-cli"]), \
+             patch("os.geteuid", return_value=1000), patch("shutil.which", return_value="/fake"), \
+             patch("subprocess.run") as run:
+            run.return_value.returncode = 7
+            self.assertEqual(core["main"](), 7)
+            run.assert_called_once_with(["sudo", "apt-get", "install", "gh"])
+
+
+if __name__ == "__main__":
+    unittest.main()

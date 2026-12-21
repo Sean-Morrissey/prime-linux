@@ -7,3 +7,8 @@ PartOf=prime-session.target
 OnCalendar=*-*-* *:00/5:00
 AccuracySec=15s
 Persistent=true
+
+# Not part of every session: prime-timers switches this on (enable --now) only while
+# quiet hours are on, and off again when that stops.
+[Install]
+WantedBy=prime-session.target

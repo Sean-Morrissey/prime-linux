@@ -3,7 +3,8 @@
 """prime-timetable — your week of classes and your reminders, with a note before each.
 
   prime-timetable                        open the Timetable window
-  prime-timetable --tick                 send what's due now (prime-timetable.timer, every minute)
+  prime-timetable --tick                 send what's due now (prime-timetable.timer, every minute,
+                                         switched on only while there is something to send)
   prime-timetable --next                 the next class today, in words (or nothing)
   prime-timetable --today                today's classes, one per line
   prime-timetable --remind TEXT WHEN     add a reminder: WHEN is "in 20 minutes", "at 5pm",
@@ -49,13 +50,25 @@ def load() -> dict:
     return d
 
 
-def save(d: dict) -> None:
+def save(d: dict, timer: bool = True) -> None:
     os.makedirs(os.path.dirname(FILE), exist_ok=True)
     tmp = FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(d, f, indent=1)
     os.chmod(tmp, 0o600)
     os.replace(tmp, FILE)
+    if timer:
+        sync_timer()
+
+
+def sync_timer() -> None:
+    """The every-minute check runs only while there is something to send: a class with
+    a note before it, or a reminder still to come. Every save goes through here."""
+    try:
+        subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "prime-timers"), "sync", "timetable"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 # ── reading times people type ────────────────────────────────────────────────
@@ -367,7 +380,8 @@ def main(argv: list) -> int:
         for t, b in msgs:
             notify(t, b)
         if msgs or any(r.get("done") for r in d["reminders"]):
-            save(d)
+            # only a reminder going out can end the need for the timer; tidying old ones can't
+            save(d, timer=any(t == "Reminder" for t, _b in msgs))
         return 0
     if argv[:1] == ["--next"]:
         c = next_class(load(), now())

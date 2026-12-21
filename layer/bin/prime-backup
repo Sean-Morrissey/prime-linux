@@ -10,6 +10,8 @@
   prime-backup stop              stop a backup that is running; what's on the drive is kept
   prime-backup auto              what the hourly timer runs: back up if the drive is
                                  plugged in, automatic backups are on and it's been an hour
+                                 (the timer itself runs only while a drive is chosen and
+                                 automatic backups are on: prime-timers)
   prime-backup set-auto on|off   back up every hour while the drive is plugged in
   prime-backup list              the backups on the drive, newest first (JSON)
 
@@ -82,6 +84,16 @@ def save(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, path)
+
+
+def sync_timer():
+    """The 15-minute check (prime-backup.timer) runs only while a drive is chosen and
+    automatic backups are on: choose, forget and set-auto each call this."""
+    try:
+        subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "prime-timers"), "sync", "backup"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def fstype(path):
@@ -614,17 +626,20 @@ def main(argv):
             state(drive=ident, last=0, result="", message="", finished=0)
         conf.update(id=ident, label=d["label"], versions=d["versions"], auto=conf.get("auto", True))
         save(CONF, conf)
+        sync_timer()
         say({"ok": True, "message": f"Backing up to {d['label']}", "versions": d["versions"]})
         return 0
     if cmd == "forget":
         if os.path.exists(CONF):
             os.unlink(CONF)
+        sync_timer()
         say({"ok": True, "message": "Backups stopped. The ones on the drive stay there"})
         return 0
     if cmd == "set-auto":
         conf = load(CONF, {})
         conf["auto"] = len(argv) > 2 and argv[2] == "on"
         save(CONF, conf)
+        sync_timer()
         say({"ok": True, "auto": conf["auto"]})
         return 0
     if cmd == "status":

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# prime:summary=switch each scheduled feature's timer on only while that feature is in use
+# prime-timers — four features need a clock ticking in the background. Each one's
+# timer runs only while the feature is in use, so a computer that uses none of them
+# wakes up for none of them.
+#
+#   prime-timers sync [FEATURE…]   switch each timer on or off to match its feature
+#                                  (all four when none is named)
+#   prime-timers status            one line each, tab-separated: feature, in use
+#                                  (yes/no), timer running (yes/no/unknown)
+#   prime-timers in-use FEATURE    exit 0 when the feature is in use
+#
+#   timetable    prime-timetable.timer    classes with a note before them, or a reminder still to come
+#   backup       prime-backup.timer       a backup drive is chosen and automatic backups are on
+#   night-light  prime-night-light.timer  night light is "on a schedule"
+#   quiet-hours  prime-quiet-hours.timer  quiet hours are on
+#
+# Everything that changes one of these settings calls `sync` for it; the session
+# runs `sync` once at every start (prime-timers.service) and Check and fix
+# repairs a timer that should be running and isn't. Only an installed Prime acts:
+# run from a copy of Prime elsewhere, or with no user service manager to talk to
+# (an installer in a container), it changes nothing and says so in its exit code.
+# PRIME_TIMERS_FORCE=1 lets tests act from a checkout (with a pretend systemctl).
+set -u
+BIN="$(dirname "$(readlink -f "$0")")"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/prime"
+FEATURES=(timetable backup night-light quiet-hours)
+
+# in_use <feature>: read the feature's own settings file, the way its tick reads it
+in_use() {
+    case "$1" in
+        timetable)
+            # the tick sends a note before a class (unless notes are off) and any reminder not yet sent
+            jq -e '((.classes // []) | length > 0) and ((.remind_before // 10) | tonumber? // 10 | . > 0)
+                   or ((.reminders // []) | any((.done // false) | not))' "$CFG/timetable.json" >/dev/null 2>&1 ;;
+        backup)
+            # prime-backup auto: a drive id, and automatic backups not switched off (on unless said)
+            jq -e 'type == "object" and ((.id // "") != "") and (if has("auto") then .auto == true else true end)' \
+                "$CFG/backup.json" >/dev/null 2>&1 ;;
+        night-light)
+            jq -e '.settings.night_light == "schedule"' "$CFG/settings.json" >/dev/null 2>&1 ;;
+        quiet-hours)
+            jq -e '.settings.dnd_schedule == "on"' "$CFG/settings.json" >/dev/null 2>&1 ;;
+        *) return 2 ;;
+    esac
+}
+
+known() { local f; for f in "${FEATURES[@]}"; do [ "$f" = "$1" ] && return 0; done; return 1; }
+
+installed() {
+    [ -n "${PRIME_TIMERS_FORCE:-}" ] && return 0
+    [ "$(readlink -f "$BIN/..")" = "$(readlink -f "$HOME/.local/share/prime-linux/layer" 2>/dev/null)" ]
+}
+
+# a user service manager is there to ask (not a container, a chroot or a test home)
+have_bus() { systemctl --user show-environment >/dev/null 2>&1; }
+
+running() { systemctl --user is-enabled --quiet "$1" 2>/dev/null && systemctl --user is-active --quiet "$1" 2>/dev/null; }
+
+sync_one() {   # sync_one <feature> — 0 when the timer now matches
+    local t="prime-$1.timer"
+    if in_use "$1"; then
+        running "$t" && return 0
+        systemctl --user enable --now "$t" >/dev/null 2>&1
+    else
+        systemctl --user is-enabled --quiet "$t" 2>/dev/null || systemctl --user is-active --quiet "$t" 2>/dev/null || return 0
+        systemctl --user disable --now "$t" >/dev/null 2>&1
+    fi
+}
+
+case "${1:-}" in
+    sync)
+        shift
+        [ $# -gt 0 ] || set -- "${FEATURES[@]}"
+        for f; do known "$f" || { echo "prime-timers: no feature called $f" >&2; exit 2; }; done
+        installed || exit 3
+        have_bus || exit 3
+        rc=0
+        for f; do sync_one "$f" || rc=1; done
+        exit $rc ;;
+    status)
+        bus=0; have_bus && bus=1
+        for f in "${FEATURES[@]}"; do
+            u=no; in_use "$f" && u=yes
+            r=unknown
+            if [ $bus = 1 ]; then r=no; running "prime-$f.timer" && r=yes; fi
+            printf '%s\t%s\t%s\n' "$f" "$u" "$r"
+        done ;;
+    in-use)
+        known "${2:-}" || { echo "prime-timers: name one of: ${FEATURES[*]}" >&2; exit 2; }
+        in_use "$2" ;;
+    *) sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

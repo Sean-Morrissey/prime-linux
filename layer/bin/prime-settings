@@ -428,6 +428,8 @@ def restore_tarball(path, *, save_current=False):
                  "--exclude=.config/prime/ai.key"], stdin=archive)
     if r.returncode:
         raise Refuse("Restore was interrupted. Choose the copy saved just before restoring.")
+    # the copy brings its own timetable, backup drive and schedules: their timers follow
+    sync_timers()
     # Older releases stored different generated theme files and implicit defaults.
     if os.path.isfile(os.path.join(CFG, "migrations")):
         migrate = os.path.join(BIN, "prime-migrate")
@@ -892,6 +894,19 @@ DOCK_OPTIONS = {
 }
 
 
+# a night light on a schedule and quiet hours each need a timer ticking; it runs only
+# while that is switched on (prime-timers keeps the timer matching the setting)
+TIMER_KEYS = (("night-light", "night_light"), ("quiet-hours", "dnd_schedule"))
+
+
+def sync_timers(*features):
+    """Switch the named features' timers on or off to match (prime-timers; all of them when none)."""
+    try:
+        run([os.path.join(BIN, "prime-timers"), "sync", *features], timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def apply_state(state):
     s = state["settings"]
     previous = load_state()["settings"]
@@ -909,6 +924,9 @@ def apply_state(state):
     elif any(previous.get(k) != s.get(k) for k in BAR_KEYS) and live():
         run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
     sync_layout(state)
+    changed = [f for f, k in TIMER_KEYS if previous.get(k) != s.get(k)]
+    if changed:
+        sync_timers(*changed)
     if live():
         if any(previous.get(k) != s.get(k) for k in DOCK_OPTIONS):
             if run(["systemctl", "--user", "restart", "prime-dock.service"]).returncode:

@@ -1,5 +1,5 @@
 [Unit]
-Description=Prime Linux desktop session (bars, clipboard history, popups, battery warning, daily checkup, timetable, night light, quiet hours)
+Description=Prime Linux desktop session (bars, clipboard history, popups, battery warning, daily checkup; the timetable, backup, night light and quiet hours timers join it only when switched on)
 PartOf=graphical-session.target
 After=graphical-session.target
-Wants=prime-bar@top.service prime-dock.service prime-cliphist-text.service prime-cliphist-image.service prime-clip-persist.service prime-osd.service prime-battery-alert.service swaync.service prime-checkup.timer prime-timetable.timer prime-night-light.timer prime-quiet-hours.timer prime-backup.timer
+Wants=prime-bar@top.service prime-dock.service prime-cliphist-text.service prime-cliphist-image.service prime-clip-persist.service prime-osd.service prime-battery-alert.service swaync.service prime-checkup.timer prime-timers.service

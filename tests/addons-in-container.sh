@@ -22,7 +22,8 @@ chmod -R a+rX "$DIST"
 cat > "$DIST/lifecycle.sh" <<'INNER'
 set -u
 fail=0
-ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+ck() { if ( eval "$2" ) >~/ck.log 2>&1; then echo "  PASS  $1"
+       else echo "  FAIL  $1"; tail -5 ~/ck.log | sed 's/^/        | /'; fail=$((fail+1)); fi; }
 export PRIME_NONINTERACTIVE=1
 mkdir -p ~/fake ~/apps
 printf '#!/bin/sh\nexit 0\n' > ~/fake/nemo
@@ -34,7 +35,7 @@ C="$PWD/layer/bin/prime-core"
 ck "Core runs with only python3"                 "$C status"
 ck "no add-ons before the collection"            "$C list | grep -q 'No portable add-ons'"
 ck "collection install needs agreement"          "! $C addon install-collection /dist/prime-addons-*.tar.gz"
-ck "collection installs, checksum verified"      "$C addon install-collection /dist/prime-addons-*.tar.gz --yes | grep -q 'Checksum: matches'"
+ck "collection installs, checksum verified"      "$C addon install-collection /dist/prime-addons-*.tar.gz --yes >~/collection.out; s=\$?; cat ~/collection.out; [ \$s = 0 ] && grep -q 'Checksum: matches' ~/collection.out"
 ck "all five add-ons listed"                     "[ \$($C list | grep -cE '^(ai|coding|creator|gaming|student) \\(') = 5 ]"
 ck "nothing enabled by installing"               "[ ! -e ~/.config/prime/addons ]"
 for a in ai coding creator gaming student; do

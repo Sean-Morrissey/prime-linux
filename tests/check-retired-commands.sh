@@ -10,6 +10,9 @@
 # prime-bar), which prime-dock starts when the dock app isn't installed and
 # add-ons fill through waybar-side.json.
 #
+# btop leaves the base package lists: nothing opens it (Activity is Prime's task
+# manager). It is not uninstalled from existing machines.
+#
 # A throwaway HOME; the migration is the only thing run.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"; L="$REPO/layer"; fail=0
@@ -32,6 +35,12 @@ ck "zoom keys still work through prime-window"       "grep -q 'prime-window zoom
 echo "== the side bar stays (the dock's fallback, add-ons' waybar-side.json)"
 ck "prime-dock still falls back to it"               "grep -q 'prime-bar\" side' $L/bin/prime-dock && [ -f $L/default/waybar/sidebar.jsonc ] && [ -f $L/default/waybar/sidebar.css ]"
 ck "add-ons may still use waybar-side.json"          "grep -q 'waybar-side.json' $L/bin/prime-addon"
+
+echo "== btop: in the base install, opened by nothing (Activity is Prime's)"
+for f in os/arch/packages.txt os/cachyos/archiso/packages_prime.x86_64; do
+    ck "btop is not in $f"                            "! grep -qx 'btop' $REPO/$f"
+done
+ck "an old menu row running btop still opens Activity" "grep -q 'btop|htop|top) exec \"\$BIN/prime-activity\"' $L/bin/prime-float"
 
 echo "== existing installs: the migration"
 ck "a migration tidies the leftovers"                "[ -n '$MIG' ] && [ -f '$MIG' ]"

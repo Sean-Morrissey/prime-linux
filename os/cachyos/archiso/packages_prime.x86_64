@@ -87,7 +87,6 @@ curl
 uv
 
 # --- day-to-day tools the workspace surfaces rely on ---------------------------------
-btop
 fastfetch
 pacman-contrib
 docker

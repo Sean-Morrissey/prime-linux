@@ -98,7 +98,6 @@ celluloid
 gnome-software
 flatpak
 nwg-displays
-btop
 fastfetch
 xdg-utils
 xdg-user-dirs

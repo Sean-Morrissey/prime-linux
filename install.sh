@@ -471,7 +471,10 @@ else
             warn "Couldn't add Prime to the login screen — pick Hyprland there instead (Update everything retries)"; fi
     fi
     if command -v flatpak >/dev/null; then
-        if flatpak remotes --system --columns=name 2>/dev/null | grep -Fxq flathub ||
+        # Even listing remotes can initialize Flatpak's user directories.
+        if [ "$DRY" = 1 ]; then
+            info "[dry-run] Check the Flathub remote and add it if online"
+        elif flatpak remotes --system --columns=name 2>/dev/null | grep -Fxq flathub ||
            { [ "$online" = 1 ] && run sudo flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo; }; then
             ok "App Store: Flathub configured"
         else

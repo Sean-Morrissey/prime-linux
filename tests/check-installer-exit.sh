@@ -19,18 +19,22 @@ done
 # Flathub is optional when setup can proceed with installed packages.
 store=$(sed -n '/^    if command -v flatpak /,/^    fi$/p' install.sh)
 test -n "$store"
-for mode in configured online offline unreachable; do
+for mode in configured online offline unreachable preview; do
     output=$(bash -euc '
         mode=$1
         online=1
         if [[ $mode == offline ]]; then online=0; fi
+        DRY=0
+        if [[ $mode == preview ]]; then DRY=1; fi
         flatpak() { if [[ $mode == configured ]]; then echo flathub; fi; }
+        info() { echo preview; }
         run() { echo attempted; [[ $mode == online ]]; }
         ok() { echo enabled; }
         warn() { echo pending; }
         eval "$2"
     ' _ "$mode" "$store")
     case "$mode" in
+        preview) [[ $output == preview ]] ;;
         configured) [[ $output == enabled ]] ;;
         online) [[ $output == $'attempted\nenabled' ]] ;;
         offline) [[ $output == pending ]] ;;

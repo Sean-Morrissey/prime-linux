@@ -391,7 +391,7 @@ done
 # A unit Prime no longer ships leaves a dead link behind (and its enable link): remove
 # those, and only those — links that point anywhere else are left alone.
 u_gone=" "
-for u_dst in "$HOME/.config/systemd/user"/*; do
+[ -d "$LAYER/systemd" ] && for u_dst in "$HOME/.config/systemd/user"/*; do   # no layer units dir: prune nothing
     [ -L "$u_dst" ] && [ ! -e "$u_dst" ] || continue
     case "$(readlink "$u_dst")" in "$LAYER"/systemd/*) rm -f "$u_dst"; u_gone="$u_gone$(basename "$u_dst") " ;; esac
 done

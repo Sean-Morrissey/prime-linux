@@ -4,7 +4,7 @@
 # Safe on a real desktop. Everything runs against a fake HOME in a temp folder; the real
 # ~/.gitconfig is only read (hashed) to prove it didn't change.
 #
-#   1. check-packs.sh refuses to start outside a container or a declared throwaway account,
+#   1. check-packs.sh refuses to start without the throwaway-account token (even in a container),
 #      and touches nothing in the (fake) home when it refuses.
 #   2. Its isolation block sends `git config --global` to a temp file, scrubs inherited git
 #      overrides, and leaves a sentinel global config unchanged on success, on error, and
@@ -33,8 +33,7 @@ echo "== the suite refuses to run in a real account"
 H="$(fake_home refuse)"; G="$(sum "$H/.gitconfig")"; X="$(sum "$H/.config/git/config")"
 # shellcheck disable=SC2034  # read inside the ck string below
 before="$(find "$H" | sort)"
-out="$(env -u PRIME_TEST_THROWAWAY_ACCOUNT HOME="$H" XDG_CONFIG_HOME="$H/.config" \
-       PRIME_TEST_CONTAINER_MARKERS="$WORK/no-such-marker" bash "$PACKS" 2>&1)"; rc=$?
+out="$(env -u PRIME_TEST_THROWAWAY_ACCOUNT HOME="$H" XDG_CONFIG_HOME="$H/.config" bash "$PACKS" 2>&1)"; rc=$?
 ck "refuses with exit 2"                      "[ $rc = 2 ]"
 ck "says why, and how to run it properly"     "grep -q 'packs-in-container.sh' <<<\"\$out\""
 ck "sentinel unchanged"                       "same_sentinel '$H' '$G' '$X'"

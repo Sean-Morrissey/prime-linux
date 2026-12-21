@@ -101,18 +101,38 @@ sleep 5
 ck "falls back (runs every ~2 s)"         "n=\$(runs); [ \$n -ge 2 ] && [ \$n -le 5 ]"
 
 stop_all
+echo "== a player quits without an event (playerctl stays silent): a shown item still corrects itself"
+: > "$T/runs"; echo play > "$T/state"
+PATH="$T/bin:$PATH" "$W" --on mpris --every-shown 1 -- "$T/status" > "$T/out6" & PIDS+=($!)
+wait_for 'grep -q "\"play\"" '"$T/out6"
+: > "$T/state"                                   # the player is gone; no event arrives
+ck "shown item hides again without an event" "wait_for 'tail -1 $T/out6 | grep -qx \"{\\\"text\\\":\\\"\\\"}\"'"
+
+stop_all
+echo "== a status command that fails is tried again soon"
+cat > "$T/flaky" <<'EOS'
+#!/usr/bin/env bash
+echo x >> "$T/flaky-runs"
+[ "$(wc -l < "$T/flaky-runs")" -ge 2 ] || exit 1
+echo '{"text":"ok"}'
+EOS
+chmod +x "$T/flaky"; rm -f "$T/flaky-runs"
+"$W" --on "file:$T/never" -- "$T/flaky" > "$T/out7" & PIDS+=($!)
+ck "failed first run retried within a few seconds" "wait_for 'grep -q ok $T/out7'"
+
+stop_all
 echo "== stops cleanly, and takes its event tool with it"
 PATH="$T/bin:$PATH" "$W" --on mpris -- "$T/status" > /dev/null & p=$!
-wait_for "pgrep -P $p >/dev/null"
-child="$(pgrep -P "$p" | head -1)"
+wait_for "pgrep -P $p -f playerctl >/dev/null"
+child="$(pgrep -P "$p" -f playerctl | head -1)"
 kill -TERM "$p"; wait "$p" 2>/dev/null
 ck "watcher stopped on TERM"              "! kill -0 $p"
 ck "its playerctl stopped too"            "wait_for '! kill -0 $child 2>/dev/null'"
 
 echo "== the default bar uses it"
 for m in custom/media custom/mediaPlay custom/mediaPrev custom/mediaNext custom/audio custom/recording custom/keyboard; do
-    ck "$m: event-driven, no interval, restarts if it dies" \
-       "python3 -c 'import json,re,sys;t=open(\"$CFG\").read();t=re.sub(r\"^\\s*//.*\$\",\"\",t,flags=re.M);c=json.loads(re.sub(r\",(\\s*[}\\]])\",r\"\\1\",t));m=c[\"$m\"];sys.exit(0 if \"prime-bar-watch\" in m[\"exec\"] and \"interval\" not in m and m.get(\"restart-interval\") else 1)'"
+    ck "$m: event-driven, no interval, restarts if it dies, has a safety timer" \
+       "python3 -c 'import json,re,sys;t=open(\"$CFG\").read();t=re.sub(r\"^\\s*//.*\$\",\"\",t,flags=re.M);c=json.loads(re.sub(r\",(\\s*[}\\]])\",r\"\\1\",t));m=c[\"$m\"];e=m[\"exec\"];sys.exit(0 if \"prime-bar-watch\" in e and \"interval\" not in m and m.get(\"restart-interval\") and \"--every \" in e and (\"--on mpris\" not in e or \"--every-shown\" in e) else 1)'"
 done
 
 echo; [ $fail = 0 ] && echo "bar watch: all passed" || echo "bar watch: $fail failed"

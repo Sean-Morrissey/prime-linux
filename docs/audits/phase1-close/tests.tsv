@@ -101,8 +101,8 @@ rc7-supplement	tests/check-login-theme.py	8
 release-gate	tests/check-portable.sh	ALL PASSED
 release-gate	tests/install-in-container.sh	exit 0
 phase-a	tests/check-test-isolation.sh	21
-phase-a	tests/check-bar-watch.sh	23
+phase-a	tests/check-bar-watch.sh	25
 phase-a	tests/check-bar-dnd.sh	4
-phase-a	tests/check-public-units.sh	6
+phase-a	tests/check-public-units.sh	7
 phase-a	tests/packs-in-container.sh	104
 phase-a	tests/recovery-in-container.sh	3 (3 explained skips: v2026.10.0 baseline gone)

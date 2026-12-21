@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pack checks, run inside a fresh install (by packs-in-container.sh, or by hand in a
-# throwaway account with PRIME_TEST_THROWAWAY_ACCOUNT=1; it refuses anywhere else). Enables every pack non-interactively, checks what each one
+# throwaway account with PRIME_TEST_THROWAWAY_ACCOUNT=1; it refuses without it). Enables every pack non-interactively, checks what each one
 # adds, then disables it again and checks it's all gone.
 #
 #   PRIME_ADDON_PACKAGES=check (default) resolve packages + Flathub ids, install nothing
@@ -8,13 +8,10 @@
 set -u
 
 # Refuse to run in a real account (D65): enabling the packs rewrites the account's settings,
-# and on 2026-12-17 it replaced the owner's git identity. Run it through
-# tests/packs-in-container.sh, or declare a throwaway account with PRIME_TEST_THROWAWAY_ACCOUNT=1.
-in_container() {
-    local m; for m in ${PRIME_TEST_CONTAINER_MARKERS:-/.dockerenv /run/.containerenv}; do [ -e "$m" ] && return 0; done
-    return 1
-}
-if ! in_container && [ "${PRIME_TEST_THROWAWAY_ACCOUNT:-0}" != 1 ]; then
+# and on 2026-12-17 it replaced the owner's git identity. Only an explicit token counts —
+# being in "a container" doesn't, because toolbox/distrobox/devcontainers share the real
+# home. tests/packs-in-container.sh sets it; set it by hand only in a throwaway account.
+if [ "${PRIME_TEST_THROWAWAY_ACCOUNT:-0}" != 1 ]; then
     echo "check-packs.sh: refusing to run here — it changes this account's settings." >&2
     echo "  Run tests/packs-in-container.sh, or set PRIME_TEST_THROWAWAY_ACCOUNT=1 in a throwaway account." >&2
     exit 2

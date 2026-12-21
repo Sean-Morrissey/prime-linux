@@ -39,7 +39,7 @@ docker cp "$REPO/." "$NAME":/home/alex/src-worktree    # uncommitted changes too
 docker exec "$NAME" bash -c 'rm -rf /home/alex/src-worktree/.git && cp -a /home/alex/src-worktree/. /home/alex/src/ &&
     chown -R alex: /home/alex/src && cd /home/alex/src && sudo -u alex git add -A && sudo -u alex git -c user.name=t -c user.email=t@t commit -qm wip || true'
 
-ENV=(-e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e USER=alex -e "PRIME_GPU=${PRIME_GPU:-none}"
+ENV=(-e PRIME_TEST_THROWAWAY_ACCOUNT=1 -e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e USER=alex -e "PRIME_GPU=${PRIME_GPU:-none}"
      -e "PRIME_ADDON_PACKAGES=$([ "${FULL:-0}" = 1 ] && echo install || echo check)")
 echo "== install"
 docker exec -u alex "${ENV[@]}" "$NAME" bash /home/alex/src/install.sh > "${TMPDIR:-/tmp}/prime-packs-install.log" 2>&1 || { echo "install failed — last lines:"; tail -n 25 "${TMPDIR:-/tmp}/prime-packs-install.log"; exit 1; }

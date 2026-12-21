@@ -37,5 +37,10 @@ ck "its enable link removed too"             "[ ! -L '$U/timers.target.wants/gon
 ck "current Prime unit kept"                 "[ -L '$U/kept.service' ]"
 ck "someone else's links untouched"          "[ -L '$U/someone-elses.service' ] && [ -L '$U/mine.service' ]"
 
+mkdir -p "$T/nolayer"; ln -s "$T/nolayer/systemd/x.service" "$U/x.service"
+# shellcheck disable=SC2034  # read by the eval'd block
+( HOME="$T/home" LAYER="$T/nolayer"; eval "$BLOCK" )
+ck "a missing layer units folder prunes nothing" "[ -L '$U/x.service' ] && [ -L '$U/someone-elses.service' ]"
+
 echo; [ $fail = 0 ] && echo "public units: all passed" || echo "public units: $fail failed"
 [ $fail = 0 ]

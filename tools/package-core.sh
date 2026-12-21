@@ -10,7 +10,8 @@ stage=$(mktemp -d "$out/.core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 prefix="prime-$stamp/"
 git archive --format=tar.gz --prefix="$prefix" -o "$stage/prime-core-$stamp.tar.gz" "$commit" -- \
-    LICENSE docs/CORE.md layer/bin/prime-core layer/lib/prime_apps.py layer/lib/prime_modules.py
+    LICENSE docs/CORE.md docs/COMPATIBILITY.md layer/bin/prime-core layer/lib/prime_apps.py layer/lib/prime_modules.py \
+    layer/lib/prime_distro.py layer/lib/prime_roles.py layer/lib/prime_core_files.py layer/lib/prime_catalogue.json
 git archive --format=tar.gz --prefix="$prefix" -o "$stage/prime-addons-$stamp.tar.gz" "$commit" -- \
     docs/PACKS.md layer/addons
 (

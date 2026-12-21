@@ -39,15 +39,71 @@ def exercise(app, argv):
     print("  PASS  V6: assistant permission is three selectable rows with a scope each, and a note it applies later")
     # V2: Everyday use saves a preference; it doesn't claim to install anything
     uses = labels(win.stack.get_child_by_name("uses"))
-    assert "Saves your preference" in uses and "browser and email" in uses and "Prime adds the right apps" not in uses, uses
+    assert "Saves your preference" in uses and "email" in uses and "Prime adds the right apps" not in uses, uses
+    assert "can add a browser" not in uses, uses
     assert "Each pack adds" not in uses and "Most of these add" in uses, uses
     real_apply = g["apply_answers"]
     with patch.dict(real_apply.__globals__, subprocess=Mock(), settings=lambda *a, **k: (True, "")):
         got = real_apply({"name": "Sam", "uses": ["everyday"]}, interactive=False)
     every = [r for r in got if r[0] == "Everyday use"]
-    assert every and every[0][2] is True and "Saved" in every[0][1] and "browser" in " ".join(every[0][1:2] + every[0][3:]), got
-    print("  PASS  V2: Everyday use says it saves a preference, where to add a browser and email app, "
+    assert every and every[0][2] is True and "Saved" in every[0][1] and "email" in " ".join(every[0][1:2] + every[0][3:]), got
+    print("  PASS  V2: Everyday use says it saves a preference, where to add an email app, "
           "and the summary shows it was saved")
+    # D1: the computer, as prime-addon detects it (PRIME_DETECT below): one line, suggestions ticked
+    assert "This computer: Desktop · AMD graphics card (16 GB) · Bluetooth" in uses, uses
+    rows = {r.get_title(): r for r in walk(win.stack.get_child_by_name("uses")) if isinstance(r, Adw.ActionRow)}
+    assert win.use_checks["gaming"].get_active() and "graphics card" in rows["Gaming"].get_subtitle(), rows["Gaming"].get_subtitle()
+    assert not any(win.use_checks[u].get_active() for u in ("coding", "creating", "studying", "everyday"))
+    assert "A code editor" in rows["Coding"].get_subtitle()
+    print("  PASS  D1: the uses page names the detected computer; the suggested pack is ticked with its reason")
+    # D2: no browser here: a ticked Firefox row; unticking a suggestion is respected
+    assert win.browser_check is not None and win.browser_check.get_active() and "Web browser — Firefox" in rows, rows
+    win.stack.set_visible_child_name("uses")
+    win.use_checks["gaming"].set_active(False)
+    win.go(1)
+    assert win.a["uses"] == [] and win.a["browser"] is True, win.a
+    win.use_checks["gaming"].set_active(True)
+    win.browser_check.set_active(False)
+    win.go(-1)
+    win.go(1)
+    assert win.a["uses"] == ["gaming"] and win.a["browser"] is False, win.a
+    win.go(-1)
+    win.go(1, skip=True)
+    assert win.a["uses"] == [] and win.a["browser"] is False, win.a
+    settings.assert_not_called()
+    apply.assert_not_called()
+    print("  PASS  D2: no browser: a ticked Firefox row; unticking and skipping are kept; nothing applied before Finish")
+    # D3: Firefox is installed the way packs are: the same window, one password prompt
+    with patch.dict(real_apply.__globals__, subprocess=Mock(), settings=lambda *a, **k: (True, "")):
+        got = real_apply({"name": "Sam", "uses": ["gaming"], "browser": True}, interactive=True)
+        popen = real_apply.__globals__["subprocess"].Popen
+        script = popen.call_args.args[0][-1]
+        assert popen.call_count == 1 and "enable gaming" in script and "PRIME_NONINTERACTIVE=1" in script \
+            and script.index("enable gaming") < script.index("get firefox") and "ok browser" in script, script
+    assert ("Web browser", "Installing…", "installing", "Firefox, in the same window") in got, got
+    with patch.dict(real_apply.__globals__, subprocess=Mock(), settings=lambda *a, **k: (True, "")):
+        got = real_apply({"name": "Sam", "uses": [], "browser": True}, interactive=False)
+        none = real_apply({"name": "Sam", "uses": []}, interactive=False)
+    assert ("Web browser", "run: prime-addon get firefox", False) in got and not [r for r in none if r[0] == "Web browser"]
+    print("  PASS  D3: Firefox goes in the packs' install window after them")
+    # D4: a browser is here, or detection fails: no Firefox row; failing: Welcome as before
+    Welcome = type(win)
+    for hw, line, row in (({"summary": "Laptop · Intel graphics", "tests": {"laptop", "gpu:intel", "browser"},
+                            "suggest": {}}, "This computer: Laptop · Intel graphics", False),
+                          (None, None, False)):
+        with patch.dict(g["detected"].__globals__, detected=lambda hw=hw: hw):
+            w2 = Welcome(app)
+        page = w2.stack.get_child_by_name("uses")
+        assert w2.browser_check is None and not any(c.get_active() for c in w2.use_checks.values())
+        assert (line in labels(page)) if line else "This computer" not in labels(page), labels(page)
+        assert "Game launchers" in labels(page)
+        w2.destroy()
+    real_detect = g["detected"]
+    for broken in (Mock(side_effect=OSError), Mock(return_value=Mock(returncode=1, stdout="")),
+                   Mock(return_value=Mock(returncode=0, stdout="not json"))):
+        with patch.object(real_detect.__globals__["subprocess"], "run", broken):
+            assert real_detect() is None
+    print("  PASS  D4: a browser here, or detection failing: no Firefox row and nothing ticked; failure looks as before")
     # V4: encryption, said without promises, one way forward
     for laptop in ("yes", "no"):
         with patch.dict(os.environ, PRIME_FAKE_LAPTOP=laptop):
@@ -125,6 +181,11 @@ def exercise(app, argv):
     win.fill_done([("Gaming pack", "Installing…", "installing", "")])
     win.land_installs({"gaming": True})
     assert title() == "You're all set", title()
+    win.fill_done([("Web browser", "Installing…", "installing", "")])
+    win.land_installs({"browser": True})
+    assert win.done_rows[0][:3] == ("Web browser", "Installed", True) and \
+        title() == "You're all set", win.done_rows
+    print("  PASS  D3: …and its summary row lands like a pack's")
     print("  PASS  V3: 'Setting things up…' until every result lands, then all set or what needs a look; "
           "distinct icons, nothing truncated")
     fix = "Couldn’t confirm the change. Check Settings → Updates."
@@ -139,7 +200,8 @@ def exercise(app, argv):
     win.destroy()
 
 
-with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home, PRIME_NO_LIVE="1", PRIME_FAKE_ENCRYPTED="no"):
+with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home, PRIME_NO_LIVE="1", PRIME_FAKE_ENCRYPTED="no",
+                                                     PRIME_DETECT="gpu:amd gpu:discrete bluetooth vram:16"):
     g = runpy.run_path(str(Path(__file__).resolve().parents[1] / "layer/bin/prime-welcome"), run_name="welcome")
     gui = g["gui"]
     settings, apply = Mock(), Mock(return_value=[])

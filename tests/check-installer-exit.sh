@@ -16,6 +16,29 @@ for status in 0 17; do
     echo "  PASS  preserves status $status after early refresh exit"
 done
 
+# Flathub is optional when setup can proceed with installed packages.
+store=$(sed -n '/^    if command -v flatpak /,/^    fi$/p' install.sh)
+test -n "$store"
+for mode in configured online offline unreachable; do
+    output=$(bash -euc '
+        mode=$1
+        online=1
+        if [[ $mode == offline ]]; then online=0; fi
+        flatpak() { if [[ $mode == configured ]]; then echo flathub; fi; }
+        run() { echo attempted; [[ $mode == online ]]; }
+        ok() { echo enabled; }
+        warn() { echo pending; }
+        eval "$2"
+    ' _ "$mode" "$store")
+    case "$mode" in
+        configured) [[ $output == enabled ]] ;;
+        online) [[ $output == $'attempted\nenabled' ]] ;;
+        offline) [[ $output == pending ]] ;;
+        unreachable) [[ $output == $'attempted\npending' ]] ;;
+    esac
+    echo "  PASS  installer Flathub path $mode"
+done
+
 # Replay the login setup with no real package or systemd operations.
 login=$(sed -n '/^    if \[ -z "\$dm" \] .*display-manager/,/^    fi$/p' install.sh)
 test -n "$login"

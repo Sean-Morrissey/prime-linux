@@ -471,8 +471,12 @@ else
             warn "Couldn't add Prime to the login screen — pick Hyprland there instead (Update everything retries)"; fi
     fi
     if command -v flatpak >/dev/null; then
-        run sudo flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-        ok "App Store: Flathub enabled"
+        if flatpak remotes --system --columns=name 2>/dev/null | grep -Fxq flathub ||
+           { [ "$online" = 1 ] && run sudo flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo; }; then
+            ok "App Store: Flathub configured"
+        else
+            warn "Flathub is unavailable. Run setup again when online to add it. Desktop setup will continue."
+        fi
     fi
     if [ -z "$dm" ] && ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
         login_service=sddm

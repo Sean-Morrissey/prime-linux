@@ -3,6 +3,10 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.4 — 2026-12-21
+
+- Desktop setup can finish offline when the required packages are already installed. Prime reuses an existing Flathub remote and explains how to retry if Flathub is unavailable.
+
 ## v2026.12.3-rc.3 — 2026-12-21
 
 Release candidate. Base Prime for any computer: it looks at the hardware and suggests what fits, and it stops installing or running things most people never use.

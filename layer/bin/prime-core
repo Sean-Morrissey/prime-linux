@@ -61,8 +61,9 @@ def desktop_command(role):
     if role == "files":
         return ["xdg-open", str(Path.home())]
     if role == "terminal":
-        choices = [["xdg-terminal-exec"], ["x-terminal-emulator"], ["kitty"], ["konsole"],
-                   ["gnome-terminal"], ["kgx"], ["alacritty"], ["foot"], ["xterm"]]
+        terminals = ("xdg-terminal-exec", "x-terminal-emulator", "kitty", "konsole",
+                     "gnome-terminal", "kgx", "alacritty", "foot", "xterm")
+        choices = [[program] for program in terminals]
     else:
         desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
         choices = []
@@ -118,7 +119,7 @@ def main():
     if args.verb == "create":
         initial = ["open", args.role] if args.command is None else ["exec", *args.command]
         folder = prime_modules.create(args.name, initial, ROLES)
-        print(f"Created {folder}. Edit portable.json to change the action.")
+        print(f"Edit the new action in {folder / 'portable.json'}")
         print(f"Preview with prime-core run {args.name} start --preview")
         return 0
     if args.verb == "validate":

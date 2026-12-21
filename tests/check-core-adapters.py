@@ -147,14 +147,14 @@ class Planning(Base):
 
     def test_native_names(self):
         expected = {
-            "arch": "pacman -S --needed blender libreoffice-fresh github-cli",
-            "cachyos": "pacman -S --needed blender libreoffice-fresh github-cli",
-            "debian": "apt-get install blender libreoffice gh",
-            "ubuntu": "apt-get install blender libreoffice gh",
-            "fedora": "dnf install blender libreoffice gh",
-            "rocky": "dnf install blender libreoffice gh",
-            "opensuse-leap": "zypper install blender libreoffice gh",
-            "opensuse-tumbleweed": "zypper install blender libreoffice gh",
+            "arch": "pacman -S --needed -- blender libreoffice-fresh github-cli",
+            "cachyos": "pacman -S --needed -- blender libreoffice-fresh github-cli",
+            "debian": "apt-get install -- blender libreoffice gh",
+            "ubuntu": "apt-get install -- blender libreoffice gh",
+            "fedora": "dnf install -- blender libreoffice gh",
+            "rocky": "dnf install -- blender libreoffice gh",
+            "opensuse-leap": "zypper install -- blender libreoffice gh",
+            "opensuse-tumbleweed": "zypper install -- blender libreoffice gh",
         }
         for key, line in expected.items():
             with self.subTest(release=key):
@@ -162,9 +162,9 @@ class Planning(Base):
                 self.assertEqual(re.sub(r"^(sudo|pkexec) ", "", out), line)
 
     def test_yes_flags(self):
-        for key, line in {"arch": "pacman -S --needed --noconfirm ripgrep",
-                          "debian": "apt-get install -y ripgrep", "fedora": "dnf install -y ripgrep",
-                          "opensuse-leap": "zypper --non-interactive install ripgrep"}.items():
+        for key, line in {"arch": "pacman -S --needed --noconfirm -- ripgrep",
+                          "debian": "apt-get install -y -- ripgrep", "fedora": "dnf install -y -- ripgrep",
+                          "opensuse-leap": "zypper --non-interactive install -- ripgrep"}.items():
             with self.subTest(release=key):
                 self.release(key)
                 out = self.cli("plan", "--yes", "ripgrep")[0]
@@ -174,7 +174,7 @@ class Planning(Base):
         self.assertIn("firefox-esr", self.plan("debian", "firefox")[0])
         self.assertIn("MozillaFirefox", self.plan("opensuse-tumbleweed", "firefox")[0])
         out = self.plan("ubuntu", "firefox", "git")[0]
-        self.assertIn("apt-get install git", out)
+        self.assertIn("apt-get install -- git", out)
         self.assertIn("flatpak install --user flathub org.mozilla.firefox", out)
         self.assertIn("Snap", out)
         out = self.plan("opensuse-leap", "obs")[0]
@@ -223,8 +223,8 @@ class Planning(Base):
 
 class Installing(Base):
     MANAGERS = {"arch": "pacman", "debian": "apt-get", "fedora": "dnf", "suse": "zypper"}
-    INSTALL = {"arch": "pacman -S --needed --noconfirm ripgrep", "debian": "apt-get install -y ripgrep",
-               "fedora": "dnf install -y ripgrep", "suse": "zypper --non-interactive install ripgrep"}
+    INSTALL = {"arch": "pacman -S --needed --noconfirm -- ripgrep", "debian": "apt-get install -y -- ripgrep",
+               "fedora": "dnf install -y -- ripgrep", "suse": "zypper --non-interactive install -- ripgrep"}
 
     def each(self):
         for family, key in FAMILY_SAMPLE.items():
@@ -409,7 +409,11 @@ class Removal(Base):
         (folder / "notes.txt").unlink()
         (folder / "layer/lib/__pycache__").mkdir()
         (folder / "layer/lib/__pycache__/prime_distro.cpython-313.pyc").touch()
-        done = run("remove-core")
+        unasked = run("remove-core")
+        self.assertEqual(unasked.returncode, prime_distro.CONFIRM, unasked.stderr)
+        self.assertIn("run again with --yes", unasked.stderr)
+        self.assertTrue(folder.is_dir(), "nothing is removed without agreement")
+        done = run("remove-core", "--yes")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(folder.exists())
         self.assertEqual(list(folder.parent.iterdir()), [])
@@ -424,11 +428,45 @@ class Removal(Base):
                        capture_output=True)
         keep = self.home / ".config/prime/settings.json"
         keep.write_text("{}")
-        subprocess.run([core, "remove-core", "--personal-addons"], env=self.env, check=True,
+        subprocess.run([core, "remove-core", "--personal-addons", "--yes"], env=self.env, check=True,
                        capture_output=True)
         self.assertFalse(folder.exists())
         self.assertFalse((self.home / ".config/prime/addons.d").exists())
         self.assertTrue(keep.is_file())
+        backups = list((self.home / ".local/share/prime/addon-backups").glob("studio--removed-*"))
+        self.assertEqual(len(backups), 1, "a personal add-on is moved to a backup, never deleted")
+        self.assertTrue((backups[0] / "portable.json").is_file())
+
+    def test_remove_core_only_acts_on_core_integration_files(self):
+        """Audit 2: a record naming a file outside Core's integration folders is ignored,
+        even if the file carries Core's marker and mentions this Core."""
+        folder = self.extracted()
+        core = folder / "layer/bin/prime-core"
+        marker = f"# Written by Prime Core for the add-on zz; x\nnotes mentioning {core}\n"
+        mine = self.home / "Documents/mine.txt"
+        mine.parent.mkdir(parents=True)
+        mine.write_text(marker)
+        data = self.home / ".local/share"
+        escape = data / "applications/../mine2.txt"
+        escape.parent.mkdir(parents=True, exist_ok=True)
+        (data / "mine2.txt").write_text(marker)
+        ours = data / "applications/prime-addon-zz--a.desktop"
+        ours.write_text(marker)
+        records = self.home / ".local/state/prime/addon-integrations"
+        records.mkdir(parents=True)
+        (records / "zz.json").write_text(json.dumps([str(mine), "../../Documents/mine.txt",
+                                                     "applications/../mine2.txt",
+                                                     "applications/prime-addon-zz--a.desktop"]))
+        result = subprocess.run([str(core), "remove-core", "--preview"], env=self.env, capture_output=True,
+                                text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("mine.txt", result.stdout)
+        self.assertNotIn("mine2.txt", result.stdout)
+        self.assertIn(f"Would remove {ours}", result.stdout)
+        subprocess.run([str(core), "remove-core", "--yes"], env=self.env, check=True, capture_output=True)
+        self.assertTrue(mine.is_file())
+        self.assertTrue((data / "mine2.txt").is_file())
+        self.assertFalse(ours.exists())
 
     def test_refuses_checkouts_and_the_desktop(self):
         _, err = self.cli("remove-core", "--preview", code=1)

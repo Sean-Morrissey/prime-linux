@@ -141,7 +141,7 @@ else
 fi
 expect shipped_preview 0 "^xdg-open $HOME\$" run coding files --preview
 # The example add-on's whole life from the packaged Core: pack, install (it runs
-# Python inside Blender, so it needs --allow-code), enable, preview, disable, remove.
+# Blender with a Python expression, so it needs --allow-commands), enable, preview, disable, remove.
 dist=$(mktemp -d)
 example="$core/examples/addons/open-in-studio"
 steps=""
@@ -152,8 +152,8 @@ addon_step() { # addon_step <label> <code> <pattern> <args...>
     else steps+="$label=FAIL(exit $rc: $(cat "$out" "$err" | tail -2 | tr '\n' ' ')) "; fi
 }
 addon_step pack 0 "open-in-studio-1.0.0.tar.gz" pack "$example" -o "$dist"
-addon_step refuse-code 1 "run again with --allow-code" addon install "$dist/open-in-studio-1.0.0.tar.gz" --yes
-addon_step install 0 "Checksum: matches" addon install "$dist/open-in-studio-1.0.0.tar.gz" --yes --allow-code
+addon_step refuse-commands 1 "run again with --allow-commands" addon install "$dist/open-in-studio-1.0.0.tar.gz" --yes
+addon_step install 0 "Checksum: matches" addon install "$dist/open-in-studio-1.0.0.tar.gz" --yes --allow-commands
 addon_step enable 0 "is on" addon enable open-in-studio --yes
 addon_step preview 0 "^blender --python-expr .* -- $HOME/part.stl\$" run open-in-studio blender "$HOME/part.stl" --preview
 addon_step disable 0 "is off" addon disable open-in-studio
@@ -170,7 +170,7 @@ fi
 # ── removal ──────────────────────────────────────────────────────────────────
 expect remove_preview 0 "Would remove $core" remove-core --preview
 before=$(find "$HOME" /tmp -xdev 2>/dev/null | grep -v "^$core" | grep -v "^$out\$" | grep -v "^$err\$" | sort)
-run remove-core
+run remove-core --yes
 after=$(find "$HOME" /tmp -xdev 2>/dev/null | grep -v "^$out\$" | grep -v "^$err\$" | sort)
 if [ $rc = 0 ] && [ ! -e "$core" ] && [ "$before" = "$after" ] && [ -f "$HOME/.config/prime/addons.d/hello/portable.json" ] \
         && { [ -z "$EXPECT_FAMILY" ] || command -v rg >/dev/null; }; then

@@ -20,13 +20,13 @@ echo "Evidence in $OUT"
 
 # name | image | family | expected ID | expected `plan blender` (no sudo)
 TARGETS=(
-  "arch|archlinux:latest|arch|arch|pacman -S --needed blender"
-  "cachyos|cachyos/cachyos:latest|arch|cachyos|pacman -S --needed blender"
-  "debian|debian:stable-slim|debian|debian|apt-get install blender"
-  "ubuntu|ubuntu:26.04|debian|ubuntu|apt-get install blender"
-  "fedora|fedora:latest|fedora|fedora|dnf install blender"
-  "leap|opensuse/leap:latest|suse|opensuse-leap|zypper install blender"
-  "tumbleweed|opensuse/tumbleweed:latest|suse|opensuse-tumbleweed|zypper install blender"
+  "arch|archlinux:latest|arch|arch|pacman -S --needed -- blender"
+  "cachyos|cachyos/cachyos:latest|arch|cachyos|pacman -S --needed -- blender"
+  "debian|debian:stable-slim|debian|debian|apt-get install -- blender"
+  "ubuntu|ubuntu:26.04|debian|ubuntu|apt-get install -- blender"
+  "fedora|fedora:latest|fedora|fedora|dnf install -- blender"
+  "leap|opensuse/leap:latest|suse|opensuse-leap|zypper install -- blender"
+  "tumbleweed|opensuse/tumbleweed:latest|suse|opensuse-tumbleweed|zypper install -- blender"
   "alpine|alpine:latest||alpine|"
 )
 

@@ -84,12 +84,12 @@ ck "list tools read without asking"                 "in_home $S run list_shortcu
 echo "== autonomy levels"
 in_home "$S" autonomy auto-user >/dev/null
 ck "auto-user: looks change without asking"         "in_home $S run set_accent '{\"color\":\"purple\"}' --actor ai | grep -q true && [ \"\$(accent)\" = c084fc ]"
-ck "auto-user: updates still ask"                   "in_home $S run start_update '{}' --actor ai | grep -q declined"
+ck "auto-user: updates still ask"                   "in_home $S run start_update '{}' --actor ai | grep -q denied"
 in_home "$S" autonomy auto-all >/dev/null
-ck "auto-all: restoring old settings still asks (pinned)" "in_home $S run restore_desktop '{\"backup\":\"latest\"}' --actor ai | grep -q declined"
+ck "auto-all: restoring old settings is refused" "in_home $S run restore_desktop '{\"backup\":\"latest\"}' --actor ai | grep -q denied"
 ck "auto-all: after reading untrusted content, asks" "in_home $S run set_accent '{\"color\":\"pink\"}' --actor ai --untrusted 'a web page' | grep -q declined"
-ck "hand-edited pinned level is still ignored"      "sed -i '/^  destructive/,/pinned/s/level: approve-each/level: auto/' $H/.config/prime/capabilities.yaml && in_home $S run restore_desktop '{\"backup\":\"latest\"}' --actor ai | grep -q declined"
-ck "restore never rewinds the permission file"      "in_home PRIME_CONFIRM_ANSWER=yes $S run restore_desktop '{\"backup\":\"latest\"}' --actor ai | grep -q true && grep -q '^autonomy: auto-all' $H/.config/prime/capabilities.yaml"
+ck "hand-edited pinned level is still ignored"      "sed -i '/^  destructive/,/pinned/s/level: approve-each/level: auto/' $H/.config/prime/capabilities.yaml && in_home $S run restore_desktop '{\"backup\":\"latest\"}' --actor ai | grep -q denied"
+ck "restore never rewinds the permission file"      "in_home PRIME_CONFIRM_ANSWER=yes $S run restore_desktop '{\"backup\":\"latest\"}' | grep -q true && grep -q '^autonomy: auto-all' $H/.config/prime/capabilities.yaml"
 ck "plain-language log"                             "in_home $S log | grep -q 'Prime: switch the accent colour to purple (#c084fc) (on its own)'"
 in_home "$S" autonomy suggest >/dev/null
 

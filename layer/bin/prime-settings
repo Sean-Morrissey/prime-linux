@@ -2195,6 +2195,16 @@ def run_tool(name, args, actor="user", mode="deny", untrusted=""):
     write = spec["kind"] == "write"
 
     if actor == "ai":
+        # the same rule as prime-ask, kept here too: the assistant reads with "look"
+        # tools and changes reversible preferences with "ask" tools, nothing else
+        mark = spec.get("ai")
+        if not ((mark == "look" and not write and cap == "system.read")
+                or (mark == "ask" and write and cap == "settings.user")):
+            entry.update(status="denied", message="The assistant can't do that. Only the person can, in Settings.")
+            audit(entry)
+            return {"ok": False, "status": "denied", "message":
+                    "Not allowed: the assistant can't do that, and nothing was changed. "
+                    "Only the person can, in Settings (Super+I). Don't retry."}
         level = level_for(cap)
         entry["level"] = level
         if not write:

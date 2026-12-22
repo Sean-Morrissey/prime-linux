@@ -18,7 +18,7 @@ arch	archlinux:latest	addon_validate	pass	exit 0: Hello · valid portable action
 arch	archlinux:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
 arch	archlinux:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 arch	archlinux:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-arch	archlinux:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+arch	archlinux:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 arch	archlinux:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 arch	archlinux:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 cachyos	cachyos/cachyos:latest	container	pass	CachyOS; python 3.14.10
@@ -40,7 +40,7 @@ cachyos	cachyos/cachyos:latest	addon_validate	pass	exit 0: Hello · valid portab
 cachyos	cachyos/cachyos:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
 cachyos	cachyos/cachyos:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 cachyos	cachyos/cachyos:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-cachyos	cachyos/cachyos:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+cachyos	cachyos/cachyos:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 cachyos	cachyos/cachyos:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 cachyos	cachyos/cachyos:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 debian	debian:stable-slim	container	pass	Debian GNU/Linux 13 (trixie); python 3.13.5
@@ -62,7 +62,7 @@ debian	debian:stable-slim	addon_validate	pass	exit 0: Hello · valid portable ac
 debian	debian:stable-slim	addon_run	pass	exit 0: ripgrep 14.1.1  features:+pcre2
 debian	debian:stable-slim	shipped_preview	pass	exit 0: xdg-open /home/tester
 debian	debian:stable-slim	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-debian	debian:stable-slim	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+debian	debian:stable-slim	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 debian	debian:stable-slim	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 debian	debian:stable-slim	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 ubuntu	ubuntu:26.04	container	pass	Ubuntu 26.04.1 LTS; python 3.14.4
@@ -84,7 +84,7 @@ ubuntu	ubuntu:26.04	addon_validate	pass	exit 0: Hello · valid portable actions 
 ubuntu	ubuntu:26.04	addon_run	pass	exit 0: ripgrep 15.1.0  features:+pcre2
 ubuntu	ubuntu:26.04	shipped_preview	pass	exit 0: xdg-open /home/tester
 ubuntu	ubuntu:26.04	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-ubuntu	ubuntu:26.04	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+ubuntu	ubuntu:26.04	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 ubuntu	ubuntu:26.04	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 ubuntu	ubuntu:26.04	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 fedora	fedora:latest	container	pass	Fedora Linux 45 (Container Image); python 3.15.3
@@ -106,7 +106,7 @@ fedora	fedora:latest	addon_validate	pass	exit 0: Hello · valid portable actions
 fedora	fedora:latest	addon_run	pass	exit 0: ripgrep 15.2.0  features:+pcre2
 fedora	fedora:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 fedora	fedora:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-fedora	fedora:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+fedora	fedora:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 fedora	fedora:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 fedora	fedora:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 leap	opensuse/leap:latest	container	pass	openSUSE Leap 16.1; python 3.13.13
@@ -128,7 +128,7 @@ leap	opensuse/leap:latest	addon_validate	pass	exit 0: Hello · valid portable ac
 leap	opensuse/leap:latest	addon_run	pass	exit 0: ripgrep 14.1.1  features:+pcre2
 leap	opensuse/leap:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 leap	opensuse/leap:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-leap	opensuse/leap:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+leap	opensuse/leap:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 leap	opensuse/leap:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 leap	opensuse/leap:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 tumbleweed	opensuse/tumbleweed:latest	container	pass	openSUSE Tumbleweed; python 3.13.18
@@ -150,7 +150,7 @@ tumbleweed	opensuse/tumbleweed:latest	addon_validate	pass	exit 0: Hello · valid
 tumbleweed	opensuse/tumbleweed:latest	addon_run	pass	exit 0: ripgrep 16.0.0  features:+pcre2
 tumbleweed	opensuse/tumbleweed:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 tumbleweed	opensuse/tumbleweed:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-tumbleweed	opensuse/tumbleweed:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+tumbleweed	opensuse/tumbleweed:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 tumbleweed	opensuse/tumbleweed:latest	remove_core	pass	folder gone; personal add-on and installed ripgrep kept; nothing else changed in HOME or /tmp
 tumbleweed	opensuse/tumbleweed:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)
 alpine	alpine:latest	container	pass	Alpine Linux v3.25; python 3.14.11
@@ -172,6 +172,6 @@ alpine	alpine:latest	addon_validate	pass	exit 0: Hello · valid portable actions
 alpine	alpine:latest	addon_run	pass	exit 0: xdg-open /home/tester
 alpine	alpine:latest	shipped_preview	pass	exit 0: xdg-open /home/tester
 alpine	alpine:latest	addon_install	pass	pack refuse-commands install enable preview disable remove (nothing left behind)
-alpine	alpine:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-17dc590d6fcf Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
+alpine	alpine:latest	remove_preview	pass	exit 0: Would remove /home/tester/Downloads/prime-f10ed8ff1c3c Personal add-ons stay in /home/tester/.config/prime/addons.d. Add --personal-addons to move them to a backup as well. Apps you installed stay installed. Remove them with your pa
 alpine	alpine:latest	remove_core	pass	folder gone; personal add-on kept; nothing else changed in HOME or /tmp
 alpine	alpine:latest	remove_leftovers	pass	only ~/.config/prime/addons.d/hello remains (and an empty enabled list, MIME caches)

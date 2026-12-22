@@ -58,8 +58,8 @@ UPDATES = [("automatic", "Automatic (recommended)",
            ("ask", "Ask me first", "Prime tells you when updates are ready; you choose when."),
            ("off", "Off", "Nothing happens unless you start it (Settings → Updates). Not recommended.")]
 AUTONOMY = [("suggest", "Always ask", "Shows what it would change and waits for your yes, every time"),
-            ("auto-user", "Everyday changes", "Changes looks and settings, then tells you; installs and updates still ask"),
-            ("auto-all", "Everything I ask", "Does what you ask without checking first, then tells you")]
+            ("auto-user", "Everyday changes", "For now the same as Always ask: Prime asks before every change, and can't install or update"),
+            ("auto-all", "Everything I ask", "For now the same as Always ask: Prime asks before every change, and can't install or update")]
 MIN_SIZE = (300, 360)          # a half of a small screen, or of a 2x-scaled one; every step fits it
 # (name, max width in sp): below these the button bar is rearranged so Continue always fits
 BREAKPOINTS = [("narrow", 640), ("compact", 400)]

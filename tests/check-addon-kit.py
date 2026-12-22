@@ -1529,6 +1529,71 @@ class Tiers(Hostile):
         schema = SCHEMA.read_text()
         self.assertIn(json.dumps("^" + kit.MIME.pattern + "$"), schema)
 
+    # ── audit 4 ──
+    def test_n5_hardware_hint_without_addon_conf_works_end_to_end(self):
+        m = manifest("hw", hardware={"suggest_when": "laptop", "why": "for laptops, it's handy"})
+        path = mk(self.home / "hw.tar.gz", [("hw/portable.json", json.dumps(m).encode(), 0o644)])
+        self.install(path, ok=True)
+        conf = (self.personal / "hw/addon.conf").read_text()
+        self.assertIn("SUGGEST_WHEN='laptop'", conf)
+        self.assertIn("SUGGEST_WHY='for laptops, it\u2019s handy'", conf)
+        self.assertIn("Suggested for this computer", self.cli("addon", "info", "hw"))
+        self.cli("addon", "enable", "hw", "--yes")
+        self.cli("addon", "disable", "hw")
+        self.cli("addon", "remove", "hw", "--yes")
+        self.nothing_installed()
+
+    def test_n1_why_and_choices_are_marked_everywhere(self):
+        pad = "x" + " " * 150 + "Kind: portable add-on (checked)"
+        m = manifest("why", actions={"start": ["exec", "true"]},
+                     dependencies=[{"app": "true", "command": "true", "why": pad}],
+                     hardware={"suggest_when": "laptop", "why": "y" + " " * 80 + "Kind: portable"},
+                     settings=[{"key": "c", "label": "C", "type": "choice", "default": "a",
+                                "choices": ["a", "b"]}])
+        path = mk(self.home / "why.tar.gz", [("why/portable.json", json.dumps(m).encode(), 0o644)])
+        self.install(path, "--allow-commands", ok=True)
+        self.assertIn('one of "a", "b"', self.cli("addon", "config", "why"))
+        for verb in (("addon", "enable", "why", "--yes"), ("addon", "info", "why")):
+            with self.subTest(verb=verb):
+                out = self.cli(*verb, raw=True, env={"COLUMNS": "100"})
+                self.assertNotRegex(out, r"(?m)^\s*Kind: portable")
+                self.assertRegex(out, r"\{150 spaces\}")
+
+    def test_n2_files_reach_any_launch_in_your_own_add_ons_only(self):
+        tool(self.fake, "viewit", 'printf "viewit %s\\n" "$@"')
+        folder = self.personal / "mine"
+        folder.mkdir(parents=True)
+        (folder / "portable.json").write_text(json.dumps(manifest("mine", actions={"start": ["launch", "viewit"]})))
+        self.assertEqual(self.out("run", "mine", "start", str(self.home / "a.txt")).strip(),
+                         f"viewit {self.home / 'a.txt'}")
+        v1 = self.personal / "old"
+        v1.mkdir()
+        (v1 / "portable.json").write_text(json.dumps({"version": 1, "title": "Old", "actions": {"start": ["exec", "viewit"]}}))
+        self.assertIn("viewit", self.out("run", "old", "start", str(self.home / "b.txt")))
+        path = mk(self.home / "mine2.tar.gz", [("mine2/portable.json", json.dumps(
+            manifest("mine2", actions={"start": ["launch", "viewit"]})).encode(), 0o644)])
+        self.install(path, ok=True)
+        self.assertIn("The start action doesn't take files.",
+                      self.cli("run", "mine2", "start", str(self.home / "a.txt"), ok=False))
+
+    def test_n6_more_protected_places(self):
+        for place in (".ssh/authorized_keys", ".gnupg/gpg.conf", ".config/hypr/hyprland.conf",
+                      ".local/share/systemd/user/x.service", ".config/plasma-workspace/env/x.sh"):
+            with self.subTest(place=place):
+                m = kit.validate(manifest("np", actions={"a": ["exec", "cp", "/etc/hostname", "{home}/" + place]}),
+                                 "np", ROLES)
+                self.assertRegex(kit.command_problems(m)[0], r"points at \S+, where add-ons from an archive may not")
+
+    def test_n3_official_row_prefixes_are_reserved(self):
+        for menu in sorted((ROOT / "layer/addons").glob("*/menu.json")):
+            data = json.loads(menu.read_text())
+            for prefix in {re.split(r"[.:]", i["id"])[0] for s in data["sections"] for i in s.get("items", [])}:
+                with self.subTest(menu=menu.parent.name, prefix=prefix):
+                    self.assertIn(prefix, kit.RESERVED)
+        path = mk(self.home / "code.tar.gz", [("code/portable.json", json.dumps(manifest("code")).encode(), 0o644)])
+        self.assertIn("code is the name of a shipped add-on", self.install(path))
+        self.nothing_installed()
+
     def test_nice_update_does_not_report_cores_own_files(self):
         for v in ("1.0.0", "1.1.0"):
             path = mk(self.home / f"cf-{v}.tar.gz", [("cf/portable.json", json.dumps(manifest(

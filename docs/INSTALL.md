@@ -1,0 +1,342 @@
+# Installing Prime
+
+Prime comes in three parts. Install only the parts you want.
+
+| Part | What it is | Where it runs |
+| --- | --- | --- |
+| **Prime Core** | A small command, `prime-core`, that opens your desktop's own tools, translates app requests for your package manager, and runs add-on actions | Any Linux desktop with Python 3.10 or newer |
+| **Official add-ons** | Gaming, Coding, Creator, Student and Ask Prime | Beside Core, or already inside the complete desktop |
+| **Complete Prime desktop** | Hyprland, Waybar, SwayNC, Kitty, Fish, Nemo and Prime's own Settings, Welcome, updates and recovery, set up together | CachyOS and Arch Linux only |
+
+What was tested on each distribution is in [Compatibility](COMPATIBILITY.md).
+What is not covered yet is in [Known limitations](KNOWN-LIMITATIONS.md).
+
+The examples use version `2026.12.3-rc.6`. Use the version you downloaded.
+
+## Release files
+
+Every release on the [GitHub releases page](https://github.com/sean-morrissey/prime-linux/releases)
+has these files:
+
+| File | What it is |
+| --- | --- |
+| `prime-core-VERSION.tar.gz` | Prime Core: the `prime-core` command, its documentation, the manifest schema and the example add-ons |
+| `prime-addons-VERSION.tar.gz` | The official add-on collection, installed beside Core |
+| `prime-addon-toolkit-VERSION.tar.gz` | Material for writing add-ons |
+| `prime-desktop-VERSION.tar.gz` | The complete desktop's source at the release tag |
+| `prime-desktop-VERSION.bundle` | The same source as a git bundle, with the signed release tag. Use it to install or upgrade the complete desktop without GitHub |
+| `prime-linux-VERSION-source.tar.gz` | The whole repository at the release tag |
+| `SHA256SUMS` | The SHA-256 checksum of every file above |
+
+## Check what you downloaded
+
+Put the files in one folder and check them against `SHA256SUMS`:
+
+```sh
+cd ~/Downloads
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Each file you downloaded must say `OK`. If one says `FAILED`, delete it and
+download it again. Don't use a file that fails.
+
+### Check the signature
+
+A checksum only shows that the file arrived intact. To show that it is a Prime
+release, check the release signature. Prime release tags are signed with the
+Prime release key. Its fingerprint is:
+
+```text
+9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63
+```
+
+Check the signed tag in the bundle with a throwaway keyring, so no other key on
+your computer can vouch for it:
+
+```sh
+V=v2026.12.3-rc.6
+git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.6.bundle prime-check
+export GNUPGHOME="$(mktemp -d)"
+gpg --quiet --import prime-check/layer/system/release/release-keys.asc
+gpg --fingerprint            # compare with the fingerprint above
+git -C prime-check verify-tag "$V"    # must say "Good signature"
+```
+
+The Core and add-on archives are built from that tag with `git archive`, and
+the same commit always gives the same bytes. To tie them to the signed tag,
+rebuild them and compare the checksums:
+
+```sh
+out="$(mktemp -d)"
+bash prime-check/tools/package-core.sh "$out"
+(cd "$out" && sha256sum prime-*.tar.gz)
+```
+
+Each checksum must match the line for the same archive in `SHA256SUMS`. The
+rebuilt file names can differ from the release names; the checksums can't.
+If the release also has a `SHA256SUMS.asc` file, you can check it directly with
+`gpg --verify SHA256SUMS.asc SHA256SUMS` in the same throwaway keyring.
+
+Remove the check folder when you are done: `rm -rf prime-check`.
+
+## Prime Core on your current desktop
+
+Core runs in its own folder. It installs no packages, starts nothing in the
+background, and doesn't change your desktop.
+
+```sh
+mkdir -p ~/Apps && cd ~/Apps
+tar -xzf ~/Downloads/prime-core-2026.12.3-rc.6.tar.gz
+cd prime-*/
+./layer/bin/prime-core status
+```
+
+The archive makes one folder whose name starts with `prime-`. Run Core from
+inside it. Keep it outside the complete desktop's own folder
+(`~/.local/share/prime-linux`).
+
+First things to try:
+
+```sh
+./layer/bin/prime-core status                       # your distribution and package manager
+./layer/bin/prime-core open files ~/Documents       # your file manager
+./layer/bin/prime-core open terminal --preview      # print the command, open nothing
+./layer/bin/prime-core plan blender libreoffice     # the install command, without running it
+./layer/bin/prime-core install ripgrep              # run your package manager (it asks)
+```
+
+On a CachyOS computer without the Prime desktop, `status` and `plan` print:
+
+```text
+$ ./layer/bin/prime-core status
+cachyos · unknown · pacman
+$ ./layer/bin/prime-core plan blender libreoffice
+sudo pacman -S --needed -- blender libreoffice-fresh
+```
+
+`status` shows the distribution, the desktop (`unknown` outside a desktop
+session) and the package manager. `install` runs that manager with its own
+questions and uses sudo when it needs to. Without a terminal it stops unless
+you add `--yes`. [Prime Core](CORE.md) explains every command and exit code.
+
+### Notes for each distribution
+
+| Distribution | Package manager Core uses | Notes |
+| --- | --- | --- |
+| Arch Linux, CachyOS and other Arch derivatives | pacman | Python is part of a normal desktop install. If the package lists were never downloaded, Core says to run `sudo pacman -Syu` first. |
+| Debian, Ubuntu and their derivatives | apt-get | Minimal installs may lack Python: `sudo apt-get install python3`. If the lists are missing, Core says to run `sudo apt-get update`. |
+| Fedora | dnf | Minimal installs may lack Python: `sudo dnf install python3`. RHEL-compatible systems often need EPEL or a Flatpak for desktop apps. |
+| openSUSE Leap and Tumbleweed | zypper | Minimal installs may lack Python: `sudo zypper install python3`. |
+| Fedora Silverblue, Kinoite, openSUSE MicroOS and other image-based systems | Flatpak | Core installs apps as Flatpaks for your account and never changes the system image. An app with no Flatpak is refused with an explanation. |
+| Anything else | none | Desktop actions (`open`, add-on actions) work. Package requests explain that this system has no adapter and exit with code 22. Install apps with the system's own tool. |
+
+Core finds the distribution from `ID` and `ID_LIKE` in `/etc/os-release`.
+Apps without a native package come from Flathub; install Flatpak first with
+`prime-core install flatpak`.
+
+Desktop integration (opening windows on GNOME, KDE Plasma and Xfce) has been
+checked only as the planned command, in containers without a graphical
+session. Image-based and RHEL-compatible systems are covered by unit tests,
+not by real installs.
+
+## Add the official add-ons
+
+Download `prime-addons-VERSION.tar.gz` from the same release, keep
+`SHA256SUMS` beside it, and let Core check and install it:
+
+```sh
+cd ~/Apps/prime-*/
+./layer/bin/prime-core addon install-collection ~/Downloads/prime-addons-2026.12.3-rc.6.tar.gz
+./layer/bin/prime-core addon status
+```
+
+Core checks the archive against the `SHA256SUMS` file next to it, or the
+checksum you pass with `--sha256`. Without either it refuses. It shows the
+collection and its add-ons, says that it contains code, and asks. Without a
+terminal it changes nothing unless you add `--yes`. Installing enables
+nothing:
+
+```text
+$ ./layer/bin/prime-core addon status
+  [off] ai               2026.12.3    shipped   runs its own code Ask Prime
+  [off] coding           2026.12.3    shipped   runs its own code Coding
+  [off] creator          2026.12.3    shipped   runs its own code Creator
+  [off] gaming           2026.12.3    shipped   runs its own code Gaming
+  [off] student          2026.12.3    shipped   runs its own code Student
+```
+
+Switch one on with `prime-core addon enable NAME`. [Add-ons](ADDONS.md)
+describes each one.
+
+## The add-on toolkit
+
+`prime-addon-toolkit-VERSION.tar.gz` is for people who write add-ons. Core
+itself already has everything needed to create, check, test and pack an
+add-on (`prime-core create`, `validate`, `test`, `pack`). Start with
+[Making Prime add-ons](ADDON-DEVELOPMENT.md).
+
+## The complete Prime desktop (CachyOS and Arch)
+
+The complete desktop turns a CachyOS or Arch Linux install into Prime. It
+needs pacman; on any other distribution the installer stops. CachyOS is what
+Prime is tested on. Arch works, and the installer says so.
+
+If you have never installed Linux, follow the [user guide](USER-GUIDE.md)
+instead: it covers installing CachyOS first.
+
+### What you need
+
+- A computer that runs CachyOS or Arch, with an internet connection. The
+  installer checks for about 4 GB free on the system drive and 300 MB in your
+  home folder.
+- Btrfs as the file system (the CachyOS default). Without it updates still
+  work, but a system update can't be undone with a snapshot.
+- A boot menu that can list snapshots, if you want to undo an update from the
+  boot menu: Limine (the CachyOS default) or GRUB. On systemd-boot, undo works
+  from the running desktop instead. See [Recovery](RECOVERY.md#undo-a-system-update).
+- Disk encryption is chosen when CachyOS is installed. Prime can't add it later.
+- For the Gaming pack, a graphics card of its own. For Ask Prime, a local
+  model server that you run yourself.
+
+### What it changes
+
+The installer runs as your normal user and asks for your password once, for
+packages. Everything it replaces is copied to `~/.config-backups/` first, and
+everything it does is recorded so `prime-uninstall` can put it back.
+
+1. **Packages.** Installs the desktop's packages from the official repositories
+   (the list is `os/arch/packages.txt`).
+2. **Prime itself** goes in `~/.local/share/prime-linux`, a git checkout that
+   `prime-update` moves forward.
+3. **Your config files** for Hyprland, Waybar, Kitty and the rest are seeded
+   once. Existing files are backed up first. The bottom part of
+   `~/.config/hypr/hyprland.conf` and files such as `~/.config/waybar/user.css`
+   are yours; updates never overwrite them.
+4. **Theme**: GTK theme, icons, fonts and colours.
+5. **Commands and services** for your account: links in `~/.local/bin`, user
+   services for the bar, dock and notifications, and app-list entries.
+6. **System pieces** (with sudo): the update timer and its snapshot before each
+   update, a pacman hook that saves your desktop settings before package
+   updates, the firewall (ufw) and safe network settings, a **Prime** entry on
+   the login screen, and Bluetooth, printing and power-mode services. The
+   service that adds snapshots to the boot menu is switched on only for the
+   boot menu in use: `grub-btrfsd` on GRUB, `limine-snapper-sync` on Limine,
+   neither on systemd-boot.
+7. **Window title bars**: the hyprbars plugin is built for your Hyprland.
+
+Your previous desktop stays on the login screen. No pack is switched on;
+Welcome offers the suggested ones at your first login.
+
+### Optional parts
+
+- **Packs and add-ons**: Gaming, Coding, Creator, Student and Ask Prime. Off
+  until you choose them in Welcome or Settings → Apps → Packs and add-ons.
+- **Automatic updates**: on by default. Settings → Updates offers Automatic,
+  Ask me first, Only security fixes and Off.
+- **Backups to a drive** and **File History** (earlier copies of your home
+  folder on Btrfs) are in Settings → Storage & Backup.
+
+### Install the release
+
+From a terminal on CachyOS, after you have [checked the bundle](#check-the-signature):
+
+```sh
+V=v2026.12.3-rc.6
+git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.6.bundle ~/prime-linux-$V
+cd ~/prime-linux-$V
+git switch --quiet -c stable                      # follow the signed release channel
+git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
+bash install.sh --dry-run                         # what it would do; changes nothing
+bash install.sh
+```
+
+The installer copies itself into `~/.local/share/prime-linux` and keeps the
+branch and the GitHub address, so later updates come from the signed `stable`
+channel and are checked against the release key before they are installed.
+You can delete `~/prime-linux-$V` afterwards. Sign out, choose **Prime** on the
+login screen and sign in.
+
+If you don't need a release candidate, install the newest final release from
+the `stable` branch instead and check its tag the same way:
+
+```sh
+git clone --quiet --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
+cd ~/prime-linux
+git describe --tags --exact-match                 # must print a v… tag
+export GNUPGHOME="$(mktemp -d)"
+gpg --quiet --import layer/system/release/release-keys.asc && gpg --fingerprint
+git verify-tag "$(git describe --tags --exact-match)"
+bash install.sh
+```
+
+If the install is interrupted, run `bash install.sh` again from the same
+folder. It picks up where it stopped; `--fresh` redoes every step. The log is
+in `~/.local/state/prime/logs/`. See [Recovery](RECOVERY.md#a-failed-or-interrupted-install).
+
+If you already use Hyprland with your own setup, read the
+[migration guide](MIGRATING.md) first.
+
+## Upgrade from a previous Prime release
+
+The complete desktop updates itself through **Settings → Updates → Update
+everything**, or `prime-update` in a terminal. On the `stable` channel it
+installs a new Prime version only when it is a release tag signed by the key
+already on your computer. Anything else is refused and nothing changes.
+`prime-update --check` shows what is waiting without changing anything.
+
+A release candidate such as rc.6 is not on the `stable` channel. To move a
+computer on v2026.12.2 or v2026.12.3-rc.5 to it, let the installed updater
+fetch it from the bundle, with the same signature check:
+
+```sh
+V=v2026.12.3-rc.6
+P=~/.local/share/prime-linux
+BUNDLE=~/Downloads/prime-desktop-2026.12.3-rc.6.bundle
+git -C "$P" bundle verify "$BUNDLE"
+S="$(mktemp -d)/prime-source.git"
+git clone --bare --quiet "$BUNDLE" "$S"
+git -C "$S" branch -f "$(git -C "$P" symbolic-ref --short HEAD)" "$V^{commit}"
+OLD="$(git -C "$P" remote get-url origin)"
+git -C "$P" remote set-url origin "$S"
+prime-update --prime          # checks the signed tag with your installed key, then updates Prime
+git -C "$P" remote set-url origin "$OLD"
+```
+
+`prime-update --prime` updates only Prime itself, not the system packages.
+It runs the one-time upgrade steps and refreshes the desktop. Your settings,
+add-ons, update policy and packages stay as they are. After the address is put
+back, `prime-update` reports **already up to date** until a newer release
+reaches your channel.
+
+Before any upgrade, check that a recent system snapshot exists (Settings →
+Updates → System snapshots). Don't go back to an older Prime version after an
+upgrade: on Hyprland 0.57 the migrated configuration needs the newer code. See
+[Recovery](RECOVERY.md#recover-forward-with-a-signed-release).
+
+Prime Core and the add-on collection have no updater. To upgrade them, extract
+the new Core archive into a new folder, install the new collection there, and
+remove the old folder with its own `remove-core`. Installing a newer
+collection into an existing Core folder keeps the previous one in
+`layer/.addons-previous/`.
+
+## Remove Prime
+
+Each part comes off on its own.
+
+| Part | How | What stays |
+| --- | --- | --- |
+| One add-on | `prime-core addon disable NAME`, then `prime-core addon remove NAME` for one you installed. On the complete desktop: `prime-addon disable NAME` | Its settings and data, unless you add `--purge`. Apps it installed |
+| The official add-ons | Switch each off. They can't be removed one by one; they go with Core's folder | Apps they installed |
+| Prime Core | `./layer/bin/prime-core remove-core --preview`, then `./layer/bin/prime-core remove-core` | Your personal add-ons (add `--personal-addons` to move them to a backup), apps you installed |
+| The complete desktop | Sign in to your previous desktop, then `~/.local/share/prime-linux/layer/bin/prime-uninstall --dry-run`, then without `--dry-run` | Installed packages, unless you add `--packages` (only those nothing else needs). Your Prime settings are moved to `~/.config-backups` |
+
+`remove-core` lists everything first and asks. Without a terminal it removes
+nothing unless you add `--yes`. It refuses to delete a folder that holds files
+Core didn't ship, a source checkout, or the complete desktop's own copy (use
+`prime-uninstall` there). It also removes the app-menu entries and file
+actions that this Core added for enabled add-ons.
+
+`prime-uninstall` puts back the config files it replaced, the theme, icons
+and fonts, switches off the system services Prime switched on, and removes
+Prime's services, commands, app-list entries and update hook. Your
+desktop-settings backups stay where they are.

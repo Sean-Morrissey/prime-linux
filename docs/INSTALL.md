@@ -254,35 +254,52 @@ Welcome offers the suggested ones at your first login.
 
 ### Install the release
 
-From a terminal on CachyOS, after you have [checked the bundle](#check-the-signed-tag):
+The commands below work in fish, the terminal shell CachyOS starts with, and in
+bash. They need `git`; if it isn't found, run `sudo pacman -Syu --needed git`
+first. This gets the newest signed release from the `stable` branch, checks its
+tag against the [published fingerprint](#check-what-you-downloaded), and starts
+the installer only if the check passed:
 
 ```sh
-V=v2026.12.3-rc.6
+git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
+cd ~/prime-linux
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+```
+
+A good release prints one line with `VALIDSIG`. If it doesn't, the installer
+didn't start: don't install that copy. To see what the installer would do
+without changing anything, run `bash install.sh --dry-run` after the check.
+Sign out when it is done, choose **Prime** on the login screen and sign in. You
+can delete `~/prime-linux` afterwards.
+
+The installer copies itself into `~/.local/share/prime-linux` and stays on the
+`stable` channel: later updates to Prime are checked against the release key
+before they are installed.
+
+**Signed releases only.** In releases after v2026.12.3-rc.6 the installer makes
+this check itself. It refuses `main`, feature branches, untagged commits and
+extracted archives. `main` is unsigned development code; testers who want it
+anyway put `PRIME_ALLOW_DEVELOPMENT=1` in front of `bash install.sh`. A computer
+that already follows `main` keeps getting unsigned updates, and `prime-update`
+says so. To move it to signed releases, install a stable release that is newer
+than its copy with the commands above. An older one is not installed over it.
+
+#### A release candidate, from its bundle
+
+A release candidate is not on the `stable` channel. After you have
+[checked the downloads](#check-what-you-downloaded):
+
+```sh
+export V=v2026.12.3-rc.6
 git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.6.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
 git switch --quiet -c stable                      # follow the signed release channel
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
-bash install.sh --dry-run                         # what it would do; changes nothing
-bash install.sh
-```
-
-The installer copies itself into `~/.local/share/prime-linux` and keeps the
-branch and the GitHub address, so later updates come from the signed `stable`
-channel and are checked against the release key before they are installed.
-You can delete `~/prime-linux-$V` afterwards. Sign out, choose **Prime** on the
-login screen and sign in.
-
-If you don't need a release candidate, install the newest final release from
-the `stable` branch instead and check its tag the same way:
-
-```sh
-git clone --quiet --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
-cd ~/prime-linux
-git describe --tags --exact-match                 # must print a v… tag
-export GNUPGHOME="$(mktemp -d)"
-gpg --quiet --import layer/system/release/release-keys.asc && gpg --fingerprint
-git verify-tag "$(git describe --tags --exact-match)"
-bash install.sh
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same

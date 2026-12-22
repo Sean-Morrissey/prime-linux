@@ -9,6 +9,9 @@
 #   bash install.sh --yes           don't stop to ask anything (automation)
 #   bash install.sh --no-packages   skip pacman (tests, or packages already in place)
 #
+# Only a signed Prime release installs. Testers can install unsigned code (main, a
+# feature branch) with PRIME_ALLOW_DEVELOPMENT=1 in front of the command.
+#
 # Run it as your normal user — it asks for your password once, for packages.
 # Safe to re-run. Anything of yours it replaces is copied to
 # ~/.config-backups/prime-install-<time>/ first, and everything it does is
@@ -32,7 +35,7 @@ for a in "$@"; do
         --fresh)       FRESH=1 ;;
         --graphical)   GRAPHICAL=1; YES=1 ;;
         --yes|-y)      YES=1 ;;
-        -h|--help)     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)     sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -101,6 +104,46 @@ if [ "$SRC" != "$PRIME_HOME" ] && [ -f "$PRIME_HOME/install.sh" ] && [ "${PRIME_
         exec bash "$PRIME_HOME/install.sh" "$@"
     fi
 fi
+
+# Only a signed release installs, and it lands on a channel whose updates are
+# checked too (docs/RELEASE.md, "Signing"). A clone of main, of a feature branch or
+# of an untagged commit follows unsigned code: refused unless a tester asks for it.
+# A release tag checked out by itself (git clone --branch v…) goes on stable.
+[ -e "$SRC/.git" ] || { echo "This folder has no release signature to check, so nothing was installed. Install from a git clone or the release bundle: docs/INSTALL.md" >&2; exit 1; }
+CHANNEL="$(git -C "$SRC" symbolic-ref --short -q HEAD || true)"
+if [ "$SRC" = "$PRIME_HOME" ] && [ -f "$HOME/.config/prime/install.conf" ]; then
+    # a repair of the installed copy brings no new code: say what it follows, carry on
+    case "$CHANNEL" in
+        stable|stable-managed) ;;
+        *) warn "This computer follows Prime's test channel (${CHANNEL:-no channel}): its updates aren't checked for a signature."
+           info "To move to signed releases, install the newest one over it: docs/INSTALL.md" ;;
+    esac
+else
+    # an installed copy on a signed channel decides with the key it already trusts
+    keys="$SRC/layer/system/release/release-keys.asc"
+    case "$(git -C "$PRIME_HOME" symbolic-ref --short -q HEAD 2>/dev/null || true)" in
+        stable|stable-managed) keys="$PRIME_HOME/layer/system/release/release-keys.asc" ;;
+    esac
+    signed=0; verdict="'$CHANNEL' is a development branch"
+    case "$CHANNEL" in
+        stable|stable-managed|"")
+            verdict="$(PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="${PRIME_RELEASE_KEYS:-$keys}" \
+                bash "$SRC/layer/bin/prime-release-verify" "$SRC" HEAD 2>&1)" && signed=1 ;;
+    esac
+    if [ $signed = 1 ]; then ok "Release $verdict"; CHANNEL="${CHANNEL:-stable}"
+    else
+        CHANNEL="${CHANNEL:-main}"
+        warn "This is not a signed Prime release ($verdict)."
+        if [ "${PRIME_ALLOW_DEVELOPMENT:-0}" = 1 ]; then warn "Installing it anyway (PRIME_ALLOW_DEVELOPMENT=1). Updates on '$CHANNEL' may be unsigned too."
+        elif [ $DRY = 1 ]; then warn "A real install would stop here."
+        else
+            echo "    Nothing was installed. Install the signed release instead: docs/INSTALL.md" >&2
+            echo "    (Testers: PRIME_ALLOW_DEVELOPMENT=1 bash ${SRC/#$HOME/\~}/install.sh)" >&2
+            exit 1
+        fi
+    fi
+fi
+
 command -v pacman >/dev/null || { echo "Prime Linux needs CachyOS or Arch Linux (pacman not found)." >&2; exit 1; }
 . "$SRC/layer/addons/_lib/detect.sh"
 
@@ -233,9 +276,10 @@ fi
 step "Installing Prime Linux into ${PRIME_HOME/#$HOME/\~}"
 if [ "$SRC" = "$PRIME_HOME" ]; then
     ok "Already running from there"
+    # a release tag cloned straight to this place is on no branch yet
+    [ -z "$CHANNEL" ] || git -C "$SRC" symbolic-ref -q HEAD >/dev/null || run git -C "$SRC" checkout --quiet -B "$CHANNEL"
 else
     origin="$(git -C "$SRC" remote get-url origin 2>/dev/null || true)"
-    branch="$(git -C "$SRC" symbolic-ref --short -q HEAD || echo main)"
     commit="$(git -C "$SRC" rev-parse HEAD)"
     if [ -d "$PRIME_HOME/.git" ]; then
         info "Updating the existing copy"
@@ -245,10 +289,16 @@ else
         run mkdir -p "$(dirname "$PRIME_HOME")"
         run git clone --quiet --no-checkout "$SRC" "$PRIME_HOME"
     fi
-    run git -C "$PRIME_HOME" checkout --quiet -B "$branch" "$commit"
+    run git -C "$PRIME_HOME" checkout --quiet -B "$CHANNEL" "$commit"
     # updates come from the published repo, not from wherever this ran
     [ -n "$origin" ] && run git -C "$PRIME_HOME" remote set-url origin "$origin"
     ok "Prime Linux $(git -C "$SRC" describe --tags --always 2>/dev/null)"
+fi
+# prime-update follows the branch's upstream; a branch made just now (an install that
+# moves from main to stable, a release tag) has none until it is written down
+if [ -n "$CHANNEL" ] && ! git -C "$PRIME_HOME" config "branch.$CHANNEL.merge" >/dev/null 2>&1; then
+    run git -C "$PRIME_HOME" config "branch.$CHANNEL.remote" origin
+    run git -C "$PRIME_HOME" config "branch.$CHANNEL.merge" "refs/heads/$CHANNEL"
 fi
 LAYER="$PRIME_HOME/layer"; [ $DRY = 1 ] && [ ! -d "$LAYER" ] && LAYER="$SRC/layer"
 done_step 2

@@ -60,18 +60,26 @@ cd prime-*/
 ./layer/bin/prime-core addon enable coding
 ```
 
-**The complete desktop** on CachyOS or Arch, from the newest signed release:
+**The complete desktop** on CachyOS or Arch, from the newest signed release.
+The last line checks that the release tag is signed by the Prime release key,
+and starts the installer only if it is:
 
 ```sh
 git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
 cd ~/prime-linux
-bash install.sh --dry-run     # what it would change; changes nothing
-bash install.sh
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
 ```
 
-Then sign out and choose **Prime** on the login screen. To check the release
-tag before installing, or to install the release candidate from its bundle,
-follow [Install](docs/INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
+If it prints no `VALIDSIG` line, the installer didn't start: don't install that
+copy. If `git` isn't found, install it first with `sudo pacman -Syu --needed git`.
+Don't leave out `--branch stable`: without it you get the unsigned development
+code in `main`, which is for testers.
+
+Then sign out and choose **Prime** on the login screen. To see what the
+installer would change first, or to install the release candidate from its
+bundle, follow [Install](docs/INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
 If you have never installed Linux, start with the [user guide](docs/USER-GUIDE.md).
 
 ## Screenshots
@@ -164,7 +172,8 @@ is the process, and it is on record in this repository.
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
 - **Signed releases.** The maintainer signs each release tag with the Prime
   release key, fingerprint `9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
-  Installed computers check that signature before they accept an update.
+  Computers on the stable channel check that signature before they accept an
+  update to Prime.
   Signing is done by the maintainer, never by an agent.
 
 What this doesn't claim: the code is not hand-written, and an audit by a model

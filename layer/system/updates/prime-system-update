@@ -515,7 +515,7 @@ boot_menu_recovery() {
 }
 kernel_pending() { # kernel_pending <pacman -Qu lines>: is an installed kernel among them?
   local kernels; kernels="$(cat "$MODULES_DIR"/*/pkgbase 2>/dev/null | sort -u)"
-  [ -n "$kernels" ] && grep -Fxq -f <(printf '%s\n' "$kernels") <<<"$(awk '{print $1}' <<<"$1")"
+  [ -n "$kernels" ] && grep -Fxq -f <(printf '%s\n' "$kernels") <<<"$(awk '!/\[ignored\]$/ {print $1}' <<<"$1")"
 }
 
 take_snapshot() { # prints the snapshot number

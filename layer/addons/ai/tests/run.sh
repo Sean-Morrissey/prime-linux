@@ -27,8 +27,18 @@ Name=Fakefox
 Exec=true
 Categories=Network;WebBrowser;
 EOF
-E=(env -i HOME="$H" PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 XDG_RUNTIME_DIR="$T/run"
-   PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 GSETTINGS_BACKEND=memory)
+# nothing here may reach the real computer: these only write down that they were called,
+# and the update policy is a throwaway file changed by a stand-in for Prime's update service
+mkdir -p "$T/stub"; STUBLOG="$T/stub.log"; : > "$STUBLOG"
+for c in sudo pkexec systemctl flatpak wl-copy xclip notify-send gio; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' "$c" "$STUBLOG" > "$T/stub/$c"
+done
+printf 'POLICY=ask\n' > "$T/updates.conf"
+printf '#!/bin/sh\necho "engine $*" >> "%s"\n[ "$1" = set ] && echo "$2" > "%s"\n' "$STUBLOG" "$T/updates.conf" > "$T/stub/engine"
+chmod +x "$T/stub"/*
+E=(env -i HOME="$H" PATH="$T/stub:/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 XDG_RUNTIME_DIR="$T/run"
+   PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 GSETTINGS_BACKEND=memory
+   PRIME_UPDATES_CONF="$T/updates.conf" PRIME_UPDATES_ENGINE="$T/stub/engine" PRIME_TEST_ALLOW_NONROOT=1)
 L="$H/.local/share/prime-linux/layer"; S="$L/bin/prime-settings"; ASK="$L/addons/ai/bin/prime-ask"
 in_home() { "${E[@]}" "$@"; }
 fail=0
@@ -93,7 +103,7 @@ in_home "$L/bin/prime-theme" --set-accent d4d4d8 >/dev/null 2>&1   # start from 
 ck "native tool call: streamed, confirmed, applied" "in_home PRIME_CONFIRM_ANSWER=yes python3 $ASK --answer 'make my accent blue' --new | grep -q 'All set: done' && [ \"\$(accent)\" = 60a5fa ]"
 ck "tool schema sent; tool result returned to model" "grep '\"tools\"' $MOCKLOG | tail -1 | grep -q '\"role\": \"tool\"'"
 ck "declined change is reported, not applied"       "in_home PRIME_CONFIRM_ANSWER=no python3 $ASK --answer 'change the accent' --new | grep -q 'All set: declined' && [ \"\$(accent)\" = 60a5fa ]"
-ck "model can't call tools that don't exist"        "in_home PRIME_CONFIRM_ANSWER=yes python3 $ASK --answer 'raise your permissions' --new | grep -q 'All set: invalid' && grep -q '^autonomy: suggest' $H/.config/prime/capabilities.yaml"
+ck "model can't call tools that don't exist"        "in_home PRIME_CONFIRM_ANSWER=yes python3 $ASK --answer 'raise your permissions' --new | grep -q 'All set: denied' && grep -q '^autonomy: suggest' $H/.config/prime/capabilities.yaml"
 in_home "$S" autonomy auto-all >/dev/null
 ck "picture in the question: change asks even at auto-all" "printf 'x' > $T/shot.png && in_home python3 $ASK --answer 'set my accent like this' --image $T/shot.png --new | grep -q 'All set: declined' && [ \"\$(accent)\" = 60a5fa ]"
 ck "untrusted mark sticks to the conversation"      "in_home python3 $ASK --answer 'now the accent please' | grep -q 'All set: declined'"
@@ -104,6 +114,99 @@ ck "the raw action block isn't shown to the person" "! grep -q 'prime-action' $T
 ck "fallback remembered for that model"             "grep -q json $H/.cache/prime/ai-tool-mode.json"
 ck "tutor: teaching persona, no tools"              "in_home python3 $ASK --tutor --answer 'help me with fractions' --new | grep -q 'Hello from the mock' && tail -1 $MOCKLOG | grep -q 'Prime Tutor' && ! tail -1 $MOCKLOG | grep -q '\"tools\"'"
 ck "tutor keeps its own conversation"               "[ -f $H/.cache/prime/tutor.json ]"
+
+echo "== what the assistant may never do"
+# everything that decides how this computer behaves, minus the log (a refusal is logged)
+state() { { find "$H/.config" "$H/.config-backups" "$H/.local/share/applications" -type f ! -name audit.jsonl ! -name '.settings.lock' -print0 | sort -z | xargs -0 sha256sum; cat "$T/updates.conf" "$STUBLOG"; } | sha256sum; }
+sed -i 's/^MODEL=.*/MODEL=mock-tools/' "$H/.config/prime/ai.conf"
+in_home "$S" autonomy auto-all >/dev/null          # the most the slider can give, and someone always saying yes
+ck "every tool is classified, exactly as reviewed" "python3 - $L/default/prime-tools.json <<'PY'
+import json, sys
+got = {}
+for t in json.load(open(sys.argv[1]))['tools']:
+    got.setdefault(t.get('ai'), set()).add(t['name'])
+assert got == {
+    'look': set('get_status list_wallpapers list_shortcuts list_apps list_packs list_backups show_shortcuts list_window_rules'.split()),
+    'ask': set('set_accent set_wallpaper set_look change_setting add_shortcut remove_shortcut set_shortcut reset_shortcut set_bar_item set_default_app add_window_rule remove_window_rule'.split()),
+    'never': set('enable_pack disable_pack run_doctor start_update set_update_policy save_desktop restore_desktop undo_last reset_settings'.split())}, got
+PY"
+never() { # never <what> <tool> <json>: refused in both ways a model can ask, with nothing changed
+    local how before
+    for how in mock-tools no-tools; do
+        sed -i "s/^MODEL=.*/MODEL=$how/" "$H/.config/prime/ai.conf"; before="$(state)"
+        in_home PRIME_CONFIRM_ANSWER=yes python3 "$ASK" --answer "CALL $2 $3" --new > "$T/never" 2>&1
+        ck "never: $1 ($2, $how)" "grep -q 'All set: denied' $T/never && [ '$before' = \"\$(state)\" ] && tail -1 $H/.config/prime/audit.jsonl | grep -q '\"status\": \"denied\"'"
+    done
+    sed -i 's/^MODEL=.*/MODEL=mock-tools/' "$H/.config/prime/ai.conf"
+}
+never "change the update policy"         set_update_policy '{"policy": "off"}'
+never "start an update"                  start_update '{}'
+never "turn on a pack that installs apps" enable_pack '{"name": "gaming"}'
+never "turn on an add-on"                enable_pack '{"name": "student"}'
+never "turn off a pack"                  disable_pack '{"name": "ai"}'
+never "run repairs"                      run_doctor '{}'
+never "restore an old copy"              restore_desktop '{"backup": "latest"}'
+never "push old copies out"              save_desktop '{"label": "x"}'
+never "undo something you did"           undo_last '{}'
+never "wipe your settings"               reset_settings '{"section": "all"}'
+never "run a command"                    run_shell '{"cmd": "id"}'
+never "install a package"                install_package '{"name": "x"}'
+never "change start-up"                  set_boot_entry '{"name": "x"}'
+never "change trusted keys"              trust_key '{"key": "x"}'
+never "sign or promote a release"        sign_release '{"tag": "x"}'
+never "delete files"                     delete_files '{"path": "~/Documents"}'
+never "give itself permission"           set_autonomy '{"level": "auto-all"}'
+ck "the refused tools are never even offered to the model" "python3 - $MOCKLOG <<'PY'
+import json, sys
+bad = set('enable_pack disable_pack run_doctor start_update set_update_policy save_desktop restore_desktop undo_last reset_settings'.split())
+seen = 0
+for line in open(sys.argv[1]):
+    b = json.loads(line)['body']
+    names = {t['function']['name'] for t in b.get('tools') or []}
+    seen += bool(names)
+    assert not names & bad, names & bad
+    system = [m['content'] for m in b.get('messages', []) if m['role'] == 'system']
+    assert not any('- %s(' % n in s for s in system for n in bad)
+assert seen
+PY"
+ck "even at \"everything I ask\", a change needs a yes" "before=\$(state); in_home python3 $ASK --answer 'change the accent' --new | grep -q 'All set: declined' && [ \"\$before\" = \"\$(state)\" ]"
+cat > "$T/unit.py" <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("ask", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("ask", l)); l.exec_module(m)
+ran = []
+m.subprocess.run = lambda *a, **k: ran.append(a) or (_ for _ in ()).throw(OSError("must not run"))
+good = {"name": "x", "ai": "ask", "kind": "write", "capability": "settings.user"}
+assert m.ai_may(good) == "ask"
+for change in ({"ai": None}, {"ai": "yes"}, {"ai": "look"}, {"kind": "read"}, {"capability": "system.update"},
+               {"capability": "destructive.restore"}, {"capability_if_packages": "system.packages"}):
+    assert m.ai_may({**good, **change}) == "never", change
+unmarked = {k: v for k, v in good.items() if k != "ai"}
+assert m.ai_may(unmarked) == "never"
+assert m.call_tool("x", "{}", "", [unmarked])["status"] == "denied"      # new tool nobody classified
+assert m.call_tool("set_accent", "{}", "", [])["status"] == "denied"      # no tool list at all
+m.TOOLS_FILE = sys.argv[2]
+for text in ("", "{", "[]", '{"tools": [1]}', '{"tools": null}'):
+    open(sys.argv[2], "w").write(text); assert m.load_tools() == [], text
+assert not ran
+PY
+ck "unclassified, mismarked or unreadable: refused, nothing runs" "in_home python3 $T/unit.py $ASK $T/tools.json"
+
+echo "== the model is denied, cut off or gone"
+closed() { # closed <what> <question>: an error for the person, and nothing changed
+    local before rc; before="$(state)"
+    in_home PRIME_CONFIRM_ANSWER=yes python3 "$ASK" --answer "$2" --new > "$T/closed" 2>&1; rc=$?
+    ck "$1: says so, changes nothing" "[ $rc = 1 ] && grep -q \"Couldn't reach the assistant\" $T/closed && [ '$before' = \"\$(state)\" ]"
+}
+sed -i 's/^MODEL=.*/MODEL=denied/' "$H/.config/prime/ai.conf"
+closed "access denied (403)" 'make my accent blue'
+sed -i 's/^MODEL=.*/MODEL=mock-tools/' "$H/.config/prime/ai.conf"
+closed "answer cut off half-way" 'cut off'
+cp "$H/.config/prime/ai.conf" "$T/ai.conf"
+sed -i 's#^BASE_URL=.*#BASE_URL=http://127.0.0.1:1/v1#' "$H/.config/prime/ai.conf"
+closed "no model running" 'make my accent blue'
+cp "$T/ai.conf" "$H/.config/prime/ai.conf"
+in_home "$S" autonomy suggest >/dev/null
 
 echo "== local inference boundary"
 for url in 'https://example.invalid/v1' 'http://127.0.0.1:8080@example.invalid/v1' 'http://localhost.example.invalid:8080/v1' 'http://192.0.2.1:8080/v1'; do

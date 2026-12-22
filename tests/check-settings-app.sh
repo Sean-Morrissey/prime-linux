@@ -17,7 +17,7 @@ for c in $(grep -oE '"prime-[a-z-]+"' "$APP" | tr -d '"' | sort -u); do
 done
 ck "every Prime tool Settings opens is in layer/bin${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
 ck "the pack tools it uses are in their packs" \
-   "[ -x '$REPO/layer/addons/gaming/bin/prime-gaming' ] && [ -x '$REPO/layer/addons/ai/bin/prime-ai-setup' ]"
+   "[ -x '$REPO/layer/addons/gaming/bin/prime-gaming' ] && { [ ! -d '$REPO/layer/addons/ai' ] || [ -x '$REPO/layer/addons/ai/bin/prime-ai-setup' ]; }"   # the AI pack is optional
 ck "lists the Settings pages with search words" \
    "[ \$(python3 '$APP' --list-pages | awk -F'\t' 'NF==3 && \$3!=\"\"' | wc -l) -ge 22 ]"
 ck "an unknown page is refused, not opened blank" "! python3 '$APP' --page nope"

@@ -124,8 +124,8 @@ rc6	tests/check-core-adapters.py	27
 rc6	tests/check-addon-kit.py	95
 rc6	tests/check-welcome-narrow.sh	578
 rc6	tests/check-identity-metadata.py	19
-rc6	tests/check-release-artifacts.sh	47
-rc6	tests/check-gate-registry.sh	17
+rc6	tests/check-release-artifacts.sh	43
+rc6	tests/check-gate-registry.sh	15
 rc6	tests/addons-in-container.sh	exit 0
 rc6	tests/core-matrix-in-container.sh	exit 0
 rc6-backfill	tests/check-doctor-breakage.sh	25

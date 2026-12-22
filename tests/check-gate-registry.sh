@@ -53,4 +53,34 @@ counts=$(printf 'Evidence in /tmp/x\nnot tested=4 pass=172 \n' > "${TMPDIR:-/tmp
 [ "$counts" = $'172\t0\t4' ] && pass "…and the Core matrix tally, with 'not tested' as skips" ||
     bad "gate-log-counts.py gave '$counts' for the matrix tally 'not tested=4 pass=172'"
 
+# …and its dirty-tree rule, on a copy of this run-gate.sh in a throwaway repository:
+# a full run on a dirty tree is refused before any suite, a dirty run never prints
+# the clean pass line, and the commit and its state head summary.tsv.
+O=$(mktemp -d "${TMPDIR:-/tmp}/gate-dirty.XXXXXX"); G=$O/repo   # output stays outside the repository
+mkdir -p "$G/tools" "$G/tests" "$G/docs/audits/phase1-close"
+cp tools/run-gate.sh tools/gate-log-counts.py "$G/tools/"
+printf '#!/bin/sh\necho "  PASS  ok"\n' > "$G/tests/check-ok.sh"
+: > "$G/docs/audits/phase1-close/tests.tsv"
+gitg() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$G" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false "$@"; }
+gitg init -q && gitg add -A && gitg commit -qm t
+gcommit=$(gitg rev-parse HEAD)
+evidence() { sed -n 's/^Evidence in //p' "$O/out"; }
+out=$( cd "$G" && bash tools/run-gate.sh tests/check-ok.sh > "$O/out" 2>&1; echo $? )
+[ "$out" = 0 ] && grep -qx 'gate failed=0' "$O/out" && [ "$(head -1 "$(evidence)/summary.tsv")" = "$(printf 'commit\t%s\tclean' "$gcommit")" ] &&
+    pass "run-gate.sh: a clean tree passes and summary.tsv starts with the commit" || bad "run-gate.sh on a clean tree: $(tail -3 "$O/out")"
+rm -rf "$(evidence)"
+echo dirty > "$G/stray"
+out=$( cd "$G" && bash tools/run-gate.sh > "$O/out" 2>&1; echo $? )
+[ "$out" = 1 ] && grep -q '^DIRTY TREE' "$O/out" && ! grep -q '^Evidence in' "$O/out" &&
+    pass "run-gate.sh refuses a full run on a dirty tree before any suite" || bad "run-gate.sh on a dirty tree: exit $out, $(tail -3 "$O/out")"
+out=$( cd "$G" && bash tools/run-gate.sh tests/check-ok.sh > "$O/out" 2>&1; echo $? )
+[ "$out" = 0 ] && ! grep -q '^gate failed=0' "$O/out" && grep -q '^gate DIRTY failed=0' "$O/out" && grep -q '(DIRTY)' "$O/out" &&
+    [ "$(head -1 "$(evidence)/summary.tsv")" = "$(printf 'commit\t%s\tDIRTY' "$gcommit")" ] &&
+    pass "…a dirty named-suite run is labelled DIRTY, also in summary.tsv, never a clean pass" || bad "dirty named run: $(tail -3 "$O/out")"
+rm -rf "$(evidence)"
+out=$( cd "$G" && bash tools/run-gate.sh --allow-dirty > "$O/out" 2>&1; echo $? )
+[ "$out" != 0 ] && ! grep -q '^gate failed=' "$O/out" && grep -q '^gate DIRTY failed=' "$O/out" &&
+    pass "…--allow-dirty runs, says DIRTY and does not exit 0" || bad "--allow-dirty: exit $out, $(tail -3 "$O/out")"
+rm -rf "$(evidence)" "$O"
+
 echo; [ "$fail" = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $((fail > 0))

@@ -80,6 +80,13 @@ the archived history that still has the signed `v2026.10.0` tag; with it the
 three `v2026.10.0` recovery scenarios run, without it they are reported as
 skipped. The summary says which.
 
+The suites read the working tree, not `HEAD`, so a full run refuses a tree where
+`git status --porcelain` prints anything. `--allow-dirty` runs it anyway for
+development: the summary says `DIRTY`, the last line is `gate DIRTY failed=…`
+instead of `gate failed=0`, and it exits 3 when nothing failed. Every run prints
+the commit and whether the tree was clean, and writes both as the first row of
+`summary.tsv`.
+
 Evidence goes to a fresh `/tmp/prime-gate.XXXX`: one log per suite and
 `summary.tsv` (suite, exit, pass, fail, skip, seconds; the counts come from
 `tools/gate-log-counts.py` and are evidence, the exit status decides). The last
@@ -126,16 +133,21 @@ and outside the checkout. Nothing is signed.
 | `prime-desktop-VERSION-from-TAG.bundle` | With `--from TAG`: only the history since `TAG` (needs a checkout that has it), like the rc.5 upgrade bundle |
 | `prime-linux-VERSION-source.tar.gz` | The complete source, `git archive` of the commit |
 | `INSTALL.md`, `RECOVERY.md` | Copied from `docs/` when the commit has them; a warning says when one is missing |
+| `SHA256SUMS-uncompressed` | The SHA-256 of each `.tar.gz` after decompressing it, listed as `NAME.tar`. It does not depend on zlib, so someone who rebuilds an archive on another computer compares against this (docs/INSTALL.md). `SHA256SUMS` covers it, so the signature does too |
 | `SHA256SUMS` | Every file above |
 
-The tarballs are `git archive` output, so the same commit gives the same bytes with
-the same git and zlib; zlib-ng can compress differently (backlog D98), which never
-affects checking a download against `SHA256SUMS`. A bundle's bytes depend on the
+The tarballs are `git archive` output, so the same commit gives the same
+uncompressed tar anywhere, and the same `.tar.gz` bytes only with the same git and
+zlib: zlib and zlib-ng compress differently (backlog D98). That never affects
+checking a download against `SHA256SUMS`; a rebuild is compared by its
+uncompressed stream (`gzip -dc FILE | sha256sum`) against the download or
+`SHA256SUMS-uncompressed`. A bundle's bytes depend on the
 repository it was made from, so check a bundle with `git bundle verify` and its
 signed tag, not by rebuilding it. The bundle carries the commit history, so the
 identities on commits up to rc.5 travel with it (see the changelog's known
 limitations). `tests/check-release-artifacts.sh` (gate group `rc6`) builds twice
-and compares, checks every archive's members, layout and personal details, and runs
+and compares (compressed bytes and uncompressed tar, and a `package-core.sh` rebuild
+against `SHA256SUMS-uncompressed`), checks every archive's members, layout and personal details, and runs
 the packaged Core from its archive outside the checkout.
 
 ### Signing the artifacts (owner)
@@ -287,16 +299,21 @@ gpg --list-keys --with-colons "$fpr" | awk -F: '$1 == "uid" {print $10}'
                                                  # one of these must carry that same no-reply address
 ```
 
-If the no-reply address is not a UID on the release key yet, add it once, refresh
-the shipped public key and give GitHub the updated key (the fingerprint stays the
-same, so installed computers keep trusting it):
+If the no-reply address is not a UID on the release key yet, add it once in your
+own keyring and give GitHub the re-exported public key:
 
 ```bash
 gpg --quick-add-uid "$fpr" "Prime Linux <$(git config user.email)>"
-gpg --armor --export "$fpr" > layer/system/release/release-keys.asc   # the file holds this one key
-git diff --stat                                  # only release-keys.asc; commit it before the release commit is frozen
+gpg --list-keys --with-colons "$fpr" | awk -F: '$1 == "uid" {print $10}'   # now lists the no-reply address
 gpg --armor --export "$fpr"                      # paste into GitHub → Settings → SSH and GPG keys (replace the old copy)
 ```
+
+The shipped `layer/system/release/release-keys.asc` does **not** need to change
+and must not be re-exported for this: installed computers verify a release by
+the key's fingerprint, not by its UIDs, and adding a UID keeps the fingerprint.
+So the release commit that passed the gate stays frozen; nothing is committed
+for this step. Only GitHub needs the updated key, before the tag is pushed, or
+the tag shows "Unverified" there.
 
 A tagger email that isn't on the release key and verified on GitHub makes the
 tag show "Unverified" there, even though `prime-release-verify` accepts it.

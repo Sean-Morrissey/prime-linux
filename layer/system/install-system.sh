@@ -315,13 +315,16 @@ review_limine_snapper_sync() { # review_limine_snapper_sync FRESH(0|1)
 # folder were present, which includes systemd-boot and Limine computers with GRUB
 # files left over. Once per computer, on an update (never a first install), when
 # the boot menu in use is known not to be GRUB and that old condition still
-# holds, switch it back off and say so. Done once, so a later choice stands.
+# holds, switch it back off and say so. Done once, so a later choice stands. An
+# update that can't tell the boot menu doesn't use up that one time.
 GRUB_REVIEWED="var/lib/prime-linux/grub-btrfsd-reviewed"
 undo_old_grub_watcher() { # undo_old_grub_watcher FRESH LOADER -> 0 when it switched the watcher off
   [ -e "$SYS/$GRUB_REVIEWED" ] && return 1
+  if [ "${1:-0}" != 1 ]; then
+    case "$2" in systemd-boot|limine|refind) ;; *) return 1 ;; esac  # only when the answer is sure
+  fi
   mkdir -p "$(dirname "$SYS/$GRUB_REVIEWED")" && : > "$SYS/$GRUB_REVIEWED"
   [ "${1:-0}" = 1 ] && return 1                                   # Prime never switched it on here
-  case "$2" in systemd-boot|limine|refind) ;; *) return 1 ;; esac  # only when the answer is sure
   [ -d "$SYS/boot/grub" ] || return 1                             # not what the old installer keyed on
   [ "$(systemctl is-enabled grub-btrfsd.service 2>/dev/null)" = enabled ] || return 1
   systemctl disable --now grub-btrfsd.service >/dev/null 2>&1 || return 1

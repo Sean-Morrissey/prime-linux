@@ -13,6 +13,6 @@ Prime Linux <250739078+Sean-Morrissey@users.noreply.github.com>
 GitHub <noreply@github.com>
 # AI co-authors; the model name in front varies
 <noreply@anthropic.com>
-# throwaway identities used by the test suites and old history
-Alex Example <alex@example.com>
-Prime Local QA <local@prime.invalid>
+# The test suites' throwaway identities (Alex Example, Prime Local QA) are not
+# approved: one leaked into published tags once (backlog D65). History before the
+# baseline is excused by tools/identity-baseline.txt instead.

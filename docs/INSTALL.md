@@ -26,56 +26,72 @@ has these files:
 | `prime-desktop-VERSION.tar.gz` | The complete desktop's source at the release tag |
 | `prime-desktop-VERSION.bundle` | The same source as a git bundle, with the signed release tag. Use it to install or upgrade the complete desktop without GitHub |
 | `prime-linux-VERSION-source.tar.gz` | The whole repository at the release tag |
+| `SHA256SUMS-uncompressed` | The SHA-256 checksum of each `.tar.gz` after decompressing it, listed under its `.tar` name. Use it to compare a rebuilt archive (see below) |
 | `SHA256SUMS` | The SHA-256 checksum of every file above |
+| `SHA256SUMS.asc` | The release key's signature on `SHA256SUMS` |
 
 ## Check what you downloaded
 
-Put the files in one folder and check them against `SHA256SUMS`:
-
-```sh
-cd ~/Downloads
-sha256sum --check --ignore-missing SHA256SUMS
-```
-
-Each file you downloaded must say `OK`. If one says `FAILED`, delete it and
-download it again. Don't use a file that fails.
-
-### Check the signature
-
-A checksum only shows that the file arrived intact. To show that it is a Prime
-release, check the release signature. Prime release tags are signed with the
-Prime release key. Its fingerprint is:
+A checksum only shows that a file arrived intact. The signature on
+`SHA256SUMS` shows that the checksums are the ones the Prime release key
+signed. Prime releases are signed with the Prime release key. Its fingerprint
+is:
 
 ```text
 9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63
 ```
 
-Check the signed tag in the bundle with a throwaway keyring, so no other key on
-your computer can vouch for it:
+Put the files in one folder. Check the signature in a throwaway keyring, so no
+other key on your computer can vouch for it, then check each file against
+`SHA256SUMS`. The key is inside the desktop archive (the bundle and the source
+archive carry the same file):
+
+```sh
+cd ~/Downloads
+export GNUPGHOME="$(mktemp -d)"
+tar -xzOf prime-desktop-2026.12.3-rc.6.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
+gpg --fingerprint                            # compare with the fingerprint above
+gpg --verify SHA256SUMS.asc SHA256SUMS       # must say "Good signature"
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The fingerprint must match the one above, `gpg --verify` must say
+`Good signature`, and each file you downloaded must say `OK`. If the signature
+is bad, don't use any of the files. If one file says `FAILED`, delete it and
+download it again. Don't use a file that fails.
+
+### Check the signed tag
+
+The desktop bundle also carries the signed release tag. Check it in the same
+throwaway keyring:
 
 ```sh
 V=v2026.12.3-rc.6
 git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.6.bundle prime-check
-export GNUPGHOME="$(mktemp -d)"
-gpg --quiet --import prime-check/layer/system/release/release-keys.asc
-gpg --fingerprint            # compare with the fingerprint above
 git -C prime-check verify-tag "$V"    # must say "Good signature"
 ```
 
-The Core and add-on archives are built from that tag with `git archive`, and
-the same commit always gives the same bytes. To tie them to the signed tag,
-rebuild them and compare the checksums:
+### Optional: rebuild the archives from the tag
+
+The Core and add-on archives are built from that tag with `git archive`. The
+uncompressed `.tar` it writes comes from the commit alone. The compressed bytes
+are the same only with the same git and the same zlib: zlib and zlib-ng
+compress differently, so a rebuilt `.tar.gz` can differ from the download even
+when nothing is wrong. Compare the uncompressed archives instead:
 
 ```sh
 out="$(mktemp -d)"
 bash prime-check/tools/package-core.sh "$out"
-(cd "$out" && sha256sum prime-*.tar.gz)
+for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.6.tar.gz prime-addons-2026.12.3-rc.6.tar.gz; do
+    printf '%s  %s\n' "$(gzip -dc "$f" | sha256sum | cut -d' ' -f1)" "${f##*/}"
+done
 ```
 
-Each checksum must match the line for the same archive in `SHA256SUMS`. The
-rebuilt file names can differ from the release names; the checksums can't.
-If the release also has a `SHA256SUMS.asc` file, you can check it directly with
-`gpg --verify SHA256SUMS.asc SHA256SUMS` in the same throwaway keyring.
+The sums pair up: the rebuilt Core archive has the same sum as the downloaded
+Core archive, and the same for the add-ons. They also match the
+`prime-core-…tar` and `prime-addons-…tar` lines in `SHA256SUMS-uncompressed`,
+which `SHA256SUMS` covers. The rebuilt file names differ from the release
+names; the sums don't.
 
 Remove the check folder when you are done: `rm -rf prime-check`.
 
@@ -238,7 +254,7 @@ Welcome offers the suggested ones at your first login.
 
 ### Install the release
 
-From a terminal on CachyOS, after you have [checked the bundle](#check-the-signature):
+From a terminal on CachyOS, after you have [checked the bundle](#check-the-signed-tag):
 
 ```sh
 V=v2026.12.3-rc.6

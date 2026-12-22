@@ -1393,7 +1393,7 @@ def _skip(rel):
 
 
 def pack(folder, manifest, out_dir):
-    """A reproducible NAME-VERSION.tar.gz (+ .sha256). Same files in, same bytes out."""
+    """A reproducible NAME-VERSION.tar.gz (+ .sha256). Same files in, same bytes out (with the same zlib)."""
     folder = Path(folder)
     if manifest["version"] != 2:
         raise ValueError("Packing needs manifest version 2 (name, addon_version, core_api). "

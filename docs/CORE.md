@@ -16,11 +16,11 @@ Extract the Core archive in an empty folder. Open the resulting `prime-…` fold
 ./layer/bin/prime-core plan blender libreoffice
 ```
 
-`plan` prints the proposed commands. `install` checks the enabled repositories, then runs the native package manager with its own prompts and uses sudo when needed. Without a terminal, add `--yes` to let the package manager proceed without asking; Core never answers for you otherwise. `prime-core plan --help` lists the supported apps. [Compatibility](COMPATIBILITY.md) shows what was tested on each distribution.
+`plan` prints the proposed commands. `install` checks the enabled repositories, then runs the native package manager with its own prompts and uses sudo when needed. On Fedora and openSUSE that repository check itself runs as administrator (so the package lists stay in the system cache), so Core first prints a line saying it is about to check the enabled repositories and that this needs your password. Without a terminal, add `--yes` to let the package manager proceed without asking; Core never answers for you otherwise. `prime-core plan --help` lists the supported apps. [Compatibility](COMPATIBILITY.md) shows what was tested on each distribution.
 
 | Request | How Core handles it |
 | --- | --- |
-| Applications | pacman on Arch, CachyOS and other Arch derivatives; apt-get on Debian, Ubuntu and their derivatives; dnf on Fedora (RHEL-compatible systems often need EPEL or a Flatpak); zypper on openSUSE Leap and Tumbleweed. Core reads `ID` and `ID_LIKE` from os-release. |
+| Applications | pacman on Arch, CachyOS and other Arch derivatives; apt-get on Debian, Ubuntu and their derivatives; dnf on Fedora (RHEL-compatible systems often need EPEL or a Flatpak); zypper on openSUSE Leap and Tumbleweed. Core reads `ID` and `ID_LIKE` from os-release; package names come from the distribution's own entry, then each `ID_LIKE` in order, then the family, so Linux Mint and Pop!_OS get Ubuntu's names. |
 | Apps without a native package | The Flatpak from Flathub, installed for your account. Install Flatpak first with `prime-core install flatpak` |
 | Image-based systems | Fedora Silverblue, Kinoite and openSUSE MicroOS get Flatpaks. Core does not change the system image |
 | Other distributions | Desktop actions work. Package requests explain what to do |
@@ -112,4 +112,4 @@ This lists, then after you agree deletes, the extracted folder, and the menu ent
 
 ## Build
 
-From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision, and the same commit always gives the same bytes. Test the portable actions with `python3 tests/check-core.py` and `python3 tests/check-core-adapters.py`, and the add-on toolkit with `python3 tests/check-addon-kit.py`, each in an isolated home. `bash tests/addons-in-container.sh` runs the add-on lifecycle from the built archives in containers, and `tests/core-matrix-in-container.sh` runs the packaged archives in a container per distribution (both need Docker); `WRITE_DOCS=1` regenerates [Compatibility](COMPATIBILITY.md).
+From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision. The same commit gives the same uncompressed `.tar` on any computer, and the same `.tar.gz` bytes with the same git and zlib (zlib and zlib-ng compress differently), so compare a rebuild with `gzip -dc FILE | sha256sum` ([Installing Prime](INSTALL.md)). Test the portable actions with `python3 tests/check-core.py` and `python3 tests/check-core-adapters.py`, and the add-on toolkit with `python3 tests/check-addon-kit.py`, each in an isolated home. `bash tests/addons-in-container.sh` runs the add-on lifecycle from the built archives in containers, and `tests/core-matrix-in-container.sh` runs the packaged archives in a container per distribution (both need Docker); `WRITE_DOCS=1` regenerates [Compatibility](COMPATIBILITY.md).

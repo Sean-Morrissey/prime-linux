@@ -37,6 +37,12 @@ way it will be before a final release. Each item says what the evidence is.
 - **Welcome's narrow layout was verified on a virtual display** at 1× and 2×
   scale, including half-tiled sizes. Real fractional scaling (such as 1.25× or
   1.5×) on a physical screen was not tested.
+- **The desktop end-to-end suite did not fully pass in the virtual-machine
+  runs.** Two checks failed for test-harness reasons that also occur on rc.5:
+  the bar-strip visual check expects an opaque bar (Prime's bar is translucent),
+  and one Whiteboard journey was flaky once (backlog D106, D107). Removing Prime
+  left two failed timer units until this release's uninstall fix; that is
+  fixed, verified once in a virtual machine.
 - **Nemo's right-click actions and Open with were not verified in a live
   session.** The add-on toolkit's file-manager actions are checked as the files
   Core writes, not by right-clicking in a running Nemo.

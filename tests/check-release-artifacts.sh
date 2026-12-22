@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/check-release-artifacts.sh — tools/build-release.sh makes the release
-# artifacts from the committed revision, the same bytes twice, and each one is
+# artifacts from the committed revision, the same bytes twice (and the same
+# uncompressed tar, which is what a rebuild on another zlib compares), and each one is
 # safe to unpack, laid out as documented, free of the author's personal details
 # and covered by SHA256SUMS. Then the packaged Core runs from its unpacked archive,
 # outside the checkout, in a throwaway home: status, list, plan, create, validate,
@@ -33,7 +34,7 @@ if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]; then
 fi
 ck "build 1"                                   "bash '$REPO/tools/build-release.sh' ${dirty[*]} $V '$T/a'"
 ck "build 2 (with an incremental bundle too)"  "bash '$REPO/tools/build-release.sh' ${dirty[*]} --from \$(git -C '$REPO' describe --tags --abbrev=0 --match 'v*' HEAD^) $V '$T/b'"
-expected="prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS"
+expected="prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS-uncompressed SHA256SUMS"
 ck "every artifact is there"                   "for f in $expected; do [ -s '$T/a/'\$f ] || { echo \"missing \$f\"; exit 1; }; done"
 for d in INSTALL.md RECOVERY.md; do
     if git -C "$REPO" cat-file -e "HEAD:docs/$d" 2>/dev/null; then
@@ -43,6 +44,11 @@ for d in INSTALL.md RECOVERY.md; do
     fi
 done
 ck "the same commit gives the same bytes"      "for f in \$(cd '$T/a' && ls | grep -vx SHA256SUMS); do cmp '$T/a/'\$f '$T/b/'\$f || exit 1; done"
+# Across machines only the uncompressed tar is stable (zlib and zlib-ng compress
+# differently), so that is what docs/INSTALL.md compares and what is published.
+ck "the same commit gives the same uncompressed tar" "cd '$T/a' && for f in *.tar.gz; do [ \"\$(gzip -dc \$f | sha256sum)\" = \"\$(gzip -dc '$T/b/'\$f | sha256sum)\" ] || { echo \"differs: \$f\"; exit 1; }; done"
+ck "SHA256SUMS-uncompressed: every .tar.gz, decompressed" "cd '$T/a' && [ \"\$(cut -c67- SHA256SUMS-uncompressed)\" = \"\$(ls *.tar.gz | LC_ALL=C sort | sed 's/\\.gz\$//')\" ] && while read -r sum name; do [ \"\$(gzip -dc \$name.gz | sha256sum | cut -d' ' -f1)\" = \"\$sum\" ] || { echo \"wrong: \$name\"; exit 1; }; done < SHA256SUMS-uncompressed"
+ck "a package-core.sh rebuild pairs up, uncompressed (docs/INSTALL.md)" "bash '$REPO/tools/package-core.sh' '$T/pc' >/dev/null && for k in core addons; do r=\$(ls '$T'/pc/prime-\$k-*.tar.gz) && [ \"\$(gzip -dc \$r | sha256sum | cut -d' ' -f1)\" = \"\$(grep \" prime-\$k-$V.tar\$\" '$T/a/SHA256SUMS-uncompressed' | cut -d' ' -f1)\" ] || { echo \"no pair: \$k\"; exit 1; }; done"
 ck "SHA256SUMS lists every file and verifies"  "cd '$T/a' && [ \"\$(cut -c67- SHA256SUMS | sort)\" = \"\$(ls | grep -vx SHA256SUMS | LC_ALL=C sort)\" ] && sha256sum -c --quiet SHA256SUMS"
 ck "the incremental bundle holds only new history" "[ \$(stat -c %s '$T/b/'prime-desktop-$V-from-*.bundle) -le \$(stat -c %s '$T/b/prime-desktop-$V.bundle') ]"
 

@@ -14,6 +14,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import contextlib
+import io
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "layer/bin/prime-core"
@@ -29,6 +32,7 @@ RELEASES = {
     "debian": ('ID=debian\nVERSION_ID="13"\n', "debian", "apt-get", None),
     "ubuntu": ('ID=ubuntu\nID_LIKE=debian\nVERSION_ID="26.04"\n', "debian", "apt-get", None),
     "linuxmint": ('ID=linuxmint\nID_LIKE="ubuntu debian"\n', "debian", "apt-get", None),
+    "pop": ('ID=pop\nID_LIKE="ubuntu debian"\nNAME="Pop!_OS"\n', "debian", "apt-get", None),
     "fedora": ("ID=fedora\nVERSION_ID=45\n", "fedora", "dnf", None),
     "rocky": ('ID="rocky"\nID_LIKE="rhel centos fedora"\n', "fedora", "dnf", None),
     "opensuse-leap": ('ID="opensuse-leap"\nID_LIKE="suse opensuse"\n', "suse", "zypper", None),
@@ -151,6 +155,8 @@ class Planning(Base):
             "cachyos": "pacman -S --needed -- blender libreoffice-fresh github-cli",
             "debian": "apt-get install -- blender libreoffice gh",
             "ubuntu": "apt-get install -- blender libreoffice gh",
+            "linuxmint": "apt-get install -- blender libreoffice gh",
+            "pop": "apt-get install -- blender libreoffice gh",
             "fedora": "dnf install -- blender libreoffice gh",
             "rocky": "dnf install -- blender libreoffice gh",
             "opensuse-leap": "zypper install -- blender libreoffice gh",
@@ -182,6 +188,17 @@ class Planning(Base):
         self.assertIn("flatpak remote-add --user --if-not-exists flathub", out)
         self.assertIn("com.obsproject.Studio", out)
         self.assertIn("obs-studio", self.plan("fedora", "obs")[0])
+
+    def test_ubuntu_derivatives_take_ubuntu_names(self):
+        # ID, then each ID_LIKE in order, then the family: Mint and Pop!_OS are
+        # "ubuntu debian", so Ubuntu's answer comes before Debian's
+        for key in ("linuxmint", "pop"):
+            with self.subTest(release=key):
+                out = self.plan(key, "firefox", "steam", "lutris")[0]
+                self.assertNotIn("firefox-esr", out)
+                self.assertIn("apt-get install -- steam-installer lutris", out)
+                self.assertIn("flatpak install --user flathub org.mozilla.firefox", out)
+        self.assertIn("firefox-esr", self.plan("debian", "firefox")[0])
 
     def test_unknown_app(self):
         _, err = self.plan("arch", "blender", "photoshop", code=prime_distro.UNKNOWN_APP)
@@ -247,6 +264,46 @@ class Installing(Base):
             self.assertTrue(queried and calls.index(queried[0]) < calls.index(install[0]), calls)
             if os.geteuid() != 0:
                 self.assertIn(f"sudo {self.INSTALL[family]}", calls)
+
+    def test_password_notice_before_a_privileged_repository_check(self):
+        # dnf and zypper check the repositories through sudo/pkexec: Core says so
+        # first, so the password prompt is never the first thing on screen
+        for family, key in FAMILY_SAMPLE.items():
+            for prefix in (["sudo"], ["pkexec"], []):
+                with self.subTest(family=family, prefix=prefix):
+                    tool = prime_distro.ADAPTERS[family]
+                    rel = prime_distro.detect({"ID": key})
+                    out, seen = io.StringIO(), []
+
+                    def query(package, prefix, out=out, seen=seen):
+                        seen.append(out.getvalue())
+                        return "yes"
+                    with mock.patch.object(prime_distro, "privilege_prefix", return_value=prefix), \
+                            mock.patch.object(prime_distro.shutil, "which", side_effect=lambda n: "/usr/bin/" + n), \
+                            mock.patch.object(tool, "query", side_effect=query), \
+                            mock.patch.object(prime_distro.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                            contextlib.redirect_stdout(out):
+                        self.assertEqual(prime_distro.run_install(rel, ["ripgrep"], yes=True, interactive=True), 0)
+                    lines = out.getvalue().splitlines()
+                    notice = [line for line in lines if "needs your password" in line]
+                    self.assertTrue(seen, "the repositories were checked")
+                    if family in ("fedora", "suse") and prefix:
+                        self.assertEqual(len(notice), 1, lines)
+                        self.assertIn("about to check the enabled", notice[0])
+                        self.assertIn(f"({prefix[0]} {tool.manager})", notice[0])
+                        self.assertTrue(all("needs your password" in before for before in seen), seen)
+                        install = [i for i, line in enumerate(lines) if self.INSTALL[family] in line]
+                        self.assertLess(lines.index(notice[0]), install[0])
+                    else:
+                        self.assertEqual(notice, [], lines)
+
+    def test_password_notice_from_the_command(self):
+        if os.geteuid() == 0:
+            self.skipTest("running as root: sudo is not used")
+        for family in self.each():
+            out, _ = self.cli("install", "--yes", "ripgrep")
+            has = "needs your password" in out
+            self.assertEqual(has, family in ("fedora", "suse"), out)
 
     def test_unavailable(self):
         for family in self.each():

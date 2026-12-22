@@ -127,8 +127,11 @@ def catalogue():
 
 
 def native_name(entry, rel):
-    """The package name, or None when the family's main repositories lack it."""
-    for key in (rel.id, rel.family):
+    """The package name, or None when the family's main repositories lack it.
+
+    The most specific answer wins: the distribution itself, then each ID_LIKE in
+    order (Linux Mint and Pop!_OS take Ubuntu's names before Debian's), then the family."""
+    for key in (rel.id, *rel.like, rel.family):
         if key in entry:
             return entry[key]
     return None
@@ -139,6 +142,7 @@ def native_name(entry, rel):
 class Adapter:
     family = manager = ""
     label = ""
+    query_needs_root = False    # the repository check runs through sudo/pkexec
 
     def install(self, packages, yes=False):
         raise NotImplementedError
@@ -196,6 +200,7 @@ class Apt(Adapter):
 
 class Dnf(Adapter):
     family, manager, label = "fedora", "dnf", "DNF"
+    query_needs_root = True
 
     def install(self, packages, yes=False):
         return ["dnf", "install", *(["-y"] if yes else []), "--", *packages]
@@ -214,6 +219,7 @@ class Dnf(Adapter):
 
 class Zypper(Adapter):
     family, manager, label = "suse", "zypper", "zypper"
+    query_needs_root = True
 
     def install(self, packages, yes=False):
         # zypper asks for confirmation on the terminal; --non-interactive answers
@@ -323,6 +329,10 @@ def run_install(rel, apps, yes=False, interactive=None):
             raise CoreError("sudo needs a password and there is no terminal to ask in. Run the "
                             "install in a terminal.", PRIVILEGES)
     tool = adapter(rel)
+    if prefix and tool.query_needs_root and any(step.packages for step in steps):
+        # otherwise the first thing on screen is a bare password prompt
+        print(f"Core is about to check the enabled {tool.label} repositories ({prefix[0]} "
+              f"{tool.manager}); this needs your password.", flush=True)
     for step in steps:
         for package in step.packages:
             state = tool.query(package, prefix)

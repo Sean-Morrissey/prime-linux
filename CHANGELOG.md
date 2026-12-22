@@ -10,6 +10,8 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 ### Core and distribution support
 
 - **Prime Core works beyond CachyOS and Arch.** It recognises Arch, CachyOS, Debian, Ubuntu, Fedora and openSUSE (Leap and Tumbleweed) and their relatives, and turns "install Blender" into that system's own package command, or a Flatpak when there is no package. On Fedora Silverblue, Kinoite and openSUSE MicroOS it uses Flatpaks and leaves the system image alone. Anywhere else it explains what to do.
+- **Linux Mint, Pop!_OS and other Ubuntu relatives get Ubuntu's package names**, not Debian's: Firefox comes from Flathub rather than the Debian-only firefox-esr, and Steam and Lutris come from the package repositories.
+- **On Fedora and openSUSE, Core says before it asks for your password.** Checking the enabled repositories runs as administrator there, so Core first prints one line saying it is about to check them and that this needs your password.
 - **Opening files, a terminal or display settings uses the desktop you have**: Hyprland, GNOME, KDE Plasma or Xfce.
 - **Clear reasons when Core can't do something**, each with its own exit code: the app isn't in its list, no package manager it knows, not in the enabled repositories, a tool missing, no administrator rights, offline, or no terminal to confirm. Core never answers the package manager's questions for you unless you add `--yes`.
 - **Remove Core** deletes its folder and the menu entries it made, after listing them and asking. Your own add-ons stay (or move to a backup with `--personal-addons`), and installed apps stay.
@@ -17,7 +19,7 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 
 ### Add-ons and the developer toolkit
 
-- **Make your own add-on** with `prime-core create`, from three templates (a launcher, a right-click file action, a workflow of several steps), then check it with `validate` and `test` and share it with `pack`. The same commit always packs the same bytes.
+- **Make your own add-on** with `prime-core create`, from three templates (a launcher, a right-click file action, a workflow of several steps), then check it with `validate` and `test` and share it with `pack`. The same files always pack the same bytes with the same Python and zlib.
 - **Installing an add-on shows what it can do before anything happens.** Core sorts add-ons into three kinds by what they contain: *portable* add-ons only open desktop tools and start named apps, and install with the ordinary confirmation; one that *runs commands* also needs `--allow-commands`; one that *runs its own code* needs `--allow-code`. Every file and command is listed, and text in an add-on can't disguise or hide those lines.
 - **Archives are checked before they are unpacked**: links, `..`, hidden files, oversized or deeply nested archives, unprintable names and code hidden in settings files are refused, and nothing is left behind when an install is refused or interrupted.
 - **The official add-ons come as their own download**, and `prime-core addon install-collection` checks it against the release checksums before installing. Installing enables nothing.
@@ -33,13 +35,16 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 - **inotify-tools is installed with grub-btrfs**, so the GRUB snapshot watcher can start.
 - **The snapshot watcher is switched on only for the boot menu the computer really uses**: GRUB's on a computer that starts with GRUB, Limine's on one that starts with Limine, and only on a first install with snapshots set up. On systemd-boot it stays off. A watcher you switched off stays off.
 - **One-time fix on update:** a GRUB watcher that an earlier Prime switched on beside systemd-boot, Limine or rEFInd, where it could only fail, is switched off once and its failed state cleared.
+- **Boot entries numbered 000A and above are read**, so the boot menu in use is recognised from the firmware on computers with ten or more boot entries. An update that can't tell the boot menu no longer uses up the one-time fix above.
 - **Check and fix** reports a GRUB watcher that is on without the tool it needs, and now also checks for edits to Prime's own files in a git worktree.
 - **Removing Prime leaves no failed services.** `prime-uninstall` now stops and switches off each of its timers one at a time, so one missing unit can no longer leave the rest running and failed until the next restart.
 
 ### Tests and release process
 
 - **The release gate runs every suite**, including the twelve that existed but were never part of it, the new add-on and Core container tests, and a check that no new test can be left out. It writes a summary table and prints how many suites ran, failed and printed a SKIP line, so a skipped test is never read as a pass. The three v2026.10.0 recovery scenarios run when the archived history is available, and the summary says whether they did.
-- **Separate release downloads**, built from the committed revision only, with the same bytes every time: Core, the official add-ons, the add-on toolkit, the desktop tree, the desktop as a git bundle for signed updates, the complete source, and SHA256SUMS. docs/RELEASE.md lists them and the owner's signing steps.
+- **Separate release downloads**, built from the committed revision only: Core, the official add-ons, the add-on toolkit, the desktop tree, the desktop as a git bundle for signed updates, the complete source, SHA256SUMS with its signature, and SHA256SUMS-uncompressed. The archives' uncompressed contents are the same for the same commit; the compressed bytes only with the same git and zlib. docs/RELEASE.md lists them and the owner's signing steps.
+- **Checking a download starts with the signature**: docs/INSTALL.md now checks `SHA256SUMS.asc` first, then each file, and compares a rebuilt Core or add-on archive by its uncompressed contents, which do not depend on the computer's zlib.
+- **The release gate refuses a tree with uncommitted changes** and records the commit it ran on in its summary, so a passing run always describes one exact commit. The signed tag keeps the changelog's section headings.
 - **The people named in commit and tag details are checked**, not only file contents: every author, committer, tagger and co-author after rc.5 must be an approved identity. New commits use the project's own no-reply address.
 - **The desktop tests no longer write into the installed copy** and treat a switched-off optional add-on as off rather than broken.
 - shellcheck 0.12 warnings fixed: checks that read a command's output through `grep -q` could report "no match" by mistake.

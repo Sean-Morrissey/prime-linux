@@ -90,6 +90,14 @@ ck "empty trust file refuses stable updates"           "! bash $V $T/inst \$(tar
 ck "missing trust file refuses required signatures"    "! PRIME_RELEASE_KEYS=$T/missing bash $V $T/inst \$(target)"
 printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\nnope\n' > "$T/inst/$KEYS"
 ck "a damaged key file refuses, never allows"            "! bash $V $T/inst \$(target)"
+# tools/release-sign.sh itself, in a throwaway checkout: the tag message keeps the
+# changelog section's "###" headings (git strips "#" lines unless told not to)
+mkdir -p "$T/rs/tools" "$T/rs/layer/bin" "$T/rs/layer/system/release"
+cp "$REPO/tools/release-sign.sh" "$T/rs/tools/"; cp "$V" "$T/rs/layer/bin/"; pub good > "$T/rs/$KEYS"
+printf '# Changelog\n\n## v9.9.9 - test\n\n### Heading kept\n\n- a line\n\n## v9.9.8\n\n- older\n' > "$T/rs/CHANGELOG.md"
+git -C "$T/rs" init -q; git -C "$T/rs" add -A; git -C "$T/rs" commit -qm rs
+ck "release-sign.sh signs the tag and it verifies" "PRIME_RELEASE_UID='good <good@test.invalid>' bash $T/rs/tools/release-sign.sh v9.9.9"
+ck "…and the tag message keeps the ### headings" "git -C $T/rs tag -l --format='%(contents:body)' v9.9.9 | grep -qx '### Heading kept' && ! git -C $T/rs tag -l --format='%(contents)' v9.9.9 | grep -q older"
 ck "the shipped key file contains a public key"         "grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
 ck "nothing extra to install (no SSH server, no new package)" "! grep -qxE 'openssh|gnupg' $REPO/os/arch/packages.txt"
 ck "prime-update checks before it moves"                 "grep -q 'prime-release-verify' $REPO/layer/bin/prime-update && ! grep -q 'pull --ff-only' $REPO/layer/bin/prime-update"

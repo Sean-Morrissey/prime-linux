@@ -58,9 +58,10 @@ fake snapper 'exit 0'
 u16() { local s="$1" i; for ((i=0; i<${#s}; i++)); do printf '%s\0' "${s:i:1}"; done; }
 EV="$T/root/sys/firmware/efi/efivars"; G=8be4df61-93ca-11d2-aa0d-00e098032b8c
 loaderinfo() { { printf '\x06\0\0\0'; u16 "$1"; printf '\0\0'; } > "$EV/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"; }
-bootentry() { # bootentry DESCRIPTION FILEPATH → Boot0003, made the current boot
-  printf '\x07\0\0\0\x03\0' > "$EV/BootCurrent-$G"
-  { printf '\x07\0\0\0\x01\0\0\0\x74\0'; u16 "$1"; printf '\0\0\x04\x01\x2a\0\x01\0\0\0'; u16 "$2"; printf '\0\0\x7f\xff\x04\0'; } > "$EV/Boot0003-$G"
+bootentry() { # bootentry DESCRIPTION FILEPATH [NUMBER] → Boot0003 (or Boot<NUMBER>, 4 hex digits), made the current boot
+  local n="${3:-0003}"
+  printf "\\x07\\0\\0\\0\\x${n:2:2}\\x${n:0:2}" > "$EV/BootCurrent-$G"   # little-endian, as the firmware stores it
+  { printf '\x07\0\0\0\x01\0\0\0\x74\0'; u16 "$1"; printf '\0\0\x04\x01\x2a\0\x01\0\0\0'; u16 "$2"; printf '\0\0\x7f\xff\x04\0'; } > "$EV/Boot$n-$G"
 }
 # the boot menu states (each on top of an empty fake root)
 uefi() { mkdir -p "$EV"; printf '\x07\0\0\0\x00\x00' > "$EV/BootOrder-$G"; }
@@ -74,6 +75,9 @@ state_sdboot_leftover_novars() { mkdir -p "$T/root/sys/firmware/efi" "$T/root/bo
 state_limine()    { uefi; loaderinfo 'Limine 10.6.3'; bootentry Limine '\EFI\Limine\limine_x64.efi'; : > "$T/root/boot/limine.conf"; : > "$T/state/pkg-limine"; }
 state_limine_files() { mkdir -p "$T/root/sys/firmware/efi/efivars"; : > "$T/root/boot/limine.conf"; : > "$T/state/pkg-limine"; }
 state_limine_leftover_grub_novars() { state_limine_files; mkdir -p "$T/root/boot/grub"; }
+# GRUB's entry numbered 000A with Limine's files also on disk: only the firmware
+# can pick, and efivarfs names are uppercase hex (Boot000A, never Boot000a)
+state_grub_000a() { uefi; bootentry GRUB '\EFI\GRUB\grubx64.efi' 000A; mkdir -p "$T/root/boot/grub"; : > "$T/root/boot/limine.conf"; }
 state_refind()    { uefi; bootentry 'rEFInd Boot Manager' '\EFI\refind\refind_x64.efi'; }
 state_unknown()   { :; }
 
@@ -103,7 +107,7 @@ said() { grep -q "^    $1" "$T/said"; }
 echo "-- which boot menu is in use (the updater's detection)"
 for c in "grub grub" "grub_bli grub" "grub_removable grub" "grub_bios grub" "sdboot systemd-boot" "sdboot_leftover systemd-boot" \
          "sdboot_leftover_novars unknown" "limine limine" "limine_files limine" "limine_leftover_grub_novars unknown" \
-         "refind refind" "unknown unknown"; do
+         "refind refind" "unknown unknown" "grub_000a grub"; do
   set -- $c; setup "$1"
   ck "$1 → $2" "[ \"\$(loader)\" = $2 ]"
 done
@@ -164,7 +168,10 @@ ck "update, Limine + leftover /boot/grub, watcher on: switched off" "[ \"\$(unit
 setup sdboot_leftover; echo enabled > "$T/state/enabled-grub-btrfsd"; review 1
 ck "first install, systemd-boot, watcher already on: Prime didn't do it, left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log' && [ -e '$MK' ]"
 setup sdboot_leftover_novars; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
-ck "update, boot menu unknown, watcher on: left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log'"
+ck "update, boot menu unknown, watcher on: left on, the one-time correction not used up" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log' && [ ! -e '$MK' ]"
+mkdir -p "$EV"; printf '\x07\0\0\0\x00\x00' > "$EV/BootOrder-$G"; loaderinfo 'systemd-boot 258.3-1-arch'; : > "$T/log"; review 0
+ck "…a later update that is sure it is systemd-boot still makes the correction" \
+   "[ \"\$(unit enabled)\" = disabled ] && oneline 'switched off, this computer starts with systemd-boot' && [ -e '$MK' ]"
 setup sdboot; echo enabled > "$T/state/enabled-grub-btrfsd"; review 0
 ck "update, systemd-boot without a /boot/grub folder, watcher on: not the old mistake, left on" "[ \"\$(unit enabled)\" = enabled ] && ! grep -q 'systemctl disable' '$T/log'"
 setup sdboot_leftover; echo masked > "$T/state/enabled-grub-btrfsd"; review 0

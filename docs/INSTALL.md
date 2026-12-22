@@ -66,7 +66,7 @@ The desktop bundle also carries the signed release tag. Check it in the same
 throwaway keyring:
 
 ```sh
-V=v2026.12.3-rc.6
+export V=v2026.12.3-rc.6
 git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.6.bundle prime-check
 git -C prime-check verify-tag "$V"    # must say "Good signature"
 ```
@@ -87,7 +87,7 @@ for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.6.tar.gz prime-addons-202
 done
 ```
 
-The sums pair up: the rebuilt Core archive has the same sum as the downloaded
+The loop above needs bash: in fish, type `bash` first. The sums pair up: the rebuilt Core archive has the same sum as the downloaded
 Core archive, and the same for the add-ons. They also match the
 `prime-core-…tar` and `prime-addons-…tar` lines in `SHA256SUMS-uncompressed`,
 which `SHA256SUMS` covers. The rebuilt file names differ from the release
@@ -319,48 +319,58 @@ already on your computer. Anything else is refused and nothing changes.
 
 A release candidate such as rc.6 is not on the `stable` channel. To move a
 computer on v2026.12.2 or v2026.12.3-rc.5 to it, let the installed updater
-fetch it from the bundle, with the same signature check:
+fetch it from the bundle, with the same signature check. The commands work in
+fish and in bash. Don't stop before the last one:
 
 ```sh
-V=v2026.12.3-rc.6
-P=~/.local/share/prime-linux
-BUNDLE=~/Downloads/prime-desktop-2026.12.3-rc.6.bundle
+export V=v2026.12.3-rc.6
+export P="$HOME/.local/share/prime-linux"
+export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.6.bundle"
 git -C "$P" bundle verify "$BUNDLE"
-S="$(mktemp -d)/prime-source.git"
+export S="$(mktemp -d)/prime-source.git"
 git clone --bare --quiet "$BUNDLE" "$S"
 git -C "$S" branch -f "$(git -C "$P" symbolic-ref --short HEAD)" "$V^{commit}"
-OLD="$(git -C "$P" remote get-url origin)"
+export OLD="$(git -C "$P" remote get-url origin)"
 git -C "$P" remote set-url origin "$S"
 prime-update --prime          # checks the signed tag with your installed key, then updates Prime
 git -C "$P" remote set-url origin "$OLD"
+prime-update                  # the system, and the packages the new version needs
 ```
 
-The update prints only **updated**: an unsigned or wrongly signed version would
-have stopped with "Prime couldn't verify this release". To see the check
-yourself first, run
-`PRIME_RELEASE_KEYS="$P/layer/system/release/release-keys.asc" "$P/layer/bin/prime-release-verify" "$S" "$V^{commit}" "$V"`
-before `prime-update`; it must print `verified:`.
+The two updates do different things:
 
-With the smaller `prime-desktop-VERSION-from-TAG.bundle` (it holds only the
-history since that tag), `git clone --bare` of the bundle fails because the
-older history isn't in it. Make the source from your installed copy instead,
-then add the bundle:
+1. `prime-update --prime` updates only Prime itself, runs its one-time upgrade
+   steps and refreshes the desktop. It prints only **updated**: an unsigned or
+   wrongly signed version would have stopped with "Prime couldn't verify this
+   release". It installs no packages, so a part that needs a new one can't work
+   yet.
+2. `prime-update` (the same as **Update everything**) then says Prime is
+   **already up to date**, updates the system and installs the packages the new
+   version adds. rc.6 adds `inotify-tools`, which the snapshot list in the GRUB
+   boot menu needs. If this step is interrupted, run it again.
+
+Restart the computer afterwards. On a computer that starts with GRUB, the
+snapshot list service may have failed before its package arrived, and it starts
+again only then.
+
+Your settings, add-ons and update policy stay as they are. Packages that Prime
+no longer needs stay installed.
+
+To see the signature check yourself first, run
+`PRIME_RELEASE_KEYS="$P/layer/system/release/release-keys.asc" "$P/layer/bin/prime-release-verify" "$S" "$V^{commit}" "$V"`
+before `prime-update --prime`; it must print `verified:`.
+
+A smaller `prime-desktop-VERSION-from-TAG.bundle` holds only the history since
+that tag. It works only on a computer that already has TAG; on any other,
+`bundle verify` says it lacks commits, and you need the full bundle. Set
+`BUNDLE` to its name. `git clone --bare` of it fails because the older history
+isn't in it, so replace that one line with these two, which start from your
+installed copy:
 
 ```sh
 git clone --bare --quiet "$P" "$S"
 git -C "$S" fetch --quiet "$BUNDLE" 'refs/tags/*:refs/tags/*'
 ```
-
-and continue with the `git -C "$S" branch -f …` line above.
-
-`prime-update --prime` updates only Prime itself, not the system packages.
-A release that adds packages (rc.6 adds `inotify-tools`) gets them at the next
-**Update everything** (`prime-update` without `--prime`); run it once after
-the upgrade.
-It runs the one-time upgrade steps and refreshes the desktop. Your settings,
-add-ons, update policy and packages stay as they are. After the address is put
-back, `prime-update` reports **already up to date** until a newer release
-reaches your channel.
 
 Before any upgrade, check that a recent system snapshot exists (Settings →
 Updates → System snapshots). Don't go back to an older Prime version after an

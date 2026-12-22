@@ -4,7 +4,8 @@
 #     unless PRIME_ALLOW_DEVELOPMENT=1; a signed release lands on stable and follows it;
 #   * boot.sh gets stable, checks an update with the installed key before using it,
 #     and never takes a newer copy back;
-#   * the docs offer that route only, and their commands work word for word.
+#   * the docs offer that route only, and docs/INSTALL.md's upgrade commands, run
+#     word for word, end on the signed candidate and then fetch its new packages.
 # Everything is a throwaway HOME with local repositories and disposable keys. pacman
 # is missing from the PATH install.sh gets, so no run can get past its checks; the
 # theme, migration and service commands prime-update calls are stand-ins.
@@ -114,6 +115,47 @@ ck "the same update, signed, is taken"                  "grep -q 'INSTALLER-RAN 
 git -C "$INSTALLED" switch -qc main; echo newer > "$INSTALLED/file"; git -C "$INSTALLED" commit -qam newer; new="$(head_of "$INSTALLED")"; boot
 ck "a test copy newer than stable is not taken back"    "[ \"\$(git -C $INSTALLED rev-parse HEAD)\" = $new ] && grep -q 'stays as it is' $T/out"
 
+echo "docs/INSTALL.md, word for word"
+V="$(sed -n 's/^export V=\(v[0-9].*\)$/\1/p' docs/INSTALL.md | tail -1)"
+# the first ```sh block after a line that starts with $1
+block() { awk -v h="$1" 'index($0, h) == 1 {f=1} f && /^```$/ {exit} f && p {print} f && /^```sh$/ {p=1}' docs/INSTALL.md; }
+upgrade="$(block '## Upgrade from a previous')"; small="$(block 'A smaller ')"
+ck "the upgrade block names the bundle and both updates" "grep -q 'prime-desktop-.*\.bundle' <<<\"\$upgrade\" && grep -q '^prime-update --prime' <<<\"\$upgrade\" && grep -qE '^prime-update( |\$)[^-]*' <<<\"\$(tail -1 <<<\"\$upgrade\")\""
+base="$(head_of "$UP")"; git -C "$UP" switch -qc candidate; commit candidate; stag good "$V"
+file="$HOME/Downloads/prime-desktop-${V#v}.bundle"
+# typing prime-update: --prime is the installed updater; the full one needs a real
+# system, so it only leaves a note of when it ran
+cat > "$T/bin/prime-update" <<SH
+#!/bin/bash
+if [ "\${1:-}" = --prime ]; then exec "$INSTALLED/layer/bin/prime-update" --prime; fi
+echo "FULL \$(git -C "$INSTALLED" rev-parse HEAD) \$(git -C "$INSTALLED" remote get-url origin)" >> "$T/full"
+SH
+chmod +x "$T/bin/prime-update"
+upgrade_run() { # upgrade_run <commands> [shell]: a computer on the newest stable release follows them
+    rm -rf "$INSTALLED" "$T/full"; git clone -q --branch stable "$UP" "$INSTALLED"; git -C "$INSTALLED" checkout -q -B stable "$base"
+    ( cd "$HOME" && timeout 120 "${2:-bash}" -c "$1" ) > "$T/out" 2>&1 </dev/null; }
+done_ok="[ \"\$(cat $T/full)\" = \"FULL \$(git -C $UP rev-parse $V^{commit}) $UP\" ] && [ \"\$(git -C $INSTALLED symbolic-ref --short HEAD)\" = stable ]"
+git -C "$UP" bundle create -q "$file" "$V"
+upgrade_run "$upgrade"
+ck "stable to the candidate, then its packages, from GitHub again" "$done_ok"
+prime-update --prime > "$T/out" 2>&1 </dev/null
+ck "afterwards the older stable channel changes nothing" "grep -q 'already up to date' $T/out && $done_ok"
+if command -v fish >/dev/null; then
+    upgrade_run "$upgrade" fish
+    ck "the same in fish, CachyOS's terminal shell"     "$done_ok"
+else echo "  SKIP  the upgrade in fish (not installed)"; fi
+notes="$(awk '/^### From v2026.12.3-rc.5/ {f=1} f && /^```$/ {exit} p {print} f && /^```sh$/ {p=1}' docs/releases/v2026.12.3-rc.6.md)"
+( cd "$HOME/Downloads" && sha256sum prime-desktop-*.bundle > SHA256SUMS )
+upgrade_run "$notes"
+ck "the rc.6 release notes' version of it"              "$done_ok"
+git -C "$UP" bundle create -q "$file" "$V" "^$base"
+upgrade_run "$(awk -v s="$small" '/^git clone --bare/ {print s; next} {print}' <<<"$upgrade")"
+ck "the same with the smaller bundle"                   "$done_ok"
+# an unsigned candidate stops at the installed updater
+git -C "$UP" tag -d "$V" >/dev/null; git -C "$UP" tag "$V"; git -C "$UP" bundle create -q "$file" "$V"
+upgrade_run "$upgrade"
+ck "an unsigned candidate is refused"                   "grep -q \"couldn't verify this release\" $T/out && [ \"\$(git -C $INSTALLED rev-parse HEAD)\" = $base ]"
+
 echo "one way in"
 : > "$T/out"
 ck "no page pipes a script from the internet into a shell" "! git grep -nE 'curl[^|]*boot\.sh[^|]*\| *bash' -- README.md boot.sh docs ':!docs/audits' ':!docs/RE[DV]*'"
@@ -133,4 +175,9 @@ gpg --export --armor "$(fpr good)" "$(fpr evil)" > "$UP/$KEYS"; commit v6; stag 
 for f in README.md docs/INSTALL.md docs/USER-GUIDE.md; do
     guide "$f" bash; ck "$f: a release signed by another key never starts the installer" "[ -s $T/block ] && ! grep -q INSTALLER-RAN $T/out"
 done
+if git rev-parse -q --verify 'refs/tags/v2026.12.2^{commit}' >/dev/null; then
+    pkgs() { grep -E '^[a-z]' | sort; }
+    new_pkgs="$(comm -13 <(git show v2026.12.2:os/arch/packages.txt | pkgs) <(pkgs < os/arch/packages.txt))"
+    ck "every package added since v2026.12.2 is named in the upgrade steps" "for p in \$new_pkgs; do grep -q \"\$p\" docs/INSTALL.md || exit 1; done"
+else echo "  SKIP  packages added since v2026.12.2 (that tag is not in this checkout)"; fi
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

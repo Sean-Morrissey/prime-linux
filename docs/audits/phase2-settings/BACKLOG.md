@@ -119,10 +119,10 @@ sunset/location scheduling.
 | D103 | Welcome in a real session | Narrow, scaled and Escape-as-Back are tested in Xvfb with real key presses, not on a real Hyprland session at 1280 × 800 | Should, part of the next hardware journey |
 | D104 | `launch` from archives only for programs with a desktop entry (audit 3 S-4) | A portable add-on can start any installed program by bare name; the summary says which. Accepting only programs that have a desktop entry would make "portable" mean "opens an app" | Nice |
 | D105 | Personal details in shipped text (owner decision) | `tests/check-release-artifacts.sh` finds the maintainer's full name in README.md (the "Direction" line) and LICENSE (the MIT copyright holder, reported as a note), and SECURITY.md gives a first-name contact address. The owner's rule is first name only. Decide the copyright holder wording and the security contact | Owner; README is being rewritten for rc.6 |
-- **D106** e2e `visual.bar-strip` expects an opaque bar; the bar is translucent over the wallpaper, so the check fails on rc.5 and rc.6 alike. Fix the check (compare against the bar's own colour with its alpha).
-- **D107** e2e journey `whiteboard-live` is flaky: the window appears but its geometry can come back empty, giving a blank crop. Wait for a non-empty geometry before cropping.
-- **D108** Four duplicate `prime-bar-watch --on mpris` / `playerctl --follow` helpers run in a session (also D68). One watcher should feed all four bar items.
-- **D109** The lock screen's animated screensaver costs about 10% of a core and 80 wake-ups a second while locked (measured in a VM). Measure on real graphics cards; consider a still image on battery.
+| D106 | e2e `visual.bar-strip` expects an opaque bar | Seen in the rc.6 virtual-machine run (2026-12-21) | the bar is translucent over the wallpaper, so the check fails on rc.5 and rc.6 alike. Fix the check (compare against the bar's own colour with its alpha). |
+| D107 | e2e journey `whiteboard-live` is flaky: the window appears but its geometry can come back empty, giving a blank crop | Seen in the rc.6 virtual-machine run (2026-12-21) | Wait for a non-empty geometry before cropping. |
+| D108 | Four duplicate `prime-bar-watch --on mpris` / `playerctl --follow` helpers run in a session (also D68) | Seen in the rc.6 virtual-machine run (2026-12-21) | One watcher should feed all four bar items. |
+| D109 | The lock screen's animated screensaver costs about 10% of a core and 80 wake-ups a second while locked (measured in a VM). Measure on real graphics cards | Seen in the rc.6 virtual-machine run (2026-12-21) | consider a still image on battery. |
 
 ## Clean-up
 

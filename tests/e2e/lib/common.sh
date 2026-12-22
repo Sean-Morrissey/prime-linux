@@ -86,7 +86,8 @@ optional_entry_points() {
   done <<<"$binds"
   while IFS= read -r f; do
     [ -f "$f" ] || continue
-    grep -nE "$OPT_MENU_RE" "$f" | sed "s|^|$f:|"
+    # "_comment" and other "_…" keys are notes for people, not entries
+    grep -nE "$OPT_MENU_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*"_[A-Za-z_]*"[[:space:]]*:' | sed "s|^|$f:|"
   done <<<"$menus"
 }
 

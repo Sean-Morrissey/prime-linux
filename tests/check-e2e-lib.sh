@@ -76,6 +76,8 @@ home off disabled inactive unitfile; mkdir -p "$H/.config/prime/addons.d/my-desk
 ck "a personal add-on's shortcut counts too" "check | grep -P '^FAIL' | grep -q 'my-desktop/hypr.conf'"
 home off disabled inactive unitfile; echo '{"sections": [{"items": [{"id": "prime.board", "label": "Whiteboard"}]}]}' > "$H/.config/prime/menu.json"
 ck "switched off but still in the menu: FAIL" "check | grep -P '^FAIL' | grep -q 'menu.json'"
+home off disabled inactive unitfile; printf '{\n  "_comment": "notes that mention the Whiteboard",\n  "sections": [{"items": [{"id": "prime.settings", "label": "Settings"}]}]\n}\n' > "$H/.config/prime/menu.json"
+ck "switched off and only a _comment mentions it: no FAIL" "! check | grep -qP '^FAIL'"
 ck "the library never starts, enables or restarts anything" \
    "! grep -nE '(enable|start|restart|unmask)[[:space:]]' '$E/lib/common.sh' | grep -v '^[0-9]*:#' | grep -vE 'never starts|is-enabled'"
 

@@ -3,6 +3,54 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.6 — 2026-12-21
+
+Release candidate. Prime Core runs on other Linux distributions, add-ons can be made, shared and installed safely, and every release now comes as a set of separate, checkable downloads.
+
+### Core and distribution support
+
+- **Prime Core works beyond CachyOS and Arch.** It recognises Arch, CachyOS, Debian, Ubuntu, Fedora and openSUSE (Leap and Tumbleweed) and their relatives, and turns "install Blender" into that system's own package command, or a Flatpak when there is no package. On Fedora Silverblue, Kinoite and openSUSE MicroOS it uses Flatpaks and leaves the system image alone. Anywhere else it explains what to do.
+- **Opening files, a terminal or display settings uses the desktop you have**: Hyprland, GNOME, KDE Plasma or Xfce.
+- **Clear reasons when Core can't do something**, each with its own exit code: the app isn't in its list, no package manager it knows, not in the enabled repositories, a tool missing, no administrator rights, offline, or no terminal to confirm. Core never answers the package manager's questions for you unless you add `--yes`.
+- **Remove Core** deletes its folder and the menu entries it made, after listing them and asking. Your own add-ons stay (or move to a backup with `--personal-addons`), and installed apps stay.
+- **A compatibility page** (docs/COMPATIBILITY.md) shows what was tested on each distribution, generated from a run in fresh containers.
+
+### Add-ons and the developer toolkit
+
+- **Make your own add-on** with `prime-core create`, from three templates (a launcher, a right-click file action, a workflow of several steps), then check it with `validate` and `test` and share it with `pack`. The same commit always packs the same bytes.
+- **Installing an add-on shows what it can do before anything happens.** Core sorts add-ons into three kinds by what they contain: *portable* add-ons only open desktop tools and start named apps, and install with the ordinary confirmation; one that *runs commands* also needs `--allow-commands`; one that *runs its own code* needs `--allow-code`. Every file and command is listed, and text in an add-on can't disguise or hide those lines.
+- **Archives are checked before they are unpacked**: links, `..`, hidden files, oversized or deeply nested archives, unprintable names and code hidden in settings files are refused, and nothing is left behind when an install is refused or interrupted.
+- **The official add-ons come as their own download**, and `prime-core addon install-collection` checks it against the release checksums before installing. Installing enables nothing.
+- **A developer guide, a manifest schema and two worked examples** (Open in Prime Studio and Quick apps) come in the add-on toolkit download.
+
+### Welcome
+
+- **Welcome fits a half-screen window.** Tiled beside another window on a 1280 × 800 screen, or with the display scaled, every step fits and Back, Skip and Continue stay in view.
+- **Escape goes back one step**, like the Back button. It does nothing on the first step, never closes Welcome and never marks first-run setup as skipped.
+
+### Installer and boot menu
+
+- **inotify-tools is installed with grub-btrfs**, so the GRUB snapshot watcher can start.
+- **The snapshot watcher is switched on only for the boot menu the computer really uses**: GRUB's on a computer that starts with GRUB, Limine's on one that starts with Limine, and only on a first install with snapshots set up. On systemd-boot it stays off. A watcher you switched off stays off.
+- **One-time fix on update:** a GRUB watcher that an earlier Prime switched on beside systemd-boot, Limine or rEFInd, where it could only fail, is switched off once and its failed state cleared.
+- **Check and fix** reports a GRUB watcher that is on without the tool it needs, and now also checks for edits to Prime's own files in a git worktree.
+
+### Tests and release process
+
+- **The release gate runs every suite**, including the twelve that existed but were never part of it, the new add-on and Core container tests, and a check that no new test can be left out. It writes a summary table and prints how many suites ran, failed and printed a SKIP line, so a skipped test is never read as a pass. The three v2026.10.0 recovery scenarios run when the archived history is available, and the summary says whether they did.
+- **Separate release downloads**, built from the committed revision only, with the same bytes every time: Core, the official add-ons, the add-on toolkit, the desktop tree, the desktop as a git bundle for signed updates, the complete source, and SHA256SUMS. docs/RELEASE.md lists them and the owner's signing steps.
+- **The people named in commit and tag details are checked**, not only file contents: every author, committer, tagger and co-author after rc.5 must be an approved identity. New commits use the project's own no-reply address.
+- **The desktop tests no longer write into the installed copy** and treat a switched-off optional add-on as off rather than broken.
+- shellcheck 0.12 warnings fixed: checks that read a command's output through `grep -q` could report "no match" by mistake.
+
+### Known limitations
+
+- Commits and tags up to and including v2026.12.3-rc.5 name the maintainer's personal identity in their metadata. That history is published and signed, so it is left unchanged; everything after rc.5 uses the project identity.
+- Package installation on Debian, Ubuntu, Fedora and openSUSE was tested in containers only, with no graphical session. Opening windows on GNOME, KDE Plasma and Xfce, and the image-based systems on real images, are untested. The full Prime desktop still supports only CachyOS and Arch.
+- Booting with Limine, and BIOS computers, were not tested in a virtual machine.
+- Welcome's new sizes and keys were tested in a virtual display, not yet in a real session.
+- A portable add-on can start any installed program by name, not only apps with a desktop entry. The install summary says which program each menu entry starts.
+
 ## v2026.12.3-rc.5 — 2026-12-21
 
 - Timetable reminders, automatic backups, night light and quiet hours can be switched back on after an upgrade or a change in Settings. Turning them off keeps their timer files available.
@@ -112,7 +160,7 @@ Fixes graphical updates launched from the top bar so the update window survives 
 
 ## v2026.12.0 — 2026-12-16
 
-First signed public release under the MIT License (`Copyright (c) 2026 Sean Morrissey`), verified end-to-end on stock CachyOS hardware.
+First signed public release under the MIT License, verified end-to-end on stock CachyOS hardware.
 
 ### New & Fixed
 

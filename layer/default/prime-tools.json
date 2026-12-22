@@ -1,10 +1,11 @@
 {
-  "_comment": "Prime's toolbox — the ONLY things the assistant can do to this computer. There is no shell tool. Each tool names the capability it needs (see ~/.config/prime/capabilities.yaml); prime-settings checks it, asks when needed, saves a desktop backup before any change, writes the audit log, and records how to undo. 'kind': read tools change nothing; write tools change something. 'external': the result contains text Prime didn't write (file or app names), so later changes in that turn always ask.",
+  "_comment": "Prime's toolbox, run by prime-settings for Settings, Welcome and the assistant. There is no shell tool. 'ai' says what the assistant (prime-ask) may do with each tool: look = it may read this; ask = a reversible preference, and the person is asked every time; never = only the person can do it, in Settings. A tool without 'ai' counts as never. 'kind': read tools change nothing; write tools change something. 'capability': what it needs (see ~/.config/prime/capabilities.yaml). 'external': the result contains text Prime didn't write (file or app names).",
   "version": 1,
   "tools": [
     {
       "name": "get_status",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "look at your current desktop settings",
       "description": "Current accent colour, wallpaper, look, settings, shortcuts Prime added, enabled packs, update policy and how much Prime may do on its own. Call this first when unsure.",
@@ -13,6 +14,7 @@
     {
       "name": "set_accent",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "switch the accent colour to {color}",
       "description": "Change the accent colour used across the bar, menus, window borders and terminal. Use a colour name (red, orange, amber, yellow, green, teal, blue, purple, pink, silver, grey) or 6 hex digits like 60a5fa.",
@@ -23,6 +25,7 @@
     {
       "name": "list_wallpapers",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "external": true,
       "summary": "list the wallpapers you can choose from",
@@ -32,6 +35,7 @@
     {
       "name": "set_wallpaper",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "change the wallpaper to {name}",
       "description": "Set the wallpaper. 'name' must be one of the names from list_wallpapers (e.g. prime-aurora.jpg).",
@@ -42,6 +46,7 @@
     {
       "name": "set_look",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "change the window style to '{preset}'",
       "description": "Window spacing and corner style in one go. standard = Prime's default (soft corners, comfortable gaps); compact = small gaps, more room for content; sharp = square corners, almost no gaps; spacious = big gaps and very round corners.",
@@ -52,6 +57,7 @@
     {
       "name": "change_setting",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "set {setting} to {value}",
       "description": "Change one common setting including animations, blur, reduce_motion, appearance_mode, natural_scroll (touchpad), mouse_natural_scroll (mouse wheel), keyboard_layout, night_light, night_light_temp, night_light_from, night_light_to, focus, dnd_schedule, dnd_from, dnd_to, clock_24h, clock_weekday, clock_date, clock_seconds, gaps, gaps_in, gaps_out, rounding, border_size, vrr, allow_tearing, focus_follows_mouse, cursor_size, mouse_speed, mouse_acceleration, left_handed, tap_to_click, touchpad_while_typing, key_repeat_rate, key_repeat_delay, after_screenshot, window_layout, dock_mode, dock_position, dock_size, idle_dim, idle_lock, idle_screen_off, idle_suspend, and screen_reader.",
@@ -63,6 +69,7 @@
     {
       "name": "list_shortcuts",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "list the keyboard shortcuts",
       "description": "Every keyboard shortcut (Prime's defaults, add-ons, and the ones Prime added for the user). Use it to find a free key before adding one.",
@@ -71,6 +78,7 @@
     {
       "name": "add_shortcut",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "make {keys} {action_text}",
       "description": "Add or change a keyboard shortcut. keys: modifiers and one key joined with +, e.g. Super+B, Super+Shift+N, Ctrl+Alt+T, Super+F5. action: one of 'app' (open an installed app; target = its name or .desktop id, see list_apps), 'prime' (target = spotlight|menu|shortcuts|theme|screenshot|ask|lock|terminal|files|browser|health|tutor), 'window' (target = close|maximise|fullscreen|float|pin|minimise|workspace-1..10|next-window). Set replace=true only when the user agreed to replace an existing shortcut on those keys.",
@@ -84,6 +92,7 @@
     {
       "name": "remove_shortcut",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "remove the shortcut on {keys} that Prime added",
       "description": "Remove a shortcut that Prime added earlier. Prime's built-in shortcuts are changed or turned off with set_shortcut instead.",
@@ -94,6 +103,7 @@
     {
       "name": "set_shortcut",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "change the keys of the shortcut usually on {shortcut} to {keys}",
       "description": "Move one of Prime's built-in shortcuts to other keys, or turn it off. shortcut: its usual keys, e.g. Super+E (see list_shortcuts). keys: the new keys like Super+Y, or an empty string to turn it off. Lock screen, Start menu, Spotlight, Settings, Close window and the shortcut list can't be turned off, and their keys can't be taken. Set replace=true only when the user agreed to replace what is on the new keys (that one then has no shortcut).",
@@ -106,6 +116,7 @@
     {
       "name": "reset_shortcut",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "put the shortcut usually on {shortcut} back on its usual keys",
       "description": "Put one of Prime's built-in shortcuts back on its usual keys (shortcut: those keys, e.g. Super+E), or every one of them (shortcut: all). Shortcuts the user added stay.",
@@ -116,6 +127,7 @@
     {
       "name": "set_bar_item",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "set the top bar item {item} to {shown}",
       "description": "Show or hide one item on the top bar (item: workspaces, media, keyboard, tray, network, bluetooth, audio, battery, stats, updates; shown: on or off). Start, the clock, Quick Settings, screen recording, notifications and power always stay.",
@@ -127,6 +139,7 @@
     {
       "name": "list_apps",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "external": true,
       "summary": "list installed apps",
@@ -138,6 +151,7 @@
     {
       "name": "set_default_app",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "make {app} your default {kind_text}",
       "description": "Choose which installed app opens web links, folders or text files. app = a name or .desktop id from list_apps.",
@@ -149,6 +163,7 @@
     {
       "name": "list_packs",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "list the packs and add-ons",
       "description": "Packs and add-ons (gaming, coding, creator, student, ai…) with a description and whether each is on.",
@@ -157,6 +172,7 @@
     {
       "name": "enable_pack",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "capability_if_packages": "system.packages",
       "summary": "turn on the {name} pack{packages_text}",
@@ -168,6 +184,7 @@
     {
       "name": "disable_pack",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "summary": "turn off the {name} pack (its apps stay installed)",
       "description": "Switch off a pack or add-on. Its apps and files stay; only its shortcuts, menu rows and bar items go.",
@@ -178,6 +195,7 @@
     {
       "name": "run_doctor",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "summary": "check the desktop and repair what it safely can",
       "description": "Run the desktop health check (Super+H). It restarts stuck bar/clipboard services and regenerates theme files; it never edits the user's own files.",
@@ -186,6 +204,7 @@
     {
       "name": "start_update",
       "kind": "write",
+      "ai": "never",
       "capability": "system.update",
       "summary": "update the whole system now (opens a window; asks for your password)",
       "description": "Update Prime Linux, system packages and App Store apps, in a window the user can watch. A system snapshot and a desktop backup are taken first.",
@@ -194,6 +213,7 @@
     {
       "name": "set_update_policy",
       "kind": "write",
+      "ai": "never",
       "capability": "system.update",
       "summary": "set updates to '{policy}'",
       "description": "How updates happen: automatic (recommended: nightly, snapshot first, never reboots on its own), ask (tell me, I'll choose when), off.",
@@ -204,6 +224,7 @@
     {
       "name": "list_backups",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "list saved copies of your desktop settings",
       "description": "Saved copies of the desktop settings (newest first), made before every update and every change Prime makes.",
@@ -212,6 +233,7 @@
     {
       "name": "save_desktop",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "summary": "save a copy of your desktop settings",
       "description": "Save a copy of the desktop settings now (bar, menus, windows, theme, Prime).",
@@ -222,6 +244,7 @@
     {
       "name": "restore_desktop",
       "kind": "write",
+      "ai": "never",
       "capability": "destructive.restore",
       "summary": "put your desktop settings back to the copy from {when}",
       "description": "Restore a saved copy of the desktop settings (from list_backups, or 'latest'). Everything changed since then in those settings is replaced — a copy of the current state is saved first.",
@@ -232,6 +255,7 @@
     {
       "name": "undo_last",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "summary": "undo the last change: {last}",
       "description": "Undo the most recent change Prime made (accent, wallpaper, setting, shortcut, pack…).",
@@ -240,6 +264,7 @@
     {
       "name": "show_shortcuts",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "open the keyboard shortcut sheet",
       "description": "Open the searchable keyboard-shortcut sheet (Super+/) on screen, for teaching.",
@@ -248,6 +273,7 @@
     {
       "name": "list_window_rules",
       "kind": "read",
+      "ai": "look",
       "capability": "system.read",
       "summary": "list custom window rules",
       "description": "List per-application window rules added by Prime.",
@@ -256,6 +282,7 @@
     {
       "name": "add_window_rule",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "add a window rule for {match_class}",
       "description": "Configure how windows for a specific app class open (floating, tiled, centered, pinned, workspace, opacity).",
@@ -271,6 +298,7 @@
     {
       "name": "remove_window_rule",
       "kind": "write",
+      "ai": "ask",
       "capability": "settings.user",
       "summary": "remove custom window rule for {match_class}",
       "description": "Remove a per-application window rule added earlier.",
@@ -281,6 +309,7 @@
     {
       "name": "reset_settings",
       "kind": "write",
+      "ai": "never",
       "capability": "settings.user",
       "summary": "reset {section} settings to defaults",
       "description": "Reset one settings section (appearance, dock, display, mouse, keyboard, power, accessibility, notifications, datetime, bar) or all Prime settings to safe defaults.",

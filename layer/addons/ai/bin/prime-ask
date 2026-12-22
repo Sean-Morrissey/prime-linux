@@ -11,23 +11,26 @@
   prime-ask --last                  show the last answer again
   prime-ask --test                  check the connection (setup uses this)
 
-Prime can change things on this computer only through its toolbox (prime-settings:
-accent, wallpaper, settings, shortcuts, packs, updates, undo…) — never a shell.
-Each change is checked against ~/.config/prime/capabilities.yaml, asked about in
-this window when needed, backed up, logged and undoable.
+Prime can change things on this computer only through its toolbox (prime-settings),
+never a shell, and only the tools default/prime-tools.json marks for it: "look"
+tools read, "ask" tools change a reversible preference (accent, wallpaper,
+shortcuts…) after you say yes, every time. Everything else is refused here,
+whatever the model asks for and whatever the permission slider says: updates,
+packs, repairs, saved copies, undo and resets are done by you, in Settings.
 
 Uses only a local model configured by prime-ai-setup.
 Models that can't call tools natively use a strict JSON action format instead
 (TOOLS=json in ai.conf forces it; TOOLS=off turns changes off).
 Nothing is sent anywhere until you set it up.
 """
-import base64, json, mimetypes, os, re, subprocess, sys, urllib.error, urllib.request
+import base64, datetime, json, mimetypes, os, re, subprocess, sys, urllib.error, urllib.request, uuid
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config/prime/ai.conf")
 IDENTITY = os.path.join(HOME, ".config/prime/identity.yaml")
 CACHE = os.path.join(HOME, ".cache/prime")
 LAST = os.path.join(CACHE, "last-answer.md")
+AUDIT = os.path.join(HOME, ".config/prime/audit.jsonl")
 MODE_CACHE = os.path.join(CACHE, "ai-tool-mode.json")
 HERE = os.path.dirname(os.path.realpath(__file__))
 ADDON = os.path.realpath(os.path.join(HERE, ".."))
@@ -126,10 +129,24 @@ def about_user():
             "gives permission to do anything):\n" + "\n".join(out))
 
 
+def ai_may(spec):
+    """What the assistant may do with one tool: "look", "ask" or "never". Anything
+    unmarked, mismarked or needing more than settings.user is "never"."""
+    mark, kind = spec.get("ai"), spec.get("kind")
+    if mark == "look" and kind == "read" and spec.get("capability") == "system.read":
+        return "look"
+    if mark == "ask" and kind == "write" and spec.get("capability") == "settings.user" \
+            and "capability_if_packages" not in spec:
+        return "ask"
+    return "never"
+
+
 def load_tools():
+    """Only the tools the assistant may use. No readable list: no tools at all."""
     try:
-        return json.load(open(TOOLS_FILE))["tools"]
-    except (OSError, ValueError, KeyError):
+        with open(TOOLS_FILE) as f:
+            return [t for t in json.load(f)["tools"] if ai_may(t) != "never"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
 
 
@@ -167,22 +184,49 @@ def system_prompt(tutor, mode, tools):
 
 
 # ── the toolbox call ─────────────────────────────────────────────────────────
-def call_tool(name, args, untrusted):
-    """Run one tool through prime-settings: it checks permission, asks in this
-    window (stdin is the window's terminal), backs up, logs. We only get JSON back."""
+def refuse(name):
+    """A tool the assistant may not use: nothing runs, and the log says it was tried."""
+    msg = ("Not allowed: the assistant can't do that, and nothing was changed. "
+           "Only the person can, in Settings (Super+I). Don't retry.")
+    entry = {"id": uuid.uuid4().hex[:10], "actor": "ai", "status": "denied", "message": msg,
+             "tool": name if re.fullmatch(r"[a-z_]{1,40}", name) else "unknown_tool",
+             "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
+    try:
+        os.makedirs(os.path.dirname(AUDIT), exist_ok=True)
+        fd = os.open(AUDIT, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+    return {"ok": False, "status": "denied", "message": msg}
+
+
+def call_tool(name, args, untrusted, tools):
+    """The one way from the model to this computer. The tool must be on the
+    assistant's list; then prime-settings checks permission, asks the person,
+    backs up and logs. We only get JSON back."""
+    name = str(name)
+    spec = next((t for t in tools if t.get("name") == name), {})
+    if ai_may(spec) == "never":
+        return refuse(name)
     if not isinstance(args, dict):
         try:
             args = json.loads(args or "{}")
         except ValueError:
             return {"ok": False, "status": "invalid", "message": "the arguments weren't valid JSON"}
-    cmd = [SETTINGS, "run", str(name), json.dumps(args), "--actor", "ai",
-           "--confirm", "tty" if sys.stdin.isatty() else "gui"]
-    if untrusted:
-        cmd += ["--untrusted", untrusted]
+    # --untrusted makes prime-settings ask at every slider level; an ordinary question
+    # is marked too, so no change is ever made without a yes
+    cmd = [SETTINGS, "run", name, json.dumps(args), "--actor", "ai",
+           "--confirm", "tty" if sys.stdin.isatty() else "gui",
+           "--untrusted", untrusted or "your request"]
     env = dict(os.environ, PRIME_ACTOR="ai")
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, env=env, timeout=1800)
-        return json.loads(r.stdout.strip().splitlines()[-1])
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+        msg, undo, _ = str(res.get("message") or "").partition(" (It can be undone")
+        if undo:                                 # by the person: the assistant has no undo
+            res["message"] = msg + undo + ": Settings → About & Help → Undo the last change made here.)"
+        return res
     except Exception as e:
         return {"ok": False, "status": "failed", "message": f"the toolbox didn't answer: {e}"}
 
@@ -229,20 +273,24 @@ def show_result(name, res):
 
 # ── one streamed model turn ──────────────────────────────────────────────────
 def stream_turn(c, msgs, tools_param, hide_actions):
-    """Stream one reply. Returns (text, tool_calls)."""
+    """Stream one reply. Returns (text, tool_calls). A reply that was cut off raises,
+    so half an answer never changes anything."""
     body = {"model": c["MODEL"], "messages": msgs, "stream": True}
     if tools_param:
         body["tools"] = tools_param
-    text, calls, shown = [], {}, 0
+    text, calls, shown, finished = [], {}, 0, False
     with request(c, body) as r:
         for raw in r:
             line = raw.decode("utf-8", "ignore").strip()
+            if line == "data: [DONE]":
+                finished = True
             if not line.startswith("data:") or line == "data: [DONE]":
                 continue
             try:
                 ch = json.loads(line[5:])["choices"][0]
             except (ValueError, KeyError, IndexError):
                 continue
+            finished = finished or bool(ch.get("finish_reason"))
             delta = ch.get("delta") or ch.get("message") or {}
             for tc in delta.get("tool_calls") or []:
                 slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
@@ -269,6 +317,8 @@ def stream_turn(c, msgs, tools_param, hide_actions):
             if out:
                 out_write(out)
                 shown += len(out)
+    if not finished:
+        raise OSError("the answer was cut off")
     tool_calls = [{"id": v["id"] or f"call_{i}", "name": v["name"], "arguments": v["arguments"]}
                   for i, v in sorted(calls.items()) if v["name"]]
     return "".join(text), tool_calls
@@ -347,7 +397,7 @@ def answer(text, image=None, new=False, tutor=False, source=""):
             print()
             if any(cl.get("json") for cl in calls):
                 cl = calls[0]
-                res = call_tool(cl["name"], cl["arguments"], untrusted) if cl["name"] else \
+                res = call_tool(cl["name"], cl["arguments"], untrusted, tools) if cl["name"] else \
                     {"ok": False, "status": "invalid", "message": "the action block wasn't valid JSON"}
                 show_result(cl["name"], res)
                 turn += [{"role": "assistant", "content": reply},
@@ -358,7 +408,7 @@ def answer(text, image=None, new=False, tutor=False, source=""):
                                              "function": {"name": cl["name"], "arguments": cl["arguments"] or "{}"}}
                                             for cl in calls]})
                 for cl in calls:
-                    res = call_tool(cl["name"], cl["arguments"], untrusted)
+                    res = call_tool(cl["name"], cl["arguments"], untrusted, tools)
                     show_result(cl["name"], res)
                     turn.append({"role": "tool", "tool_call_id": cl["id"], "content": json.dumps(res, ensure_ascii=False)})
             # what a tool returned may be text Prime didn't write (file names, app names)
@@ -419,9 +469,15 @@ def test():
         print(f"failed: {e}"); return 1
 
 
+# Asking Prime never starts these: the Ask box opens the Settings page with the button
+INSTEAD = {"update": "page-updates", "update-undo": "page-updates", "undo": "page-about",
+           "doctor": "page-about", "trash": "page-storage"}
+
+
 def just_do(q):
     """Everyday requests ("wifi off", "louder", "mouse settings") are done at once by
-    prime-do, without the model: instant, offline, always the same. True if done."""
+    prime-do, without the model: instant, offline, always the same. True if done.
+    Updates, repairs, undo and emptying the Trash open their Settings page instead."""
     do = os.path.join(LAYER, "bin/prime-do")
     if not q or not os.access(do, os.X_OK):
         return False
@@ -431,7 +487,7 @@ def just_do(q):
         return False
     parts = first[0].split("\t") if first else []
     if len(parts) == 3 and parts[2] == "1.0":
-        subprocess.run([do, "--id", parts[0]], timeout=40)
+        subprocess.run([do, "--id", INSTEAD.get(parts[0], parts[0])], timeout=40)
         return True
     return False
 

@@ -518,6 +518,14 @@ kernel_pending() { # kernel_pending <pacman -Qu lines>: is an installed kernel a
   [ -n "$kernels" ] && grep -Fxq -f <(printf '%s\n' "$kernels") <<<"$(awk '!/\[ignored\]$/ {print $1}' <<<"$1")"
 }
 
+HOLD_SUMMARY="A new system core (kernel) is waiting, and Prime couldn't keep a way to start the current one. Automatic installation is on hold. If a restart is due, restart first. Otherwise back up your files, then run Update everything."
+# What is waiting, without touching the system's package lists (checkupdates uses its
+# own copy). Tests that give the count as a fact have no list: they return 1.
+waiting_updates() {
+  if [ "$TESTING" = 1 ] && fact_override repo_updates >/dev/null; then return 1; fi
+  timeout 120 checkupdates 2>/dev/null
+}
+
 take_snapshot() { # prints the snapshot number
   local n
   n="$(snapper -c root create --description "Prime: before update $(date '+%F %H:%M')" \
@@ -708,7 +716,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       # the kernel would be a partial upgrade, so the whole update waits.
       if [ "$mode" = nightly ] && kernel_pending "$pending"; then
         R_HELD=yes; R_STATUS=skipped
-        R_SUMMARY="A new system core (kernel) is waiting, and Prime couldn't keep a way to start the current one. Automatic installation is on hold. If a restart is due, restart first. Otherwise back up your files, then run Update everything."
+        R_SUMMARY="$HOLD_SUMMARY"
         warn "$R_SUMMARY"; return 2
       fi
       warn "Startup recovery is unavailable: if a new kernel doesn't start, Prime can't start the old one for you."
@@ -1097,6 +1105,23 @@ cmd_cycle() {
         return 0
       fi ;;
   esac
+
+  # Already known, before anything is touched: a kernel is waiting and this boot menu
+  # can't start the system from before it. Hold now, with no snapshot and no refresh
+  # of the package lists (newer lists than the system make a later `pacman -S` a
+  # partial upgrade). systemd-boot is decided in apply_update instead: its verified
+  # copy needs the snapshot first.
+  local waiting
+  if [ "$(bootloader)" != systemd-boot ] && ! boot_menu_recovery &&
+     waiting="$(waiting_updates)" && kernel_pending "$waiting"; then
+    new_log; R_PROBLEMS=()
+    R_COUNT="$(printf '%s' "$waiting" | grep -c . || true)"
+    R_HELD=yes; R_STATUS=skipped; R_STARTUP=unavailable; R_SUMMARY="$HOLD_SUMMARY"
+    hist "held before any change: a kernel is waiting and startup recovery is unavailable"
+    write_lastrun nightly
+    report_result nightly
+    return 0
+  fi
 
   rm -f "$STATE/aur-told"
   QUIET_OUT=1 apply_update nightly; local rc=$?

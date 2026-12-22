@@ -601,6 +601,24 @@ for boot in no yes; do
   eng cycle
   check "GRUB, /boot on its own partition: $boot" "$([ $boot = no ] && echo "1 available" || echo "0 unavailable")" "$(installed) $(field startup_recovery)"
 done
+# The same GRUB computer, with the real list of what is waiting: held before anything is touched.
+world grub-early; fact bootloader=grub; fact boot_separate=yes; echo grub-btrfs >> "$FAKE/pkgs"
+sed -i '/^repo_updates=/d' "$W/facts"; fake checkupdates 'cat "$FAKE/pending"'
+echo 27 > "$W/state/snapshot-last"; HOUR=14; eng cycle
+check "held early: every part reported, and no snapshot was taken" "skipped not_installed not_run not_attempted unavailable no not_included" "$(parts)"
+hasnt "held early: the package lists were not refreshed" 'pacman -Sy' "$FAKE/calls"
+hasnt "held early: nothing downloaded or installed" 'pacman -S --needed\|pacman -Suw\|pacman -Su ' "$FAKE/calls"
+hasnt "held early: no snapshot command ran" 'snapper .*create' "$FAKE/calls"
+check "held early: marked as waiting for a person" true "$(field held)"
+has "held early: tells the person" "NOTIFY\[normal\] Updates are waiting for you.*on hold" "$W/state/notifications.test"
+check "held early: the last install's recovery point is kept" 27 "$(cat "$W/state/snapshot-last")"
+check "held early: not counted as a failure" "" "$(cat "$W/state/failcount" 2>/dev/null)"
+check "held early: the next look is tomorrow, not every hour" "$NOW" "$(cat "$W/state/last-attempt")"
+printf 'firefox 140\n' > "$FAKE/pending"; NOW=$((NOW+90000)); eng cycle
+check "no kernel waiting on that computer: installs, with a warning" "attention completed passed created unavailable no not_included" "$(parts)"
+printf 'linux-cachyos 7.0 -> 7.1 [ignored]\nfirefox 140\n' > "$FAKE/pending"; NOW=$((NOW+90000)); eng cycle
+check "a kernel the person told pacman to ignore doesn't hold the rest" "attention completed" "$(field status) $(field install)"
+rm -f "$FB/checkupdates"
 fake systemctl '[ "${1:-}" = --failed ] && { cat "$FAKE/failed" 2>/dev/null; exit 0; }; exit 1'
 
 world snapfail; touch "$FAKE/fail_snap"; eng apply --manual

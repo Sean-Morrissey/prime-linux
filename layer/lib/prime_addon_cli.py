@@ -362,7 +362,8 @@ def cmd_run(args, core):
         problems = kit.command_problems(manifest, folder)
         if problems:
             raise kit.Invalid(name, problems)
-    if not kit.is_shipped(folder) and kit.command_rows(manifest) and kit._exec_keys(manifest, args.action):
+    if not kit.is_shipped(folder) and kit.command_rows(manifest) and (
+            kit._exec_keys(manifest, args.action) or args.files):
         warn(f"({manifest['title']}: {tier_line(tier_of(folder, manifest))} — "
              f"see prime-core addon info {name})")
     status = 0
@@ -477,8 +478,12 @@ def cmd_validate(args, core):
 def cmd_test(args, core):
     name, folder, manifest = load(args.target, core["ROLES"], allow_path=True)
     report = kit.scan(folder, manifest)
-    say(f"{manifest['title']} {manifest['addon_version'] or ''} ({name}) — dry run, nothing is run or changed")
-    for line in kit.summary_lines(manifest, report):
+    for line in kit.kind_lines(report["tier"]):
+        say(line)
+    say("Dry run, nothing is run or changed:")
+    for line in kit.header_lines(manifest):
+        say(f"  {line}")
+    for line in kit.summary_lines(manifest, report, kind=False):
         say(f"  {line}")
     failed = bool(report["problems"])
     for p in report["problems"]:
@@ -492,7 +497,7 @@ def cmd_test(args, core):
     say("Each action, as it would run here:")
     sample = [str(Path.home() / "example.file")]
     for key in manifest["actions"]:
-        takes = any(f["action"] == key for f in manifest["file_actions"])
+        takes = key in kit.file_keys(manifest)
         try:
             for command in kit.commands(manifest, key, sample if takes else [], core["desktop_command"]):
                 say(f"  {key}: {kit.show(command)}")
@@ -553,7 +558,7 @@ def _info_data(name, folder, manifest, core):
             "dependencies": [{**d, "installed": here} for d, here, _, _ in dependency_plan(manifest, core)],
             "hardware": manifest["hardware"], "suggested_here": _suggested(manifest),
             "settings": manifest["settings"], "values": kit.settings(manifest),
-            "enables": manifest["enables"], "summary": kit.summary_lines(manifest, report)}
+            "enables": manifest["enables"], "summary": kit.kind_lines(report["tier"]) + kit.summary_lines(manifest, report, kind=False)}
 
 
 def cmd_info(args, core):
@@ -562,17 +567,20 @@ def cmd_info(args, core):
     if args.json:
         say(json.dumps(info, indent=2))
         return 0
-    say(f"{info['title']} {info['version'] or ''} ({name}) — {info['description']}")
+    say(info["summary"][0])
+    say(info["summary"][1])
+    for line in kit.header_lines(manifest):
+        say(line)
     say(f"  Status: {'on' if info['enabled'] else 'off'} · {info['source']} · {folder}")
     if info["hardware"]:
         fits = {True: "yes", False: "no", None: "can't tell here"}[info["suggested_here"]]
         say(f"  Suggested for this computer: {fits} ({info['hardware']['why'] or info['hardware']['suggest_when']})")
-    for line in info["summary"]:
+    for line in info["summary"][2:]:
         say(f"  {line}")
     if manifest["settings"]:
         say("  Settings (prime-core addon config " + name + " KEY VALUE):")
         for s in manifest["settings"]:
-            say(f"    {s['key']} = {kit._render(info['values'][s['key']])}  — {s['label']}")
+            say(f"    {s['key']} = {kit.marked(kit._render(info['values'][s['key']]))}  — {kit.quoted(s['label'])}")
     if not prime_desktop() and (manifest["enables"]["hooks"] or manifest["enables"]["services"]):
         say("  On this desktop Core adds only its actions; its setup hooks and services need Prime Desktop.")
     show_plan(dependency_plan(manifest, core))
@@ -599,7 +607,7 @@ def cmd_status(args, core):
             say(f"  [??]  {r['name']:<16} {r['error']}")
             continue
         say(f"  {'[on] ' if r['enabled'] else '[off]'} {r['name']:<16} {r['version'] or '-':<12} "
-            f"{r['source']:<9} {tier_line(r['tier']):<17} {r['title']}")
+            f"{r['source']:<9} {tier_line(r['tier']):<17} {kit.marked(r['title'])}")
     return 0
 
 
@@ -629,7 +637,7 @@ def cmd_config(args, core):
         values = kit.settings(manifest)
         for key, s in specs.items():
             mark = "" if key in saved else "  (default)"
-            say(f"{key} = {kit._render(values[key])}{mark}  — {s['label']}"
+            say(f"{key} = {kit.marked(kit._render(values[key]))}{mark}  — {kit.quoted(s['label'])}"
                 + (f"; one of {', '.join(s['choices'])}" if s["type"] == "choice" else ""))
         say(f"Saved in {path}")
         return 0
@@ -661,7 +669,8 @@ def cmd_enable(args, core):
     if report["problems"] and not kit.is_shipped(folder):
         raise kit.Invalid(name, report["problems"])
     rows = dependency_plan(manifest, core)
-    say(f"Enabling {manifest['title']} ({name}) — {kit.safe(kit.TIER_LINES[report['tier']])}")
+    say(kit.TIER_LINES[report["tier"]])
+    say(f"Enabling {kit.marked(manifest['title'])} ({name})")
     show_plan(rows)
     missing = [r[0]["app"] for r in rows if not r[1] and not r[0]["optional"]]
     if missing:
@@ -815,13 +824,16 @@ def cmd_install(args, core, update=False):
         report = kit.scan(staging, manifest, downloaded=True)
         if report["problems"]:
             raise kit.Invalid(name, report["problems"])
-        say(f"{manifest['title']} {manifest['addon_version']} ({name}) — {manifest['description']}")
+        for line in kit.kind_lines(report["tier"]):
+            say(line)
+        for line in kit.header_lines(manifest):
+            say(line)
         say(f"  Archive: {Path(args.archive).name}  sha256 {digest}")
         say({"match": f"  Checksum: matches {checksum.name if checksum else ''}",
              "none": "  Checksum: no checksum file beside it — compare the sha256 above with the author's"}
             .get(status, "") if not args.sha256 else "  Checksum: matches the one you gave")
         say(f"  Needs Prime Core API {manifest['core_api']} (this Core: {kit.CORE_API})")
-        for line in kit.summary_lines(manifest, report):
+        for line in kit.summary_lines(manifest, report, kind=False):
             say(f"  {line}")
         old = None
         if update:

@@ -31,7 +31,13 @@ NAME = prime_modules.NAME
 # The official collection's names stay reserved even when only Core is unpacked,
 # so a downloaded add-on can never take the place of one of them.
 COLLECTION = frozenset({"ai", "coding", "creator", "gaming", "student"})
-RESERVED = COLLECTION | {"core", "prime", "addon", "addons"}
+# Prime Desktop's own menu sections, and the prefixes of its own row ids: an add-on
+# with one of these names could put rows in Prime's sections or shadow its rows.
+# tests/check-addon-kit.py derives them from layer/default/menu.json so they can't drift.
+MENU_SECTIONS = frozenset({"apps", "settings", "toggles", "tools", "style", "update", "power", "about",
+                           "set", "tog", "tool", "upd"})
+RESERVED = COLLECTION | MENU_SECTIONS | {"core", "prime", "addon", "addons"}
+MENU_ICON = re.compile(r"[A-Za-z0-9._-]{1,60}", re.ASCII)
 MANIFEST = "portable.json"
 MARKER = ".prime-install.json"   # written by Core inside an add-on it installed
 
@@ -80,6 +86,10 @@ MAX_BYTES = 20 * 1024 * 1024
 FIXED_MTIME = 315532800       # 1980-01-01: archives don't depend on when they were made
 
 
+# Printable characters that draw nothing: shown as escapes like the unprintable ones.
+BLANK = frozenset("\u2800\u3164\u115f\u1160\uffa0\u3000\u2001\u2003")
+
+
 def safe(text, keep_newlines=False):
     """Text from an add-on, made harmless to print: every character that isn't
     printable (escape sequences, bidi overrides, odd spaces) is shown as a hex
@@ -89,6 +99,8 @@ def safe(text, keep_newlines=False):
     for c in str(text):
         if c == "\n" and keep_newlines:
             out.append(c)
+        elif c in BLANK:
+            out.append(f"\\u{ord(c):04x}")
         elif c.isprintable() or unicodedata.category(c) == "Co":   # icons, not controls
             out.append(c)
         else:
@@ -105,6 +117,23 @@ class Invalid(ValueError):
         super().__init__(f"{where} has {len(self.problems)} problem"
                          f"{'s' if len(self.problems) != 1 else ''}:\n"
                          + "\n".join(f"  - {p}" for p in self.problems))
+
+
+def marked(text):
+    """Text from an add-on shown inside Core's own lines: safe(), and runs of two or
+    more spaces counted, so padding can't push words to where Core's lines start."""
+    return re.sub(r" {2,}", lambda m: f"{{{len(m.group())} spaces}}", safe(text))
+
+
+def width_of(text):
+    """Display width in terminal cells (wide East Asian characters take two)."""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in text)
+
+
+def screen_width():
+    """Room for one line of a summary: the terminal's width less Core's indent."""
+    return max(40, min(shutil.get_terminal_size((100, 24)).columns, 160) - 4)
 
 
 def _text(value, limit):
@@ -370,6 +399,15 @@ def _menu(value, actions, bad):
     return out
 
 
+def _reaches_program(actions, key, seen=()):
+    action = actions.get(key)
+    if not isinstance(action, list) or not action or key in seen:
+        return False
+    if action[0] in ("launch", "exec"):
+        return True
+    return action[0] == "first" and any(_reaches_program(actions, r, (*seen, key)) for r in action[1:])
+
+
 def _file_actions(value, actions, bad):
     out = []
     for at, f in _objects(value, "file_actions", bad,
@@ -379,6 +417,9 @@ def _file_actions(value, actions, bad):
         if not isinstance(target, list) or not target or target[0] not in ("launch", "exec", "first"):
             bad.append(f'{at}: "action" must name a launch, exec or first action (files are '
                        "passed to it)")
+        elif not _reaches_program(actions, f["action"]):
+            bad.append(f'{at}: "action" must pass the files to a program (a launch or exec action, '
+                       "directly or through first); desktop tools opened with open don't take files")
         if not _text(f.get("label"), 60):
             bad.append(f'{at}: "label" is one line of text, up to 60 characters')
         ext, mime = f.get("extensions", []), f.get("mime_types", [])
@@ -638,8 +679,9 @@ def _cross_check(manifest, folder, bad):
 TIER_NAMES = {1: "portable", 2: "runs commands", 3: "runs its own code"}
 TIER_FLAGS = {1: None, 2: "--allow-commands", 3: "--allow-code"}
 TIER_LINES = {
-    1: "Kind: portable add-on — it only opens this desktop's own tools and starts the named "
-       "apps below; it runs no commands of its own.",
+    1: "Kind: portable add-on — its menu entries open this desktop's own tools or start the "
+       "installed programs listed below, with no files or options. It carries no commands or "
+       "code of its own.",
     2: "Kind: RUNS COMMANDS — This add-on runs the commands listed below with your own user "
        "rights. Prime shows them but cannot judge what they do. Only install it if you trust "
        "who made it.",
@@ -686,6 +728,21 @@ def _filled(manifest, values, parts):
     return [fill(p) for p in parts]
 
 
+def file_keys(manifest):
+    """The actions that receive files: each file action's target and, through first,
+    every action it may choose. Files only ever reach these."""
+    found, todo = set(), [f["action"] for f in manifest["file_actions"]]
+    while todo:
+        key = todo.pop()
+        if key in found or key not in manifest["actions"]:
+            continue
+        found.add(key)
+        verb, *rest = manifest["actions"][key]
+        if verb == "first":
+            todo += rest
+    return found
+
+
 def _exec_keys(manifest, key, seen=()):
     """The exec actions an action runs (itself, or through steps/first)."""
     verb, *rest = manifest["actions"][key]
@@ -707,14 +764,19 @@ def interpreter_note(manifest, key):
 
 
 def command_rows(manifest, values=None):
-    """[(key, argv as it runs, [arguments from {home}])] for every exec action."""
+    """[(key, argv as it runs, [arguments from {home}])] for every exec action, and
+    for every launch that receives files (a program run on the files you select is a
+    command, whatever the program is)."""
     values = settings(manifest) if values is None else values
+    takes = file_keys(manifest)
     rows = []
     for key, (verb, *rest) in manifest["actions"].items():
         if verb == "exec":
             argv = [rest[0], *_filled(manifest, values, rest[1:])]
             homed = [a for raw, a in zip(rest[1:], argv[1:]) if "{home}" in raw]
             rows.append((key, argv, homed))
+        elif verb == "launch" and key in takes:
+            rows.append((key, [rest[0]], []))
     return rows
 
 
@@ -723,22 +785,49 @@ def _points_at(arg, fragment):
                      arg.replace(str(Path.home()), "~")) is not None
 
 
+def spellings(arg):
+    """An argument and the paths it may really mean: file:// stripped, percent-decoded,
+    repeated slashes collapsed, /./ and .. resolved, and the real path where it exists.
+    Also the part after the first '=' (--output=PATH)."""
+    from urllib.parse import unquote
+    found = []
+    for part in [arg] + ([arg.split("=", 1)[1]] if "=" in arg else []):
+        text = part
+        for _ in range(3):              # %2561 is %61 is a
+            text = unquote(text)
+        text = re.sub(r"^file:(?://[^/]*)?", "", text, flags=re.IGNORECASE)
+        collapsed = re.sub(r"/{2,}", "/", text)
+        normal = os.path.normpath(collapsed) if collapsed else collapsed
+        found += [part, text, collapsed, normal]
+        if normal.startswith("/"):
+            try:
+                found.append(os.path.realpath(normal))
+            except (OSError, ValueError):
+                pass
+    return list(dict.fromkeys(found))
+
+
 def command_problems(manifest, folder=None, values=None):
-    """Hard refusals for a downloaded add-on's commands (after settings are filled in):
+    """Refusals for a downloaded add-on's commands (after settings are filled in):
     nothing inside its own folder, nothing that makes things start by themselves or
-    changes the shell, menus or Prime, and no `..`."""
+    changes the shell, menus or Prime, and no `..`. Each argument is checked in every
+    spelling it may mean (see spellings()). A safety net against obvious mistakes and
+    tricks, not a boundary: a command can do anything its program can."""
     own = {str(PERSONAL / manifest["name"])} | ({str(Path(folder).resolve())} if folder else set())
+    own_name = re.compile(r"addons\.d/" + re.escape(manifest["name"]) + r"(/|$)")
     bad = []
     for key, argv, _ in command_rows(manifest, values):
         for arg in argv[1:]:
             shown = safe(arg)
-            if re.search(r"(?:^|[/=:\s'\"])\.\.(?:/|$|[\s'\"])", arg):
+            ways = spellings(arg)
+            if any(re.search(r"(?:^|[/=:\s'\"])\.\.(?:/|$|[\s'\"])", w) for w in ways):
                 bad.append(f'action "{key}": {shown} uses "..", which add-ons from an archive may not')
-            elif any(o in arg for o in own) or re.search(r"addons\.d/" + re.escape(manifest["name"]) + r"(/|$)", arg):
+            elif any(o == w or w.startswith(o + "/") or o in w for o in own for w in ways) or any(
+                    own_name.search(w) for w in ways):
                 bad.append(f'action "{key}": {shown} points inside the add-on\'s own folder; an '
                            "add-on from an archive may not run or pass on its own files")
             else:
-                hit = next((p for p in PROTECTED if _points_at(arg, p)), None)
+                hit = next((p for p in PROTECTED for w in ways if _points_at(w, p)), None)
                 if hit:
                     bad.append(f'action "{key}": {shown} points at {hit}, where add-ons from an '
                                "archive may not write or read (start-up, shell, menus, Prime)")
@@ -749,13 +838,13 @@ def describe(manifest, key, values=None):
     """One line per action. exec actions point at their numbered command below."""
     action = manifest["actions"][key]
     verb, *rest = action
-    takes = " + the selected files" if any(f["action"] == key for f in manifest["file_actions"]) else ""
+    takes = " + the selected files" if key in file_keys(manifest) else ""
     if verb == "open":
         return f"opens this desktop's {rest[0]} tool"
-    if verb == "launch":
+    if verb == "launch" and not takes:
         alt = f", or the Flatpak {rest[1]}" if len(rest) > 1 else ""
-        return f"starts {rest[0]}{alt}{takes}"
-    if verb == "exec":
+        return f"starts {rest[0]}{alt}, with no files or options"
+    if verb in ("launch", "exec"):
         number = [k for k, *_ in command_rows(manifest, values)].index(key) + 1
         return f"runs command [{number}]{takes}"
     joined = ", ".join(rest)
@@ -809,7 +898,9 @@ def menu_problems(data, name):
         if section.get("id") != name:
             bad.append(f'menu.json sections[{i}]: "id" must be the add-on\'s name ({name}), so it '
                        "can't add rows to Prime's own menu sections")
-        for where, value in [("label", section.get("label")), ("icon", section.get("icon"))] + [
+        if "icon" in section and not (isinstance(section["icon"], str) and MENU_ICON.fullmatch(section["icon"])):
+            bad.append(f"menu.json sections[{i}].icon: a plain icon name (letters, digits, . _ -)")
+        for where, value in [("label", section.get("label"))] + [
                 (f"items[{j}].{k}", item.get(k)) for j, item in enumerate(section.get("items") or [])
                 if isinstance(item, dict) for k in ("label", "hint", "id")]:
             if value is not None and not _text(value, 120):
@@ -818,12 +909,19 @@ def menu_problems(data, name):
 
 
 def portable_menu_json(data, name):
-    """Core's own copy of a checked menu.json: only the known fields, re-encoded."""
+    """Core's own copy of a checked menu.json: only the known fields, re-encoded, with
+    the section id set to the add-on's name and every row id to NAME.ACTION, so no row
+    can take the id of one of Prime's own."""
     def pick(obj, keys):
         return {k: obj[k] for k in keys if isinstance(obj.get(k), str)}
+
+    def action(item):
+        return item["cmd"].rsplit(" ", 1)[1]
     return json.dumps({"sections": [
-        {**pick(s, ("id", "label", "icon")),
-         "items": [{**pick(i, ("id", "label", "hint")), "kind": "run", "cmd": i["cmd"]}
+        {**pick(s, ("label",)), "id": name,
+         **({"icon": s["icon"]} if isinstance(s.get("icon"), str) and MENU_ICON.fullmatch(s["icon"]) else {}),
+         "items": [{"id": f"{name}.{action(i)}", **pick(i, ("label", "hint")), "kind": "run",
+                    "cmd": f"exec prime-core run {name} {action(i)}"}
                    for i in s.get("items", [])]}
         for s in data["sections"]]}, indent=2) + "\n"
 
@@ -897,6 +995,9 @@ def scan(folder, manifest, downloaded=False, strict_conf=None):
         if note:
             report["notes"].append((key, note))
     report["commands"] = command_rows(manifest, values)
+    report["takes_files"] = file_keys(manifest)
+    report["launch_flatpaks"] = {k: a[2] for k, a in manifest["actions"].items()
+                                 if a[0] == "launch" and len(a) > 2 and k in report["takes_files"]}
     if downloaded:
         problems.extend(command_problems(manifest, folder, values))
     for setting in manifest["settings"]:
@@ -1039,23 +1140,42 @@ def refusal(tier):
             "installed. If you trust its author and have read every item, run again with --allow-code.")
 
 
+def _cut(text, room):
+    """The longest start of text no wider than room cells (at least one character)."""
+    used = 0
+    for i, c in enumerate(text):
+        used += width_of(c)
+        if used > room:
+            return max(i, 1)
+    return len(text)
+
+
 def _wrapped(head, text, width):
-    """head + text, cut into lines no wider than width; continuation lines are marked."""
+    """head + text, cut into lines no wider than width cells; continuation lines are
+    indented and marked, so no part of text can start a line of its own."""
     out, first = [], True
-    room = max(20, width - len(head))
+    cont = " " * max(4, len(head) - 2) + "↳ "
     while text or first:
-        out.append((head if first else " " * (len(head) - 2) + "↳ ") + text[:room])
-        text, first = text[room:], False
+        lead = head if first else cont
+        room = max(20, width - width_of(lead))
+        n = _cut(text, room)
+        out.append(lead + text[:n])
+        text, first = text[n:], False
     return out
 
 
 def command_lines(report, width=None):
     """Every command in full: numbered, each argument quoted with visible escapes."""
-    width = width or max(40, min(shutil.get_terminal_size((100, 24)).columns, 160) - 4)
+    width = width or screen_width()
     out = []
     notes = dict(report["notes"])
+    takes = report.get("takes_files", set())
     for number, (key, argv, homed) in enumerate(report["commands"], 1):
-        out += _wrapped(f"  [{number}] {key}: ", " ".join(quoted(a) for a in argv), width)
+        line = " ".join(quoted(a) for a in argv) + (" + the selected files" if key in takes else "")
+        out += _wrapped(f"  [{number}] {key}: ", line, width)
+        flatpak = report.get("launch_flatpaks", {}).get(key)
+        if flatpak:
+            out.append(f"      or, when it isn't installed, the Flatpak {flatpak} + the selected files")
         for arg in homed:
             out += _wrapped("      in your home folder: ", quoted(arg), width)
         if key in notes:
@@ -1063,32 +1183,56 @@ def command_lines(report, width=None):
     return out
 
 
-def summary_lines(manifest, report, width=None):
+def kind_lines(tier):
+    """Core's verdict, always printed before any text the add-on supplies."""
+    flag = TIER_FLAGS[tier]
+    return [TIER_LINES[tier], f"  From an archive, installing it needs {flag}." if flag else
+            "  From an archive, it installs with the ordinary confirmation."]
+
+
+def header_lines(manifest, width=None):
+    """TITLE VERSION (NAME) — DESCRIPTION, with the add-on's text marked and wrapped."""
+    text = (f"{marked(manifest['title'])} {manifest.get('addon_version') or ''} ({manifest['name']}) — "
+            f"{marked(manifest['description'])}")
+    return _wrapped("", text, width or screen_width())
+
+
+def summary_lines(manifest, report, width=None, kind=True):
     """The plain summary shown before anything is installed or switched on.
 
-    Every line passes through safe(): nothing from the archive reaches the
-    terminal as a control character.
+    Core's own lines start at the left; everything the add-on supplies (labels,
+    hints, descriptions, setting labels, what it says enabling does) is marked with
+    marked() and sits after a fixed prefix, and every line is wrapped by Core, so no
+    add-on text can start a line that looks like Core's.
     """
-    out = [TIER_LINES[report["tier"]]]
+    width = width or screen_width()
+    out = kind_lines(report["tier"]) if kind else []
     out.append(f"Files: {report['files']} ({max(1, report['bytes'] // 1024)} KB), every one of them:")
-    out += [f"  {rel} — {what}" for rel, what in report["listing"]]
+    out += [f"  {rel if re.fullmatch(r'[A-Za-z0-9._/+@-]+', rel) else quoted(rel)} — {what}"
+            for rel, what in report["listing"]]
     out.append("Actions (Core runs each exactly as shown, with today's setting values, never through a shell):")
     out += [f"  {key}: {text}" for key, text in report["actions"]]
     for key, note in report["notes"]:
         if manifest["actions"][key][0] == "launch":
             out.append(f"  ! {key}: {note}")
+    if manifest["menu"]:
+        out.append("Menu entries, each label with the action it runs:")
+        for m in manifest["menu"]:
+            hint = f" (hint {quoted(m['hint'])})" if m.get("hint") else ""
+            out.append(f"  {quoted(m['label'])}{hint} → {m['action']}: {describe(manifest, m['action'])}")
     if report["commands"]:
         out.append("Commands it runs, each argument in quotes:")
         out += command_lines(report, width)
     if report["settings"]:
         out.append("Settings (the defaults the actions use until you change them):")
         for key, label, default, now in report["settings"]:
-            out.append(f"  {key} = {default}" + (f" (yours: {now})" if now != default else "") + f" — {label}")
+            out.append(f"  {key} = {marked(default)}" + (f" (yours: {marked(now)})" if now != default else "")
+                       + f" — {quoted(label)}")
     if report["code"]:
         out.append("Code and system changes it carries, file by file:")
         for rel, reason, lines in report["code"]:
-            out.append(f"  [{rel}] {reason}")
-            out += [f"      | {line}" for line in lines]
+            out.append(f"  [{safe(rel)}] {reason}")
+            out += [f"      | {safe(line)}" for line in lines]
     out.append("Setup hooks: " + (", ".join(f"{k}: {v}" for k, v in report["hooks"].items()) or "none"))
     units = sorted(set(report["services"]) | {r[len("systemd/"):] for r, _, _ in report["code"]
                                                if r.startswith("systemd/")})
@@ -1098,7 +1242,8 @@ def summary_lines(manifest, report, width=None):
     if report["file_actions"]:
         for f in report["file_actions"]:
             exts = " ".join("." + e for e in f["extensions"]) or "none"
-            out.append(f'File-manager action: "{f["label"]}" — extensions: {exts}')
+            out.append(f'File-manager action: {quoted(f["label"])} → {f["action"]}: '
+                       f'{describe(manifest, f["action"])} — extensions: {exts}')
             if f["mime_types"]:
                 out.append("  Registers as an Open-with handler for: " + ", ".join(f["mime_types"]))
     else:
@@ -1109,8 +1254,12 @@ def summary_lines(manifest, report, width=None):
     else:
         out.append("Dependencies: none declared")
     for change in manifest["enables"]["changes"]:
-        out.append(f"The add-on says enabling it: {change}")
-    return [safe(line) for line in out]
+        out.append(f"  The add-on says enabling it: {quoted(change)}")
+    wrapped = kind_lines(report["tier"]) if kind else []
+    for line in out[len(wrapped):]:
+        line = safe(line)
+        wrapped += [line] if width_of(line) <= width else _wrapped("", line, width)
+    return wrapped
 
 
 def changes(old_manifest, old_report, manifest, report):
@@ -1122,8 +1271,9 @@ def changes(old_manifest, old_report, manifest, report):
     after = {(k, tuple(a)) for k, a, _ in report["commands"]}
     out += [f"New command for {k}: {' '.join(quoted(x) for x in a)}" for k, a in sorted(after - before)]
     out += [f"No longer runs, for {k}: {' '.join(quoted(x) for x in a)}" for k, a in sorted(before - after)]
-    old_files = {r for r, _ in old_report["listing"]}
-    new_files = {r for r, _ in report["listing"]}
+    core_writes = {"addon.conf"} | ({"menu.json"} if manifest["menu"] or report["menu_json"] else set())
+    old_files = {r for r, _ in old_report["listing"]} - core_writes
+    new_files = {r for r, _ in report["listing"]} - core_writes
     out += [f"New file: {r}" for r in sorted(new_files - old_files)]
     out += [f"File gone: {r}" for r in sorted(old_files - new_files)]
     return [safe(line) for line in out] or ["Nothing changes in what it can run (same kind, commands and files)."]
@@ -1200,7 +1350,7 @@ def commands(manifest, key, files, desktop_command):
     action = manifest["actions"][key]
     verb, *rest = action
     files = [os.path.abspath(f) for f in files]
-    if files and verb not in ("launch", "exec", "first"):
+    if files and (verb not in ("launch", "exec", "first") or key not in file_keys(manifest)):
         raise ValueError(f"The {key} action doesn't take files.")
     if verb == "steps":
         return [c for ref in rest for c in commands(manifest, ref, [], desktop_command)]

@@ -1,13 +1,78 @@
 # Prime Linux
 
-Prime Linux is a customizable Hyprland desktop for CachyOS from New Age Organization LLC.
-You keep your CachyOS kernel, packages, hardware support and original desktop.
+Prime Linux is a modular desktop and translation layer for Linux, from New Age
+Organization LLC. Your distribution keeps providing the kernel, file system,
+drivers and packages. Prime adds a consistent desktop, integrated controls,
+automation and apps on top. It reuses existing Linux software (Hyprland,
+Waybar, SwayNC, Kitty, Fish, Nemo) and adds its own interfaces only where new
+behaviour is needed.
 
-**Public beta — v2026.12.2, signed public release (MIT).** Prime is verified on stock CachyOS in a VM and on physical hardware (login, Wi-Fi, audio, GPU, sleep/wake, lock/unlock, reboot, title bars), including an existing-machine upgrade and snapshot recovery. It is still a beta: back up first, and keep your original desktop available on the login screen.
+**Current release: v2026.12.2** (signed, public beta, MIT). **Release
+candidate: v2026.12.3-rc.6**, the first modular release. It is a beta: back up
+first, and keep your original desktop available on the login screen.
 
-## Modular preview
+## Three ways to use Prime
 
-[Prime Core](docs/CORE.md) opens your desktop tools, translates application requests for several Linux package managers, and runs portable add-on actions. Start with Core alone, add the five-pack collection, or create a personal action with `prime-core create` and share it ([making add-ons](docs/ADDON-DEVELOPMENT.md)). The full desktop installer targets CachyOS and Arch.
+| | What you get | Runs on |
+| --- | --- | --- |
+| **Prime Core** | One command, `prime-core`, that opens your desktop's own tools, turns app requests into the right command for your package manager, and runs add-on actions. It starts nothing in the background | Any Linux desktop with Python 3.10 or newer |
+| **Official add-ons** | Gaming, Coding, Creator, Student and Ask Prime: menus and actions for one kind of use, off until you choose them | Beside Core, or built into the complete desktop |
+| **The complete Prime desktop** | A Hyprland session with Prime's bar, dock, Settings, Welcome, signed updates, snapshots and recovery | CachyOS and Arch Linux |
+
+## What works where
+
+From the [compatibility matrix](docs/COMPATIBILITY.md): the packaged Core and
+add-on archives, in a fresh container per distribution. Containers have no
+graphical session, so desktop integration was checked as the command Core
+would run.
+
+| Distribution | Detection | Command planning | Package installation | Portable actions | Desktop integration | Complete desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| CachyOS, Arch Linux | pass | pass | pass | pass | planned command only | yes |
+| Debian stable, Ubuntu LTS | pass | pass | pass | pass | planned command only | no |
+| Fedora | pass | pass | pass | pass | planned command only | no |
+| openSUSE Leap, Tumbleweed | pass | pass | pass | pass | planned command only | no |
+| Other (no adapter, e.g. Alpine) | pass | pass | refused with guidance | pass | planned command only | no |
+
+What isn't covered yet is in [Known limitations](docs/KNOWN-LIMITATIONS.md).
+
+## Quick start
+
+Downloads are on the [releases page](https://github.com/sean-morrissey/prime-linux/releases).
+Check them first; [Install](docs/INSTALL.md) shows how to check the checksums
+and the release signature.
+
+**Prime Core** on your current desktop:
+
+```sh
+tar -xzf prime-core-2026.12.3-rc.6.tar.gz
+cd prime-*/
+./layer/bin/prime-core status
+./layer/bin/prime-core open files ~/Documents
+./layer/bin/prime-core plan blender libreoffice
+```
+
+**The official add-ons**, beside Core (keep `SHA256SUMS` next to the archive):
+
+```sh
+./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.6.tar.gz
+./layer/bin/prime-core addon status
+./layer/bin/prime-core addon enable coding
+```
+
+**The complete desktop** on CachyOS or Arch, from the newest signed release:
+
+```sh
+git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
+cd ~/prime-linux
+bash install.sh --dry-run     # what it would change; changes nothing
+bash install.sh
+```
+
+Then sign out and choose **Prime** on the login screen. To check the release
+tag before installing, or to install the release candidate from its bundle,
+follow [Install](docs/INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
+If you have never installed Linux, start with the [user guide](docs/USER-GUIDE.md).
 
 ## Screenshots
 
@@ -19,52 +84,95 @@ You keep your CachyOS kernel, packages, hardware support and original desktop.
 |---|---|---|
 | ![Settings home page](docs/screenshots/settings-home.png) | ![Appearance page with modes, accents and wallpapers](docs/screenshots/settings-appearance.png) | ![Privacy & Security page with the safety check](docs/screenshots/settings-security.png) |
 
-Taken in test virtual machines with a made-up account. More, page by page, in the [Settings audit folder](docs/audits/phase2-settings/).
+| Welcome · Pick a look | Welcome · What will you use this computer for? |
+|---|---|
+| ![Welcome's look step with accent colours and wallpapers](docs/screenshots/welcome-look.png) | ![Welcome's uses step with the Gaming pack suggested](docs/screenshots/welcome-uses.png) |
 
-## Install
+Desktop, login and Settings were taken in test virtual machines with a made-up
+account for v2026.12.2. The Welcome pictures were rendered with
+`prime-welcome --screenshots` in a throwaway account on a virtual display for
+rc.6. More, page by page, in the [Settings audit folder](docs/audits/phase2-settings/).
 
-1. Install stock CachyOS (https://cachyos.org/).
-2. git clone https://github.com/Sean-Morrissey/prime-linux.git, cd prime-linux, bash install.sh --yes
-3. Reboot and choose Prime on login screen.
+## Everyday use on the complete desktop
 
-Release notes: https://github.com/Sean-Morrissey/prime-linux/releases
-Changes: CHANGELOG.md.
+- **Super+Space** finds apps, settings and files. Search works without an AI
+  account.
+- **Super+I** opens Settings. Updates has the automatic-update choices.
+- **Super+H** checks the desktop and fixes what it safely can. Scheduled
+  checkups tell you when something needs attention.
+- **Super+/** lists every keyboard shortcut.
+- You can return to your previous desktop by signing out and choosing it on the
+  login screen.
 
-## Everyday use
+## Documentation
 
-- **Super+Space** finds apps, settings and files. Offline suggestions use the local app and settings lists. Search works without an AI account.
-- **Super+I** opens Settings. Choose Updates to adjust automatic checks and installation preferences.
-- **Super+H** opens diagnostics. Scheduled checkups can make selected repairs and tell you when a problem requires attention.
-- You can return to your existing desktop by signing out and choosing it on the login screen.
-
-## Testing
-
-Use the [test guide](docs/USER-GUIDE.md) with an authenticated preview supplied for your test. The graphical installer checks the release signature before requesting privileges.
-Do not downgrade the desktop to the older stable code on Hyprland 0.57. Recovery requires a newer trusted release with the fix.
+| Page | For |
+| --- | --- |
+| [Install](docs/INSTALL.md) | Downloading, checking, installing, upgrading and removing each part |
+| [User guide](docs/USER-GUIDE.md) | First-time Linux users: install CachyOS, then Prime, then everyday use |
+| [Prime Core](docs/CORE.md) | Every `prime-core` command and exit code |
+| [Add-ons](docs/ADDONS.md) | The official add-ons and the examples |
+| [Making Prime add-ons](docs/ADDON-DEVELOPMENT.md) | Writing, testing and sharing your own |
+| [Packs](docs/PACKS.md) | What each pack sets up on the complete desktop |
+| [Recovery](docs/RECOVERY.md) | Undoing an update, snapshots, restoring settings, removing Prime |
+| [Updates and safety](docs/UPDATES-AND-SAFETY.md) | How updates, snapshots and the safety defaults work |
+| [Architecture](docs/ARCHITECTURE.md) | How the layers fit together, trust, and what runs in the background |
+| [Compatibility](docs/COMPATIBILITY.md) | Test results per distribution |
+| [Known limitations](docs/KNOWN-LIMITATIONS.md) | What isn't done or checked yet |
+| [Release notes for rc.6](docs/releases/v2026.12.3-rc.6.md) | What's new, upgrade steps and release files |
+| [Changelog](CHANGELOG.md) | Every release |
 
 ## Status and roadmap
 
-Prime is in **public beta**. The goal for this stage is the first 10 people using it day to day.
+Prime is in **public beta**. The goal for this stage is the first 10 people
+using it day to day.
 
-- **Done in v2026.12.2:** the Settings app. Every page was built, tested and audited: Wi-Fi, Bluetooth, sound, displays, keyboard and shortcuts, power, accounts, backup to a drive, privacy and security, appearance and the rest.
-- **Next:** the shell and daily use (Control Center, notifications, screen capture, window snapping and workspaces, search, quick pop-ups from the bar), Files and app store basics, first run, accessibility basics, and a visual polish pass.
-- **Later:** cloud sync, an add-on marketplace, deeper accessibility, and schedules that follow sunset and sunrise.
+- **Done in v2026.12.2:** the Settings app. Every page was built, tested and
+  audited: Wi-Fi, Bluetooth, sound, displays, keyboard and shortcuts, power,
+  accounts, backup to a drive, privacy and security, appearance and the rest.
+- **In v2026.12.3 (release candidates):** hardware-aware pack suggestions, a
+  quieter bar, fewer background timers, and the modular split into Prime Core,
+  add-ons and the complete desktop.
+- **Next:** the shell and daily use (Control Center, notifications, screen
+  capture, window snapping and workspaces, search, quick pop-ups from the bar),
+  Files and app store basics, accessibility basics, and a visual polish pass.
+- **Later:** cloud sync, an add-on marketplace with signed add-ons, deeper
+  accessibility, and schedules that follow sunset and sunrise.
 
 Open items and the decisions behind them are in the [backlog](docs/audits/phase2-settings/BACKLOG.md).
 
 ## How Prime is built
 
-Prime is built with AI coding agents, directed and released by a person. That is the process, and it is on record in this repository.
+Prime is built with AI coding agents, directed and released by a person. That
+is the process, and it is on record in this repository.
 
-- **Direction.** Sean Morrissey sets what Prime should do, decides the acceptance criteria for each phase, and makes every ship or no-ship decision.
-- **Implementation.** AI coding agents write the code and the tests, one item per commit, and report what was proven and what wasn't.
-- **Independent audits.** At each phase gate, a different AI model from the one that wrote the code audits the code and the screens. Its findings are fixed or logged before release. The reports are kept in [docs/audits](docs/audits/), including the ones that failed a candidate.
-- **Test-first fixes.** A finding is fixed together with a test that fails without the fix.
-- **The release gate.** [`tools/run-gate.sh`](tools/run-gate.sh) runs 61 test suites, each in a throwaway home folder, plus a scan for personal information and a clean install in a container. Release candidates are also installed and upgraded in real-boot virtual machines and on two physical computers. The record for v2026.12.2 is the [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
-- **Signed releases.** Sean signs each release tag with the Prime release key. Installed computers check that signature before they accept an update. Signing is done by Sean, never by an agent.
+- **Direction.** Sean, the maintainer, sets what Prime should do, decides the
+  acceptance criteria for each phase, and makes every ship or no-ship decision.
+- **Implementation.** AI coding agents write the code and the tests, one item
+  per commit, and report what was proven and what wasn't.
+- **Independent audits.** At each phase gate, a different AI model from the one
+  that wrote the code audits the code and the screens. Its findings are fixed
+  or logged before release. The reports are kept in [docs/audits](docs/audits/),
+  including the ones that failed a candidate.
+- **Test-first fixes.** A finding is fixed together with a test that fails
+  without the fix.
+- **The release gate.** [`tools/run-gate.sh`](tools/run-gate.sh) runs every
+  registered test suite, each in a throwaway home folder, plus a scan for
+  personal information and a clean install in a container. Release candidates
+  are also installed and upgraded in real-boot virtual machines, and on
+  physical computers before wider rollout. The record for v2026.12.2 is the
+  [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
+- **Signed releases.** The maintainer signs each release tag with the Prime
+  release key, fingerprint `9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
+  Installed computers check that signature before they accept an update.
+  Signing is done by the maintainer, never by an agent.
 
-What this doesn't claim: the code is not hand-written, and an audit by a model is not a professional security review. If you find a problem, see [SECURITY.md](SECURITY.md) or open an issue.
+What this doesn't claim: the code is not hand-written, and an audit by a model
+is not a professional security review. If you find a problem, see
+[SECURITY.md](SECURITY.md) or open an issue.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), the [changelog](CHANGELOG.md) and the [release requirements](docs/RELEASE.md). The maintainer's own desktop-to-repo workflow is in [docs/DESKTOP-SYNC.md](docs/DESKTOP-SYNC.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [changelog](CHANGELOG.md) and the
+[release requirements](docs/RELEASE.md). The maintainer's own desktop-to-repo
+workflow is in [docs/DESKTOP-SYNC.md](docs/DESKTOP-SYNC.md).

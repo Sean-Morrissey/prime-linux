@@ -4,6 +4,9 @@ For people who have never used Linux. You need about 45 minutes, a USB stick
 (8 GB or bigger) and an internet connection. Nothing here needs you to
 understand Linux; where you type something, the exact text is given.
 
+Already use Linux? [Install](INSTALL.md) covers every part of Prime in a few
+commands, including Prime Core on the desktop you have now.
+
 ---
 
 ## 1. Install CachyOS (the base)
@@ -60,6 +63,9 @@ replacement. If Prime is already installed, open **Settings → Updates**.
 For a customized Hyprland desktop, read the [migration guide](MIGRATING.md)
 before installing. Keep a separate copy of important files.
 
+To install from a terminal instead, or to check the release signature first,
+follow [Install](INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
+
 ## 3. First login
 
 1. Log out (or restart).
@@ -82,6 +88,8 @@ The first time, **Welcome** opens to set the computer up in about two minutes.
 On *What will you use this computer for?* it says what it found in this
 computer, and the packs that fit it are already ticked, each with the reason.
 Untick anything you don't want: nothing is installed until you finish.
+**Back** (or **Esc**) goes to the previous step; Esc never closes Welcome.
+[Add-ons](ADDONS.md) says what each pack does.
 
 Everything in this guide is also in Settings or Prime Search, so you never *need* a terminal.
 
@@ -178,9 +186,12 @@ choose *File transfer* on the phone.
 
 - **Updates**: when a number appears next to the update icon on the bar, click it.
   It updates everything — system, apps and Prime — and takes a snapshot first.
-- **If an update breaks something**: restart and, in the boot menu, choose the
-  snapshot entry from before the update. Your desktop settings can also be put
-  back separately in Settings → About & Help → **Restore desktop settings**.
+- **If an update breaks something**: open Settings → Updates → **Undo the last
+  update**. It shows the steps for this computer: with the CachyOS default boot
+  menu (Limine) or GRUB, you restart and choose the snapshot from before the
+  update; with systemd-boot, you restore it from the desktop. Your desktop
+  settings can also be put back separately in Settings → About & Help →
+  **Restore desktop settings**. [Recovery](RECOVERY.md) has every case.
 - **Lost or overwrote a file?** Settings → Storage → **Get a file back**: pick a moment (an hour, a day, a week ago) and your home folder opens as it was then — copy the file back. Prime keeps these automatically on CachyOS's standard disk layout.
 - **If the desktop misbehaves**: **Super+H** checks it and fixes what it can. Prime also checks by itself — at every login and once a day while you stay logged in — repairs what it safely can, and only tells you about something new: a disk getting full, a background service that stopped, or a desktop part that was updated (Undo an update goes back if it looks wrong).
   **Super+W** restarts the bar.
@@ -207,6 +218,7 @@ To remove the preview, save your work and sign in to your previous desktop.
 In Konsole, run the following command and read the confirmation prompt.
 
 ```bash
+~/.local/share/prime-linux/layer/bin/prime-uninstall --dry-run   # what it would do
 ~/.local/share/prime-linux/layer/bin/prime-uninstall
 ```
 
@@ -218,3 +230,5 @@ This keeps the installed packages and saves your Prime settings under
 - Super+/ — every shortcut.
 - Settings → **About & Help** — details to share when asking for help.
 - The install log: `~/.local/state/prime/logs/`.
+- [Recovery](RECOVERY.md) — what to do when something goes wrong.
+- [Known limitations](KNOWN-LIMITATIONS.md) — what isn't finished or tested yet.

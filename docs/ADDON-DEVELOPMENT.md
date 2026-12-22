@@ -125,7 +125,7 @@ it installs with the ordinary confirmation.
 | `prime-core addon disable NAME` | Switches it off: its menu entries, file actions, shortcuts and services go |
 | `prime-core addon config NAME [KEY [VALUE]] [--reset [KEY]]` | Shows or changes its settings |
 | `prime-core addon remove NAME [--yes] [--purge]` | Removes it. Keeps its settings and data unless `--purge`. |
-| `prime-core addon install-collection ARCHIVE [--yes] [--sha256 HEX]` | Installs the official add-ons archive beside an unpacked Core. Needs the release's `SHA256SUMS-…` beside it, or `--sha256`. |
+| `prime-core addon install-collection ARCHIVE [--yes] [--sha256 HEX]` | Installs the official add-ons archive beside an unpacked Core. Needs the release's `SHA256SUMS` beside it, or `--sha256`. |
 | `prime-core run NAME ACTION [FILE…] [--preview]` | Runs one action. `--preview` prints the command. |
 
 The authoring commands also work under `addon`: `prime-core addon create`,

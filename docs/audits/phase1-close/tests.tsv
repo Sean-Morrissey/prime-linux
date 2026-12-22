@@ -125,9 +125,9 @@ rc6	tests/check-addon-kit.py	95
 rc6	tests/check-welcome-narrow.sh	578
 rc6	tests/check-identity-metadata.py	19
 rc6	tests/check-release-artifacts.sh	43
-rc6	tests/check-gate-registry.sh	15
-rc6	tests/addons-in-container.sh	exit 0
-rc6	tests/core-matrix-in-container.sh	exit 0
+rc6	tests/check-gate-registry.sh	16
+rc6	tests/addons-in-container.sh	64
+rc6	tests/core-matrix-in-container.sh	172 (4 not tested: Alpine has no package adapter)
 rc6-backfill	tests/check-doctor-breakage.sh	25
 rc6-backfill	tests/check-shellcheck.sh	ALL PASSED
 rc6-backfill	tests/check-file-history.sh	17

@@ -48,5 +48,9 @@ counts=$(printf '  PASS  a\n✓ b\n  FAIL  c\n  SKIP  d\nRan 5 tests in 0.1s\n\n
     python3 tools/gate-log-counts.py "${TMPDIR:-/tmp}/gate-registry.$$"; rm -f "${TMPDIR:-/tmp}/gate-registry.$$")
 [ "$counts" = $'4\t1\t1' ] && pass "gate-log-counts.py counts passes, failures and skips" ||
     bad "gate-log-counts.py gave '$counts' for 4 passes, 1 failure and 1 skip"
+counts=$(printf 'Evidence in /tmp/x\nnot tested=4 pass=172 \n' > "${TMPDIR:-/tmp}/gate-registry.$$" &&
+    python3 tools/gate-log-counts.py "${TMPDIR:-/tmp}/gate-registry.$$"; rm -f "${TMPDIR:-/tmp}/gate-registry.$$")
+[ "$counts" = $'172\t0\t4' ] && pass "…and the Core matrix tally, with 'not tested' as skips" ||
+    bad "gate-log-counts.py gave '$counts' for the matrix tally 'not tested=4 pass=172'"
 
 echo; [ "$fail" = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $((fail > 0))

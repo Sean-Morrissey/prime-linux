@@ -10,6 +10,8 @@ summary.tsv. The suites report in a few styles; each is counted the same way:
   when larger, since some suites only print the total)
   Python unittest: "Ran N tests", "FAILED (failures=a, errors=b, skipped=c)",
   "OK (skipped=c)", and "... skipped" lines from verbose runs
+  the Core matrix tally: "pass=N fail=N not tested=N pending integration=N"
+  ("not tested" and "pending integration" count as skips)
 
 The exit status of a suite decides pass or fail; these counts are evidence.
 Skips are counted from every style, so a skip can never hide inside a pass.
@@ -50,10 +52,15 @@ def counts(text):
             fails += int(fields.get("failures", 0)) + int(fields.get("errors", 0))
             skips += int(fields.get("skipped", 0))
     unittest_pass = max(ran - fails - skips, 0)
-    passed = max(marks["pass"], totals["pass"], unittest_pass)
-    failed = max(marks["fail"], totals["fail"], fails)
+    tally = {"pass": 0, "fail": 0, "skip": 0}
+    for line in lines:
+        if re.fullmatch(r"((pass|fail|not tested|pending integration)=\d+ ?)+", line.strip()):
+            for word, n in re.findall(r"(pass|fail|not tested|pending integration)=(\d+)", line):
+                tally[word if word in ("pass", "fail") else "skip"] += int(n)
+    passed = max(marks["pass"], totals["pass"], unittest_pass, tally["pass"])
+    failed = max(marks["fail"], totals["fail"], fails, tally["fail"])
     # verbose unittest prints "... skipped" lines and the summary; don't count twice
-    skipped = max(marks["skip"], skips) if skips else marks["skip"]
+    skipped = max(marks["skip"], skips, tally["skip"])
     return passed, failed, skipped
 
 

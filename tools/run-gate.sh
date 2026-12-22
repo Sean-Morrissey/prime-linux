@@ -93,12 +93,16 @@ echo "  suites with SKIP lines: ${#skipped_suites[@]}${skipped_suites[*]:+ — $
 echo "  (a skip is not a pass: read each skipped suite's log)"
 recovery="$logs/recovery-in-container.sh.log"
 if [[ -e $recovery ]]; then
-  if grep -q '^SKIP .*v2026\.10\.0' "$recovery"; then
+  # only the rehearsal that starts from v2026.10.0 counts; the one from the current
+  # release prints SKIP for those three scenarios either way
+  legacy=$(awk '/^== recovery rehearsal from / { on = ($0 ~ /from v2026\.10\.0/) } on' "$recovery")
+  if grep -q '^SKIP' <<<"$legacy"; then
     echo "  v2026.10.0 recovery scenarios: SKIPPED (set PRIME_LEGACY_BASE_REPO to a clone with that tag)"
-  elif grep -q '^== recovery rehearsal from v2026\.10\.0' "$recovery"; then
-    echo "  v2026.10.0 recovery scenarios: RAN (see $recovery)"
+  elif grep -q '^\(PASS\|FAIL\)' <<<"$legacy"; then
+    echo "  v2026.10.0 recovery scenarios: RAN ($(grep -c '^PASS' <<<"$legacy") passed, $(grep -c '^FAIL' <<<"$legacy") failed;" \
+      "the SKIP lines in that log are the current-release rehearsal's)"
   else
-    echo "  v2026.10.0 recovery scenarios: NOT REACHED (recovery suite stopped earlier)"
+    echo "  v2026.10.0 recovery scenarios: NOT REACHED (the recovery suite stopped earlier)"
   fi
 fi
 echo "gate failed=$failed"

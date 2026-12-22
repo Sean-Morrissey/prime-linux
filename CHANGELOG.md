@@ -34,6 +34,7 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 - **The snapshot watcher is switched on only for the boot menu the computer really uses**: GRUB's on a computer that starts with GRUB, Limine's on one that starts with Limine, and only on a first install with snapshots set up. On systemd-boot it stays off. A watcher you switched off stays off.
 - **One-time fix on update:** a GRUB watcher that an earlier Prime switched on beside systemd-boot, Limine or rEFInd, where it could only fail, is switched off once and its failed state cleared.
 - **Check and fix** reports a GRUB watcher that is on without the tool it needs, and now also checks for edits to Prime's own files in a git worktree.
+- **Removing Prime leaves no failed services.** `prime-uninstall` now stops and switches off each of its timers one at a time, so one missing unit can no longer leave the rest running and failed until the next restart.
 
 ### Tests and release process
 

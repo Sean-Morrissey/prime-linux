@@ -45,7 +45,8 @@ Btrfs and Snapper is set up, which the CachyOS installer does by default. A
 snapshot covers the system (`/`), not your home folder and not a separate boot
 partition. Without snapshots, automatic updates stop, and **Update everything**
 still updates after saying that no snapshot is possible. An update of Prime
-itself takes none.
+itself takes none. A problem there is fixed by
+[a newer signed release](#recover-forward-with-a-signed-release).
 
 Open **Settings → Updates → Undo the last update**, or run
 `prime-update --undo` in a terminal. Both show the steps for this computer.

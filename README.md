@@ -1,11 +1,14 @@
 # Prime Linux
 
 Prime Linux is a modular desktop and translation layer for Linux, from New Age
-Organization LLC. Your distribution keeps providing the kernel, file system,
-drivers and packages. Prime adds a consistent desktop, integrated controls,
-automation and apps on top. It reuses existing Linux software (Hyprland,
-Waybar, SwayNC, Kitty, Fish, Nemo) and adds its own interfaces only where new
-behaviour is needed.
+Organization LLC. It comes in two sizes: **Prime Core**, one command that works
+beside the desktop you already have (tested in containers on Arch, CachyOS,
+Debian, Ubuntu, Fedora and openSUSE), and the **complete Prime desktop**, which
+runs on CachyOS and Arch Linux only. Your distribution keeps providing the
+kernel, file system, drivers and packages. The complete desktop adds a
+consistent look, integrated controls, automation and apps on top. It reuses
+existing Linux software (Hyprland, Waybar, SwayNC, Kitty, Fish, Nemo) and adds
+its own interfaces only where new behaviour is needed.
 
 **Current release: v2026.12.2** (signed, public beta, MIT). **Release
 candidate: v2026.12.3-rc.6**, the first modular release. It is a beta: back up
@@ -60,18 +63,26 @@ cd prime-*/
 ./layer/bin/prime-core addon enable coding
 ```
 
-**The complete desktop** on CachyOS or Arch, from the newest signed release:
+**The complete desktop** on CachyOS or Arch, from the newest signed release.
+The last line checks that the release tag is signed by the Prime release key,
+and starts the installer only if it is:
 
 ```sh
 git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
 cd ~/prime-linux
-bash install.sh --dry-run     # what it would change; changes nothing
-bash install.sh
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
 ```
 
-Then sign out and choose **Prime** on the login screen. To check the release
-tag before installing, or to install the release candidate from its bundle,
-follow [Install](docs/INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
+If it prints no `VALIDSIG` line, the installer didn't start: don't install that
+copy. If `git` isn't found, install it first with `sudo pacman -Syu --needed git`.
+Don't leave out `--branch stable`: without it you get the unsigned development
+code in `main`, which is for testers.
+
+Then sign out and choose **Prime** on the login screen. To see what the
+installer would change first, or to install the release candidate from its
+bundle, follow [Install](docs/INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
 If you have never installed Linux, start with the [user guide](docs/USER-GUIDE.md).
 
 ## Screenshots
@@ -124,8 +135,7 @@ rc.6. More, page by page, in the [Settings audit folder](docs/audits/phase2-sett
 
 ## Status and roadmap
 
-Prime is in **public beta**. The goal for this stage is the first 10 people
-using it day to day.
+Prime is in **public beta**.
 
 - **Done in v2026.12.2:** the Settings app. Every page was built, tested and
   audited: Wi-Fi, Bluetooth, sound, displays, keyboard and shortcuts, power,
@@ -157,14 +167,17 @@ is the process, and it is on record in this repository.
 - **Test-first fixes.** A finding is fixed together with a test that fails
   without the fix.
 - **The release gate.** [`tools/run-gate.sh`](tools/run-gate.sh) runs every
-  registered test suite, each in a throwaway home folder, plus a scan for
-  personal information and a clean install in a container. Release candidates
+  test suite registered in [its list](docs/audits/phase1-close/tests.tsv), each
+  in a throwaway home folder or a container, including a scan for personal
+  information and a clean install. It prints how many suite runs that was;
+  one suite is on the list twice, so runs are not all different suites. Release candidates
   are also installed and upgraded in real-boot virtual machines, and on
   physical computers before wider rollout. The record for v2026.12.2 is the
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
 - **Signed releases.** Each release tag is signed with the Prime
   release key, fingerprint `9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
-  Installed computers check that signature before they accept an update.
+  Computers on the stable channel check that signature before they accept an
+  update to Prime.
   v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's
   instruction. From now on only the maintainer authorises and runs signing;
   agents prepare and verify ([who signs](docs/RELEASE.md#who-signs)).

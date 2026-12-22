@@ -9,12 +9,11 @@ custom ISO (2026-10-01). The ISO can run the same script later.
 
 ## Install
 
-```bash
-# on a fresh CachyOS (any edition), as your normal user:
-curl -fsSL https://raw.githubusercontent.com/sean-morrissey/prime-linux/main/boot.sh | bash
-# or from a checkout:
-bash install.sh            # --dry-run to see what it would do
-```
+Follow [Install](INSTALL.md#install-the-release): it gets the signed stable
+release and checks its signature before anything runs. From a development
+checkout, `bash install.sh --dry-run` shows what it would do, and
+`PRIME_ALLOW_DEVELOPMENT=1 bash install.sh` installs it (testers only: the code
+and its updates are unsigned).
 
 Log out, choose **Hyprland** on the login screen (after the first *Update everything* it is
 listed as **Prime**). Undo: `prime-uninstall`.

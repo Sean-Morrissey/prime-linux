@@ -66,7 +66,7 @@ The desktop bundle also carries the signed release tag. Check it in the same
 throwaway keyring:
 
 ```sh
-V=v2026.12.3-rc.6
+export V=v2026.12.3-rc.6
 git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.6.bundle prime-check
 git -C prime-check verify-tag "$V"    # must say "Good signature"
 ```
@@ -87,7 +87,7 @@ for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.6.tar.gz prime-addons-202
 done
 ```
 
-The sums pair up: the rebuilt Core archive has the same sum as the downloaded
+The loop above needs bash: in fish, type `bash` first. The sums pair up: the rebuilt Core archive has the same sum as the downloaded
 Core archive, and the same for the add-ons. They also match the
 `prime-core-…tar` and `prime-addons-…tar` lines in `SHA256SUMS-uncompressed`,
 which `SHA256SUMS` covers. The rebuilt file names differ from the release
@@ -254,35 +254,52 @@ Welcome offers the suggested ones at your first login.
 
 ### Install the release
 
-From a terminal on CachyOS, after you have [checked the bundle](#check-the-signed-tag):
+The commands below work in fish, the terminal shell CachyOS starts with, and in
+bash. They need `git`; if it isn't found, run `sudo pacman -Syu --needed git`
+first. This gets the newest signed release from the `stable` branch, checks its
+tag against the [published fingerprint](#check-what-you-downloaded), and starts
+the installer only if the check passed:
 
 ```sh
-V=v2026.12.3-rc.6
+git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
+cd ~/prime-linux
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+```
+
+A good release prints one line with `VALIDSIG`. If it doesn't, the installer
+didn't start: don't install that copy. To see what the installer would do
+without changing anything, run `bash install.sh --dry-run` after the check.
+Sign out when it is done, choose **Prime** on the login screen and sign in. You
+can delete `~/prime-linux` afterwards.
+
+The installer copies itself into `~/.local/share/prime-linux` and stays on the
+`stable` channel: later updates to Prime are checked against the release key
+before they are installed.
+
+**Signed releases only.** In releases after v2026.12.3-rc.6 the installer makes
+this check itself. It refuses `main`, feature branches, untagged commits and
+extracted archives. `main` is unsigned development code; testers who want it
+anyway put `PRIME_ALLOW_DEVELOPMENT=1` in front of `bash install.sh`. A computer
+that already follows `main` keeps getting unsigned updates, and `prime-update`
+says so. To move it to signed releases, install a stable release that is newer
+than its copy with the commands above. An older one is not installed over it.
+
+#### A release candidate, from its bundle
+
+A release candidate is not on the `stable` channel. After you have
+[checked the downloads](#check-what-you-downloaded):
+
+```sh
+export V=v2026.12.3-rc.6
 git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.6.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
 git switch --quiet -c stable                      # follow the signed release channel
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
-bash install.sh --dry-run                         # what it would do; changes nothing
-bash install.sh
-```
-
-The installer copies itself into `~/.local/share/prime-linux` and keeps the
-branch and the GitHub address, so later updates come from the signed `stable`
-channel and are checked against the release key before they are installed.
-You can delete `~/prime-linux-$V` afterwards. Sign out, choose **Prime** on the
-login screen and sign in.
-
-If you don't need a release candidate, install the newest final release from
-the `stable` branch instead and check its tag the same way:
-
-```sh
-git clone --quiet --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
-cd ~/prime-linux
-git describe --tags --exact-match                 # must print a v… tag
-export GNUPGHOME="$(mktemp -d)"
-gpg --quiet --import layer/system/release/release-keys.asc && gpg --fingerprint
-git verify-tag "$(git describe --tags --exact-match)"
-bash install.sh
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same
@@ -302,48 +319,58 @@ already on your computer. Anything else is refused and nothing changes.
 
 A release candidate such as rc.6 is not on the `stable` channel. To move a
 computer on v2026.12.2 or v2026.12.3-rc.5 to it, let the installed updater
-fetch it from the bundle, with the same signature check:
+fetch it from the bundle, with the same signature check. The commands work in
+fish and in bash. Don't stop before the last one:
 
 ```sh
-V=v2026.12.3-rc.6
-P=~/.local/share/prime-linux
-BUNDLE=~/Downloads/prime-desktop-2026.12.3-rc.6.bundle
+export V=v2026.12.3-rc.6
+export P="$HOME/.local/share/prime-linux"
+export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.6.bundle"
 git -C "$P" bundle verify "$BUNDLE"
-S="$(mktemp -d)/prime-source.git"
+export S="$(mktemp -d)/prime-source.git"
 git clone --bare --quiet "$BUNDLE" "$S"
 git -C "$S" branch -f "$(git -C "$P" symbolic-ref --short HEAD)" "$V^{commit}"
-OLD="$(git -C "$P" remote get-url origin)"
+export OLD="$(git -C "$P" remote get-url origin)"
 git -C "$P" remote set-url origin "$S"
 prime-update --prime          # checks the signed tag with your installed key, then updates Prime
 git -C "$P" remote set-url origin "$OLD"
+prime-update                  # the system, and the packages the new version needs
 ```
 
-The update prints only **updated**: an unsigned or wrongly signed version would
-have stopped with "Prime couldn't verify this release". To see the check
-yourself first, run
-`PRIME_RELEASE_KEYS="$P/layer/system/release/release-keys.asc" "$P/layer/bin/prime-release-verify" "$S" "$V^{commit}" "$V"`
-before `prime-update`; it must print `verified:`.
+The two updates do different things:
 
-With the smaller `prime-desktop-VERSION-from-TAG.bundle` (it holds only the
-history since that tag), `git clone --bare` of the bundle fails because the
-older history isn't in it. Make the source from your installed copy instead,
-then add the bundle:
+1. `prime-update --prime` updates only Prime itself, runs its one-time upgrade
+   steps and refreshes the desktop. It prints only **updated**: an unsigned or
+   wrongly signed version would have stopped with "Prime couldn't verify this
+   release". It installs no packages, so a part that needs a new one can't work
+   yet.
+2. `prime-update` (the same as **Update everything**) then says Prime is
+   **already up to date**, updates the system and installs the packages the new
+   version adds. rc.6 adds `inotify-tools`, which the snapshot list in the GRUB
+   boot menu needs. If this step is interrupted, run it again.
+
+Restart the computer afterwards. On a computer that starts with GRUB, the
+snapshot list service may have failed before its package arrived, and it starts
+again only then.
+
+Your settings, add-ons and update policy stay as they are. Packages that Prime
+no longer needs stay installed.
+
+To see the signature check yourself first, run
+`PRIME_RELEASE_KEYS="$P/layer/system/release/release-keys.asc" "$P/layer/bin/prime-release-verify" "$S" "$V^{commit}" "$V"`
+before `prime-update --prime`; it must print `verified:`.
+
+A smaller `prime-desktop-VERSION-from-TAG.bundle` holds only the history since
+that tag. It works only on a computer that already has TAG; on any other,
+`bundle verify` says it lacks commits, and you need the full bundle. Set
+`BUNDLE` to its name. `git clone --bare` of it fails because the older history
+isn't in it, so replace that one line with these two, which start from your
+installed copy:
 
 ```sh
 git clone --bare --quiet "$P" "$S"
 git -C "$S" fetch --quiet "$BUNDLE" 'refs/tags/*:refs/tags/*'
 ```
-
-and continue with the `git -C "$S" branch -f …` line above.
-
-`prime-update --prime` updates only Prime itself, not the system packages.
-A release that adds packages (rc.6 adds `inotify-tools`) gets them at the next
-**Update everything** (`prime-update` without `--prime`); run it once after
-the upgrade.
-It runs the one-time upgrade steps and refreshes the desktop. Your settings,
-add-ons, update policy and packages stay as they are. After the address is put
-back, `prime-update` reports **already up to date** until a newer release
-reaches your channel.
 
 Before any upgrade, check that a recent system snapshot exists (Settings →
 Updates → System snapshots). Don't go back to an older Prime version after an

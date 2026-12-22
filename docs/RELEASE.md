@@ -16,15 +16,18 @@ A tag is `v2026.10.0`, signed, with the changelog section as its message.
 
 | Channel | Branch | Who | How it moves |
 |---|---|---|---|
-| **stable** | `stable` | everyone (default once public) | fast-forwarded to a release tag, never to anything untagged |
+| **stable** | `stable` | everyone (the default) | fast-forwarded to a release tag, never to anything untagged |
 | **stable-managed** | `stable-managed` | enrolled devices | signed with the managed channel key |
 | **edge** | `main` | testers, the team | every merged PR |
 | **dev** | any feature branch | developers | anything |
 
-`boot.sh` installs `PRIME_REF` (default `stable`). Switching channel on an installed machine:
-`git -C ~/.local/share/prime-linux switch stable` — `prime-update` follows the
-checked-out branch. (A `prime-channel` menu row is a small follow-up for the
-Updates owner.)
+`install.sh` and `boot.sh` install signed releases only. `boot.sh` gets `stable`
+unless `PRIME_REF` names another branch; for `main` or a feature branch both
+need `PRIME_ALLOW_DEVELOPMENT=1`. A release tag checked out by itself lands on
+`stable`. `prime-update` follows the checked-out branch. To move an installed
+computer from `main` to `stable`, install a stable release that is newer than
+its copy over it ([Install](INSTALL.md#install-the-release)). Don't use `git switch
+stable` for this: when `stable` is older, it takes Prime back in time.
 
 ### Staged rollout, once `stable` has real users
 
@@ -238,20 +241,20 @@ are listed in `~/.config/prime/migrations`. A new install marks all of them done
 Test it the way gate 4 says. Files in `layer/default/` don't need migrations —
 they're replaced on update.
 
-## The private-repo period
+## Installing a development build
 
-Until the repository is public, `curl …/boot.sh` can't fetch anything. Testers use
+Testers can install the unsigned code in `main`:
 
 ```bash
-gh repo clone sean-morrissey/prime-linux /tmp/prime && bash /tmp/prime/install.sh
+git clone https://github.com/sean-morrissey/prime-linux.git /tmp/prime
+PRIME_ALLOW_DEVELOPMENT=1 bash /tmp/prime/install.sh
 ```
 
-`install.sh` copies itself into `~/.local/share/prime-linux` with `origin` set
-to the GitHub URL, so `prime-update` works for anyone whose git can read the repo
-(gh's credential helper). Public distribution also needs an authenticated launcher and the signed
-stable release described above. A short URL
-(e.g. a domain that redirects to the raw `boot.sh`) can come later; it must
-redirect to the tagged `stable` copy, never serve its own copy.
+`install.sh` copies itself into `~/.local/share/prime-linux` with `origin` set to
+the GitHub address, so `prime-update` follows `main` there, unsigned. This is not
+the way in for users: they get [Install](INSTALL.md#install-the-release). Never
+publish a line that pipes `boot.sh` from the internet into a shell: the script
+itself is not signed.
 
 ## Signing
 
@@ -271,8 +274,11 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   isn't signed by Prime's release key").
 - **Where trust starts.** At install time (trust on first use): the key file a
   computer is installed with decides every later update, and a new key can only
-  arrive inside an update the old key signed. Publish the key's fingerprint in
-  the README and the release notes so a careful installer can compare.
+  arrive inside an update the old key signed. The install commands in the README,
+  `docs/INSTALL.md` and the user guide compare the tag's signature with the
+  published fingerprint before `install.sh` runs. `install.sh` then checks the
+  tag again: with the key already on the computer when Prime is installed there
+  on a signed channel, otherwise with the key in the download itself.
 - **Other channels.** `main`, `edge` and feature branches are for testers and
   follow the branch unsigned (`PRIME_REQUIRE_SIGNED=1` checks them too).
 - **Missing trust file.** Stable and explicitly signed updates stop if the

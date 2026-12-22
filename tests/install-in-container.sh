@@ -41,7 +41,8 @@ docker exec "$NAME" bash -c 'rm -rf /home/alex/src-worktree/.git && cp -a /home/
 
 # GSETTINGS_BACKEND=keyfile: no D-Bus session in a container, but the theme
 # settings must persist between commands for the uninstall check to mean anything
-AS_ALEX=(docker exec -u alex -e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e GSETTINGS_BACKEND=keyfile "$NAME")
+AS_ALEX=(docker exec -u alex -e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e GSETTINGS_BACKEND=keyfile
+         -e PRIME_ALLOW_DEVELOPMENT=1 "$NAME")    # the tree under test is unsigned
 
 # a stranger's account is never empty: an old terminal config and an autostart entry
 # Prime replaces must be backed up and restored
@@ -64,7 +65,7 @@ echo "== a second account on the same computer"
 docker exec "$NAME" bash -c 'useradd -m sam && echo "sam ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/sam &&
     install -d -m 700 -o sam -g sam /run/user/$(id -u sam) && cp -a /home/alex/src /home/sam/src && chown -R sam: /home/sam/src'
 SAM_UID="$(docker exec "$NAME" id -u sam)"
-AS_SAM=(docker exec -u sam -e HOME=/home/sam -e XDG_RUNTIME_DIR="/run/user/$SAM_UID" -e GSETTINGS_BACKEND=keyfile "$NAME")
+AS_SAM=(docker exec -u sam -e HOME=/home/sam -e XDG_RUNTIME_DIR="/run/user/$SAM_UID" -e GSETTINGS_BACKEND=keyfile -e PRIME_ALLOW_DEVELOPMENT=1 "$NAME")
 docker cp "$REPO/tests/check-second-account.sh" "$NAME":/tmp/check-second-account.sh
 docker exec "$NAME" bash /tmp/check-second-account.sh before >/dev/null
 "${AS_SAM[@]}" bash /home/sam/src/install.sh --yes > /tmp/prime-sam-install.log 2>&1 || { tail -30 /tmp/prime-sam-install.log; rc=$((rc + 1)); }

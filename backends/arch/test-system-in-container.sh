@@ -24,7 +24,7 @@ docker exec "$NAME" bash -c 'rm -rf /home/alex/src-worktree/.git && cp -a /home/
 run() { docker exec -u alex -e HOME=/home/alex -e XDG_RUNTIME_DIR=/run/user/1000 -e FULL="${FULL:-0}" "$NAME" "$@"; }
 
 echo "== install (desktop layer)"
-run bash /home/alex/src/install.sh --no-packages >/dev/null
+run env PRIME_ALLOW_DEVELOPMENT=1 bash /home/alex/src/install.sh --no-packages >/dev/null
 echo "== install (system pieces — what install.sh's integration step will run)"
 run bash -c 'sudo bash ~/.local/share/prime-linux/layer/system/install-system.sh install --user alex'
 echo "== checks"

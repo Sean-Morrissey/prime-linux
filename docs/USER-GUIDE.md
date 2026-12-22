@@ -37,34 +37,51 @@ install CachyOS first, the normal way.
 
 ## 2. Add Prime Linux
 
-**Private preview.** These instructions apply to the test archive. The previous
-public release cannot run graphical setup. Only open an installer whose origin
-and authenticity have been confirmed by the release team.
-
 1. Save your work and connect to the internet and power.
-2. In Files, right-click the **Prime Setup** archive and choose **Extract**.
-   Open the extracted folder. Keep the installer and the `layer` folder together.
-3. Open **Install Prime Linux**. Select **Install** and wait while it checks
-   the release. Enter your computer password in the Prime window.
-4. Leave the setup window open while it installs packages and registers the
-   new desktop. When you see **Prime Linux is installed**, follow the sign-out
-   or restart instructions.
+2. Open a terminal: on KDE Plasma, press the Windows key, type `konsole` and
+   press Enter.
+3. Copy this line, paste it with **Ctrl+Shift+V** and press Enter. It makes sure
+   the download tool is there. Type your password when it asks (nothing shows
+   while you type):
+
+   ```sh
+   sudo pacman -Syu --needed git
+   ```
+
+4. Copy this whole box the same way. It downloads the newest signed release and
+   starts the installer only if the release is really Prime's:
+
+   ```sh
+   git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
+   cd ~/prime-linux
+   export K="$(mktemp -d)"
+   GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+   GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+   ```
+
+5. You should see a line with `VALIDSIG`, then the installer. If there is no such
+   line, nothing was installed. Don't go on with that copy; try again later.
+6. Leave the window open while it installs packages. When you see **Prime Linux
+   is installed**, follow the sign-out or restart instructions.
 
 Prime looks at your computer while it installs. If there is no web browser yet,
 it adds Firefox. At the end it lists the packs **suggested for this computer**
 (Gaming, for a computer with a graphics card for games) and why. It switches
 none of them on: Welcome offers them at your first login.
 
-If you cancel the password prompt, select **Try again** when ready. For an
-interrupted install, reopen the same setup folder. **Open logs** shows the
-installation record. If setup cannot verify a release, wait for a trusted
-replacement. If Prime is already installed, open **Settings → Updates**.
+If the install is interrupted, run `bash ~/prime-linux/install.sh`: it carries on
+from where it stopped. If Prime is already installed, open **Settings →
+Updates** instead.
+
+A setup window that does all this without a terminal (**Install Prime Linux**)
+is in private preview. It isn't one of the release downloads yet, so only open
+one that the release team gave you.
 
 For a customized Hyprland desktop, read the [migration guide](MIGRATING.md)
 before installing. Keep a separate copy of important files.
 
-To install from a terminal instead, or to check the release signature first,
-follow [Install](INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
+For what the installer changes, or to install a release candidate, see
+[Install](INSTALL.md#the-complete-prime-desktop-cachyos-and-arch).
 
 ## 3. First login
 

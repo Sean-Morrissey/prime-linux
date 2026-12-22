@@ -29,7 +29,7 @@ tar -C "$REPO_DIR" --exclude tests/e2e/results --exclude tests/vm/vm-results -cf
   | "${SSH[@]}" 'rm -rf ~/prime-linux && mkdir -p ~/prime-linux && tar -C ~/prime-linux -xf -' >>"$LOG" 2>&1
 
 say "running install.sh --yes inside the VM (this is the long step)"
-"${SSH[@]}" 'cd ~/prime-linux && bash install.sh --yes' >>"$LOG" 2>&1
+"${SSH[@]}" 'cd ~/prime-linux && PRIME_ALLOW_DEVELOPMENT=1 bash install.sh --yes' >>"$LOG" 2>&1
 say "install finished, exit $?"
 
 say "verifying the layer landed"

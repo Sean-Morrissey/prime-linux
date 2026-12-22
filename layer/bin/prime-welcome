@@ -777,8 +777,8 @@ def gui(screenshots=None):
                 grp.set_description("Applies once an assistant is set up. Prime couldn't read what's set now, "
                                     "so it stays as it is unless you pick one. " + ALWAYS_ASK)
             return "autonomy", self.page("When you ask Prime to change something",
-                                         "How much may it do without checking with you? Every change can be undone, "
-                                         "and Prime keeps a list of everything it did.", grp)
+                                         "How much may it do without checking with you? Most settings changes can be undone; "
+                                         "updates and installs can't. Prime keeps a list of everything it did.", grp)
 
         # ── 7 done
         def p_done(self):

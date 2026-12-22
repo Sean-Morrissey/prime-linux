@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tools/make-release.sh — cut a Prime Linux release: check the gate, sign the tag,
+# tools/make-release.sh — for Sean, in person; AI agents never run it (docs/RELEASE.md
+# → "Who signs"). Cut a Prime Linux release: check the gate, sign the tag,
 # move the stable channel, and (once) switch everyone's install line to stable.
 #
 #   tools/make-release.sh v2026.10.0              the real thing (asks before pushing)
@@ -15,7 +16,7 @@
 #      and the real-boot VM evidence
 #   3. the first time only: points boot.sh and the install lines in the docs at the
 #      stable channel, as its own commit
-#   4. signs an annotated tag with the CHANGELOG section as its message
+#   4. has the maintainer sign the tag in person, through tools/release-sign.sh
 #   5. fast-forwards stable to that tag and verifies it the way a user's computer will
 #   6. pushes main, stable and the tag — after showing you exactly what goes
 set -uo pipefail
@@ -121,8 +122,9 @@ fi
 # ── 4. sign the tag ──────────────────────────────────────────────────────────
 say "signing $VERSION"
 if [ "$DRY" = 0 ]; then
-    if ! git -c gpg.format=openpgp tag -s -u "$FPR" -F "$NOTES" "$VERSION"; then
-        printf '        gpg could not sign. If it said "No pinentry", the passphrase program
+    # the one signing path: it asks the person at the terminal, then for the passphrase
+    if ! tools/release-sign.sh "$VERSION"; then
+        printf '        If gpg said "No pinentry", the passphrase program
         this desktop picks is not working; name one that does, then try again:
             echo "pinentry-program /usr/bin/pinentry-curses" >> ~/.gnupg/gpg-agent.conf
             gpgconf --kill gpg-agent\n' >&2
@@ -131,7 +133,7 @@ if [ "$DRY" = 0 ]; then
     git tag -v "$VERSION" >/dev/null 2>&1 || die "the tag didn't verify straight after signing"
     ok "annotated, signed by $FPR, message = the changelog section"
 else
-    printf '  would run: git tag -s -u %s -F <changelog section> %s\n' "$FPR" "$VERSION"
+    printf '  would run: tools/release-sign.sh %s   (you type a confirmation and the passphrase)\n' "$VERSION"
 fi
 
 # ── 5. move stable, then check it the way a user's computer will ─────────────

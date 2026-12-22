@@ -298,7 +298,9 @@ def show_plan(rows):
     say("Dependencies:")
     for d, here, how, _ in rows:
         state = "installed" if here else ("missing (optional)" if d["optional"] else "MISSING (required)")
-        say(f"  {d['app']}: {state}" + (f" — {d['why']}" if d["why"] else ""))
+        for line in kit._wrapped("  ", f"{d['app']}: {state}" + (f" — {kit.marked(d['why'])}" if d["why"] else ""),
+                                 kit.screen_width()):
+            say(line)
         if not here:
             say(f"      {how}")
     if not missing:
@@ -367,7 +369,8 @@ def cmd_run(args, core):
         warn(f"({manifest['title']}: {tier_line(tier_of(folder, manifest))} — "
              f"see prime-core addon info {name})")
     status = 0
-    for command in kit.commands(manifest, args.action, args.files, core["desktop_command"]):
+    for command in kit.commands(manifest, args.action, args.files, core["desktop_command"],
+                                strict=_downloaded(folder)):
         status = core["execute"](command, args.preview)
         if status:
             break
@@ -574,7 +577,10 @@ def cmd_info(args, core):
     say(f"  Status: {'on' if info['enabled'] else 'off'} · {info['source']} · {folder}")
     if info["hardware"]:
         fits = {True: "yes", False: "no", None: "can't tell here"}[info["suggested_here"]]
-        say(f"  Suggested for this computer: {fits} ({info['hardware']['why'] or info['hardware']['suggest_when']})")
+        for line in kit._wrapped("  ", f"Suggested for this computer: {fits} "
+                                 f"({kit.marked(info['hardware']['why'] or info['hardware']['suggest_when'])})",
+                                 kit.screen_width()):
+            say(line)
     for line in info["summary"][2:]:
         say(f"  {line}")
     if manifest["settings"]:
@@ -638,7 +644,7 @@ def cmd_config(args, core):
         for key, s in specs.items():
             mark = "" if key in saved else "  (default)"
             say(f"{key} = {kit.marked(kit._render(values[key]))}{mark}  — {kit.quoted(s['label'])}"
-                + (f"; one of {', '.join(s['choices'])}" if s["type"] == "choice" else ""))
+                + (f"; one of {', '.join(kit.quoted(c) for c in s['choices'])}" if s["type"] == "choice" else ""))
         say(f"Saved in {path}")
         return 0
     if args.key not in specs:

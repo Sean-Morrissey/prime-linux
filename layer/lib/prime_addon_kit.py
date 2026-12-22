@@ -36,7 +36,9 @@ COLLECTION = frozenset({"ai", "coding", "creator", "gaming", "student"})
 # tests/check-addon-kit.py derives them from layer/default/menu.json so they can't drift.
 MENU_SECTIONS = frozenset({"apps", "settings", "toggles", "tools", "style", "update", "power", "about",
                            "set", "tog", "tool", "upd"})
-RESERVED = COLLECTION | MENU_SECTIONS | {"core", "prime", "addon", "addons"}
+# The official add-ons' row-id prefixes (code.editor, …), derived the same way.
+PACK_ROWS = frozenset({"code", "create", "game", "study"})
+RESERVED = COLLECTION | MENU_SECTIONS | PACK_ROWS | {"core", "prime", "addon", "addons"}
 MENU_ICON = re.compile(r"[A-Za-z0-9._-]{1,60}", re.ASCII)
 MANIFEST = "portable.json"
 MARKER = ".prime-install.json"   # written by Core inside an add-on it installed
@@ -638,6 +640,11 @@ def conf_text(manifest):
     lines = [f"TITLE={q(manifest['title'])}", f"DESCRIPTION={q(manifest['description'] or 'Prime add-on')}"]
     if manifest.get("kind") == "pack":
         lines.insert(0, "KIND=pack")
+    hint = manifest.get("hardware") or {}
+    if hint.get("suggest_when"):
+        lines.append(f"SUGGEST_WHEN={q(hint['suggest_when'])}")
+        if hint.get("why"):
+            lines.append(f"SUGGEST_WHY={q(hint['why'])}")
     return "\n".join(lines) + "\n"
 
 
@@ -699,7 +706,8 @@ PROTECTED = (".config/autostart", "/etc/xdg/autostart", ".bashrc", ".bash_profil
              ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout",
              ".config/fish", ".xprofile", ".xinitrc", ".xsession", ".pam_environment",
              ".config/environment.d", ".local/bin", ".config/systemd", ".local/share/applications",
-             ".config/prime")
+             ".config/prime", ".ssh", ".gnupg", ".config/hypr", ".local/share/systemd",
+             ".config/plasma-workspace")
 
 
 def show(args):
@@ -1345,19 +1353,23 @@ def runnable(manifest, key):
     return available(manifest["actions"][key])
 
 
-def commands(manifest, key, files, desktop_command):
-    """The argument lists the action runs, in order. No shell is involved."""
+def commands(manifest, key, files, desktop_command, strict=True):
+    """The argument lists the action runs, in order. No shell is involved.
+
+    strict (an add-on installed from an archive): only the targets of file actions
+    take files. Otherwise launch, exec and first take files, as before, so the
+    add-ons people make for themselves keep working."""
     action = manifest["actions"][key]
     verb, *rest = action
     files = [os.path.abspath(f) for f in files]
-    if files and (verb not in ("launch", "exec", "first") or key not in file_keys(manifest)):
+    if files and (verb not in ("launch", "exec", "first") or (strict and key not in file_keys(manifest))):
         raise ValueError(f"The {key} action doesn't take files.")
     if verb == "steps":
         return [c for ref in rest for c in commands(manifest, ref, [], desktop_command)]
     if verb == "first":
         for ref in rest:
             if available(manifest["actions"][ref]):
-                return commands(manifest, ref, files, desktop_command)
+                return commands(manifest, ref, files, desktop_command, strict)
         needs = [manifest["actions"][r][1] for r in rest]
         raise ValueError(f"Install one of {', '.join(needs)} to use {key}.")
     if verb == "open":

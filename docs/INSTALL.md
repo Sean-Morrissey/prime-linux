@@ -344,8 +344,9 @@ The two updates do different things:
    wrongly signed version would have stopped with "Prime couldn't verify this
    release". It installs no packages, so a part that needs a new one can't work
    yet.
-2. `prime-update` (the same as **Update everything**) then says Prime is
-   **already up to date**, updates the system and installs the packages the new
+2. `prime-update` (the same as **Update everything**) then finds no newer Prime
+   to install (rc.6 says **already up to date**; later versions say this
+   computer is **ahead of its update channel**), updates the system and installs the packages the new
    version adds. rc.6 adds `inotify-tools`, which the snapshot list in the GRUB
    boot menu needs. If this step is interrupted, run it again.
 

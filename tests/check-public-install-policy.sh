@@ -139,7 +139,7 @@ git -C "$UP" bundle create -q "$file" "$V"
 upgrade_run "$upgrade"
 ck "stable to the candidate, then its packages, from GitHub again" "$done_ok"
 prime-update --prime > "$T/out" 2>&1 </dev/null
-ck "afterwards the older stable channel changes nothing" "grep -q 'already up to date' $T/out && $done_ok"
+ck "afterwards the older stable channel changes nothing" "grep -q 'ahead of its update channel' $T/out && $done_ok"
 if command -v fish >/dev/null; then
     upgrade_run "$upgrade" fish
     ck "the same in fish, CachyOS's terminal shell"     "$done_ok"

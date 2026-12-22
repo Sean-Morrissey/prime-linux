@@ -4,9 +4,16 @@ import io
 import os
 from pathlib import Path
 import runpy
+import shutil
 import sys
 import tempfile
 from unittest.mock import patch
+
+# No display (the release gate's sandbox): run again inside a throwaway Xvfb.
+if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    if shutil.which("xvfb-run"):
+        os.execvp("xvfb-run", ["xvfb-run", "-a", sys.executable, *sys.argv])
+    sys.exit("needs a display or xvfb-run")
 
 import gi
 gi.require_version("Gtk", "3.0")

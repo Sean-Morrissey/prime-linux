@@ -1,4 +1,8 @@
-"""Run the installer against disposable signed releases from check-release-signing.sh."""
+"""Run the installer against disposable signed releases from check-release-signing.sh.
+
+A helper, not a suite: tests/check-release-signing.sh (in the release gate) builds
+the signed releases and calls it as  check-graphical-install.py DIR trusted|refused.
+"""
 from pathlib import Path
 import os
 import runpy
@@ -6,6 +10,8 @@ import shutil
 import sys
 import tempfile
 
+if len(sys.argv) != 3 or sys.argv[2] not in ("trusted", "refused"):
+    sys.exit("a helper for tests/check-release-signing.sh, which runs it as: check-graphical-install.py DIR trusted|refused")
 root = Path(sys.argv[1])
 source = Path(__file__).resolve().parents[1]
 kit = root / "Prime Setup"

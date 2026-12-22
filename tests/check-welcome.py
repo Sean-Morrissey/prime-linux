@@ -1,9 +1,17 @@
 """Exercise real Welcome navigation under Xvfb without applying desktop changes."""
 import os
 import runpy
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
+
+# No display (the release gate's sandbox): run again inside a throwaway Xvfb.
+if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    if shutil.which("xvfb-run"):
+        os.execvp("xvfb-run", ["xvfb-run", "-a", sys.executable, *sys.argv])
+    sys.exit("needs a display or xvfb-run")
 
 import gi
 gi.require_version("Adw", "1")

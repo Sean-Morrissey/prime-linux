@@ -73,7 +73,7 @@ if [ "$legacy" = 1 ]; then
 backup=(.config-backups/desktop/*_before-desktop-upgrade.tar.gz)
 test "${#backup[@]}" = 1 && test -s "${backup[0]}" || exit 1
 tar -xOf "${backup[0]}" .config/prime/settings.json | jq -e '.settings.window_layout == null'
-tar -xOf "${backup[0]}" .cache/nwg-dock-pinned | grep -qx nemo
+grep -qx nemo < <(tar -xOf "${backup[0]}" .cache/nwg-dock-pinned)
 echo "PASS  pre-migration backup includes the original settings and pins"
 update
 test "$(find .config-backups/desktop -name '*before-desktop-upgrade*' | wc -l)" = 1

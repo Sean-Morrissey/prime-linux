@@ -130,7 +130,7 @@ echo '  PASS  failed sources cannot claim an empty list'
 echo '  PASS  fast path still shows a failed recount'
 stub "$T/bin/timeout" 'shift; exec "$@"'
 stub "$T/bin/paru" 'exit 0'
-"$L/bin/prime-updates-count" --list | grep -q '^@summary Everything is up to date'
+grep -q '^@summary Everything is up to date' < <("$L/bin/prime-updates-count" --list)
 test ! -e "$cache.stale"
 echo '  PASS  checkupdates exit 2 is a valid empty check'
 stub "$L/bin/prime-titlebars" 'exit 1'

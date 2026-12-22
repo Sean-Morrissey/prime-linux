@@ -122,7 +122,7 @@ check "second run the same night does nothing (once a day)" 1 "$(installed)"
 
 echo '{"root":[{"number":42,"type":"single","description":"Prime: before update 2026-12-16 10:30"}]}' > "$FAKE/saved.json"
 echo kernel > "$W/modules/7.0-cachyos/vmlinuz"
-cp -r "$W/modules" "$W/state/test-saved-modules"
+cp -R "$W/modules" "$W/state/test-saved-modules"
 eng verify-recovery 42
 check "unchanged startup files allow review" 0 "$rc"
 has "verified snapshot time" "2026-12-16 10:30" "$W/out"

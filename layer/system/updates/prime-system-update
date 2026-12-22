@@ -286,7 +286,8 @@ bootloader() {
   if [ $firm = uefi ] && [ -n "$(ls -A "$BL_ROOT/sys/firmware/efi/efivars" 2>/dev/null)" ]; then
     firm=vars; sdboot=0                      # readable, and systemd-boot didn't sign this boot
     cur="$(efivar "BootCurrent-$G" | od -An -tx1 -N2 | tr -d ' \n')"
-    if [[ "$cur" =~ ^[0-9a-f]{4}$ ]]; then
+    cur="${cur^^}"                           # efivarfs names are case-sensitive: Boot000A, not Boot000a
+    if [[ "$cur" =~ ^[0-9A-F]{4}$ ]]; then
       entry="$(efivar "Boot${cur:2:2}${cur:0:2}-$G" | tr -d '\0' | tr -c '[:print:]' ' ')"
       loader_named "$entry" && return 0
     fi

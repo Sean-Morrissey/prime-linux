@@ -1,6 +1,8 @@
-# Prime Core preview
+# Prime Core
 
 Use Prime tools on your existing Linux desktop. Core translates common requests into commands for the tools your desktop and distribution already provide. It runs on demand and needs Python 3.10 or newer.
+
+[Install](INSTALL.md) explains how to download and check the release archives, and [Known limitations](KNOWN-LIMITATIONS.md) what hasn't been tested yet.
 
 ## Try Core
 
@@ -46,17 +48,17 @@ Other non-zero codes come from the package manager itself.
 
 ## Add the main collection
 
-The official add-ons (Gaming, Coding, Creator, Student and Ask Prime) come in their own archive, `prime-addons-VERSION-REVISION.tar.gz`, built from the same revision as the Core archive. Let Core check and install it:
+The official add-ons (Gaming, Coding, Creator, Student and Ask Prime) come in their own archive, `prime-addons-VERSION.tar.gz`, built from the same revision as the Core archive. [Add-ons](ADDONS.md) describes each one. Let Core check and install it:
 
 ```sh
-./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-….tar.gz
+./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.6.tar.gz
 ./layer/bin/prime-core addon status
 ./layer/bin/prime-core addon info gaming
 ./layer/bin/prime-core run coding files
 ./layer/bin/prime-core run creator blender --preview
 ```
 
-Core verifies the archive against the `SHA256SUMS-…` file beside it (or the checksum you pass with `--sha256`; without either it refuses), accepts only the official add-ons, their shared `_lib` shell helpers and `docs/PACKS.md` in it, shows the collection's version and add-ons, says that it contains code, and asks before installing. If it can't put the new add-ons in place, the previous ones are restored. Installing enables nothing. Installing a newer collection keeps the previous one in `layer/.addons-previous`. Extracting the archive by hand in the same parent folder still works.
+Core verifies the archive against the release's `SHA256SUMS` file beside it (or the checksum you pass with `--sha256`; without either it refuses), accepts only the official add-ons, their shared `_lib` shell helpers and `docs/PACKS.md` in it, shows the collection's version and add-ons, says that it contains code, and asks before installing. If it can't put the new add-ons in place, the previous ones are restored. Installing enables nothing. Installing a newer collection keeps the previous one in `layer/.addons-previous`. Extracting the archive by hand in the same parent folder still works.
 
 `info` shows what each add-on does, its dependencies and whether they are installed, whether it is suggested for this computer (Gaming is, with a graphics card of its own), and its settings. `prime-core addon enable gaming` adds its actions to the app menu and shows how to install the apps it uses. Ask Prime and Tutor open desktop entries that Prime Desktop installs. Full desktop packs, with GPU-specific packages, setup, shortcuts and bar items, use Settings → Apps → Packs and add-ons on Prime Desktop. Each pack is optional.
 
@@ -96,7 +98,7 @@ On a Prime Desktop build that includes Core, `prime-addon create` and `prime-add
 
 ## Remove Core
 
-To remove one add-on, run `prime-core addon remove NAME`; its settings stay unless you add `--purge`.
+To remove one add-on, run `prime-core addon remove NAME`; its settings stay unless you add `--purge`. [Recovery](RECOVERY.md) covers removing a misbehaving add-on and the complete desktop.
 
 The Core archive contains `LICENSE`, `docs/CORE.md`, `docs/COMPATIBILITY.md`, `docs/ADDON-DEVELOPMENT.md`, `docs/schemas/`, `examples/addons/`, `layer/bin/prime-core` and the `layer/lib/prime_*` files; the add-ons archive adds `docs/PACKS.md` and `layer/addons/`, and installing a newer collection keeps the previous one in `layer/.addons-previous/`. Both lists live in `layer/lib/prime_core_files.py`, which the build and `remove-core` share. Outside its folder Core writes only what you ask for: personal add-ons and their settings in `~/.config/prime/addons.d/`, their data in `~/.local/share/prime/`, the menu entries and file actions of add-ons you enable (with a record in `~/.local/state/prime/addon-integrations/`), and apps, which belong to your package manager or Flatpak.
 

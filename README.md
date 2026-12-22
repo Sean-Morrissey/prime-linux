@@ -162,10 +162,12 @@ is the process, and it is on record in this repository.
   are also installed and upgraded in real-boot virtual machines, and on
   physical computers before wider rollout. The record for v2026.12.2 is the
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
-- **Signed releases.** The maintainer signs each release tag with the Prime
+- **Signed releases.** Each release tag is signed with the Prime
   release key, fingerprint `9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
   Installed computers check that signature before they accept an update.
-  Signing is done by the maintainer, never by an agent.
+  v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's
+  instruction. From now on only the maintainer authorises and runs signing;
+  agents prepare and verify ([who signs](docs/RELEASE.md#who-signs)).
 
 What this doesn't claim: the code is not hand-written, and an audit by a model
 is not a professional security review. If you find a problem, see

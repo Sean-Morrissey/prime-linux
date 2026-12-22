@@ -137,6 +137,8 @@ jobs:
         run: bash tests/check-no-rewind.sh
       - name: Updates on stable must be signed releases
         run: bash tests/check-release-signing.sh
+      - name: Only a person signs releases (and the key recovery steps work)
+        run: bash tests/check-signing-governance.sh
       - name: Graphical setup and password cancellation
         run: GSETTINGS_BACKEND=memory timeout 20 xvfb-run -a python3 tests/check-setup-window.py
       - name: hardware.conf picks the GPU that runs the desktop

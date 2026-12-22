@@ -121,7 +121,7 @@ The complete desktop has two kinds of update with separate recovery paths:
 | What changes | How it updates | How to go back |
 | --- | --- | --- |
 | Prime itself (`~/.local/share/prime-linux`) | `prime-update` fetches the channel and checks it with `prime-release-verify`: on `stable` the new commit must carry a `v*` tag signed by a key in the `release-keys.asc` already on this computer, checked in a throwaway keyring. Then a fast-forward and the pending migrations | Forward only: a newer signed release. Desktop settings have their own backups |
-| System packages | `prime-system-update` (root-owned, in `/usr/local/lib/prime-linux`): snapshot first, check, download everything, then install under an inhibitor so shutdown and sleep wait, then health checks | The pre-update Snapper snapshot, from the boot menu (Limine, GRUB) or from the desktop (systemd-boot and others) |
+| System packages | `prime-system-update` (root-owned, in `/usr/local/lib/prime-linux`): snapshot first, check, download everything, then install under an inhibitor so shutdown and sleep wait, then health checks | Only on Btrfs with Snapper: the pre-update snapshot, from the boot menu (Limine, GRUB) or from the desktop when the kernels and boot files still match. Never automatic; see [Recovery](RECOVERY.md#undo-a-system-update) |
 | Desktop settings | A pacman hook saves a copy before each package update (newest 20 kept) | Settings → About & Help → Restore desktop settings |
 | Your files | Not changed by updates | File History snapshots of your home folder on Btrfs, and backups to a drive |
 

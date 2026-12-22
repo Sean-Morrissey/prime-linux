@@ -17,4 +17,8 @@ channel is installed only when its `v*` tag is signed by a key in THAT copy
 (`layer/bin/prime-release-verify`) — so a new key can only arrive inside an
 update an existing key signed. GnuPG does the checking; it is already on every
 Arch/CachyOS machine (pacman uses it), so nothing extra is installed.
-See docs/RELEASE.md → Signing.
+
+Who signs: v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's
+instruction. From now on only the maintainer authorises and runs signing; agents
+prepare and verify, and never touch the private key. Changing, losing or
+replacing the key: docs/RELEASE.md → Signing.

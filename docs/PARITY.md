@@ -112,7 +112,7 @@ The ones still missing are listed at the bottom with an owner.
 | Capability | Omarchy | Prime | Status |
 |---|---|---|---|
 | One command to update all | `omarchy-update` | `prime-update` (+ bar count, menu) | have |
-| Snapshot before update, boot-menu rollback | limine + snapper | same (CachyOS default) + desktop-settings backup on every pacman run | better |
+| Snapshot before update, boot-menu rollback | limine + snapper | same on Btrfs with Limine or GRUB, not on systemd-boot + desktop-settings backup on every pacman run | partly |
 | Migrations for existing installs | `omarchy-migrate`, state in `~/.local/state/omarchy/migrations` | `prime-migrate`, `layer/migrations/<unix-time>.sh`, state `~/.config/prime/migrations` | built |
 | Release channels | `channel-set` (stable/edge/dev) | git tags + branch per channel (docs/RELEASE.md) | built (docs) |
 | Health check / repair | `omarchy-debug`, `refresh-*` | `prime-doctor` (Super+H, quiet check at login) | have |

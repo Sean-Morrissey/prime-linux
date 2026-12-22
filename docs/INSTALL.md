@@ -209,7 +209,7 @@ instead: it covers installing CachyOS first.
   work, but a system update can't be undone with a snapshot.
 - A boot menu that can list snapshots, if you want to undo an update from the
   boot menu: Limine (the CachyOS default) or GRUB. On systemd-boot, undo works
-  from the running desktop instead. See [Recovery](RECOVERY.md#undo-a-system-update).
+  only from a desktop that still starts, and not after every update. See [Recovery](RECOVERY.md#undo-a-system-update).
 - Disk encryption is chosen when CachyOS is installed. Prime can't add it later.
 - For the Gaming pack, a graphics card of its own. For Ask Prime, a local
   model server that you run yourself.

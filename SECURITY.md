@@ -33,4 +33,6 @@ The public key is in [`layer/system/release/release-keys.asc`](layer/system/rele
 
     tools/release-sign.sh --verify v2026.12.2
 
+**Who signs.** v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's instruction. From now on only the maintainer authorises and runs signing. Agents prepare releases and check signatures. If the key is ever lost or stolen, the steps are in [Releasing Prime Linux](docs/RELEASE.md#if-the-key-is-lost-or-stolen), and a stolen key is announced as a security advisory on GitHub.
+
 GitHub may show these tags as "Unverified". The release key is not tied to a GitHub account, so GitHub can't match it. The check above is the one that counts.

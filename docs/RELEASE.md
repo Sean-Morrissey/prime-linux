@@ -21,8 +21,7 @@ A tag is `v2026.10.0`, signed, with the changelog section as its message.
 | **edge** | `main` | testers, the team | every merged PR |
 | **dev** | any feature branch | developers | anything |
 
-`boot.sh` installs `PRIME_REF` (default `main` until the first stable release,
-then `stable`). Switching channel on an installed machine:
+`boot.sh` installs `PRIME_REF` (default `stable`). Switching channel on an installed machine:
 `git -C ~/.local/share/prime-linux switch stable` — `prime-update` follows the
 checked-out branch. (A `prime-channel` menu row is a small follow-up for the
 Updates owner.)
@@ -150,19 +149,22 @@ and compares (compressed bytes and uncompressed tar, and a `package-core.sh` reb
 against `SHA256SUMS-uncompressed`), checks every archive's members, layout and personal details, and runs
 the packaged Core from its archive outside the checkout.
 
-### Signing the artifacts (owner)
+### Signing the artifacts (Sean, in person)
 
-In the release checkout, on the exact commit that passed the gate, with the
+An agent may prepare the commit, run the gate, build a trial set and check the
+result. Sean types the commands below himself ([Who signs](#who-signs)). In the
+release checkout, on the exact commit that passed the gate, with the
 identity checks from **Signing** below done first:
 
 ```bash
 git status --porcelain                     # must print nothing
-tools/release-sign.sh v2026.12.3-rc.6      # signs the tag on HEAD with the changelog section, then verifies it
+tools/release-sign.sh v2026.12.3-rc.6      # shows the commit, asks you to type a sentence and the passphrase, signs, verifies
 tools/release-sign.sh --verify v2026.12.3-rc.6
 out=$(mktemp -d)/v2026.12.3-rc.6
 tools/build-release.sh --from v2026.12.3-rc.5 2026.12.3-rc.6 "$out"   # after signing: the bundle carries the tag
 fpr=$(gpg --show-keys --with-colons layer/system/release/release-keys.asc | awk -F: '/^fpr:/ {print $10; exit}')
-gpg --local-user "$fpr" --armor --detach-sign --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
+gpg --pinentry-mode ask --local-user "$fpr" --armor --detach-sign --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
+gpgconf --reload gpg-agent                 # forget the passphrase again
 gpg --verify "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
 (cd "$out" && sha256sum -c SHA256SUMS)
 ```
@@ -180,8 +182,8 @@ over reviewed changes and migrations. Public stable and managed releases have
 separate histories and signing keys. Keep the existing public key on public
 stable. Never replace it with a key from a development checkout to pass a test.
 
-Run the release checks above on the candidate. The release owner can then sign
-the exact revision with `tools/release-sign.sh`. Before promoting the tag, run
+Run the release checks above on the candidate. Sean can then sign the exact
+revision with `tools/release-sign.sh`. Before promoting the tag, run
 the read-only delivery check from a trusted checkout. Set `TRUSTED_STABLE` to
 the full commit ID recorded from the previously authenticated public release.
 Check the remote branch is still at that revision. The script uses local refs.
@@ -277,15 +279,154 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   trusted key is missing, empty or unreadable. Restore it from a trusted release
   before trying again.
 
-Owner, once:
+### Who signs
+
+**Only Sean authorises a signature, and only Sean runs it**, in a terminal he
+opened himself, for one exact commit. AI agents and automation prepare the
+commit, run the gate, build, and verify signatures. They never run the signing
+commands, never see the passphrase, and never hold, export or replace the key.
+Being told to sign isn't an exception: the agent hands over the commands instead.
+
+That is the rule from now on. It wasn't always the practice: v2026.12.3-rc.6
+was signed by an AI agent, once, on Sean's one-off instruction. Its signature is
+valid, and it was made with the same release key.
+
+What enforces it:
+
+- `tools/release-sign.sh` is the only script here that signs or makes a key
+  (`tools/make-release.sh` goes through it). It refuses without a terminal, or when
+  a known AI agent or CI started it. It shows the commit and makes you type
+  `sign TAG COMMIT`. It has no way to take the passphrase from an argument,
+  variable or file, refuses a key with no passphrase, and makes GnuPG forget the
+  passphrase before and after, so each tag needs it typed again.
+- `tests/check-signing-governance.sh` checks all of that.
+
+What it can't do: a program running in your account can fake a terminal or call
+`gpg` directly. The passphrase is the real lock. Never give it to an agent, never
+put it in a file, and don't tick "save in password manager" in the passphrase
+window. Keeping the key only on a USB stick, off the computer where agents run,
+is safer still.
+
+### Back up the key
+
+Sean does this, once, and again after any key change. The export stays locked
+with the passphrase. Write it straight to a USB stick, never into a checkout.
+Change `USB` to your stick:
 
 ```bash
-tools/release-sign.sh --new-key          # ed25519 signing key (passphrase!) → release-keys.asc
-git add layer/system/release/release-keys.asc && git commit -m "release: Prime's release key" && git push
-gpg --export-secret-keys --armor > prime-release-secret.asc   # → offline backup, then delete this file
+bash                                       # the lines below are for bash
+USB=/run/media/$USER/KEYS
+FPR=$(gpg --show-keys --with-colons ~/.local/share/prime-linux/layer/system/release/release-keys.asc | awk -F: '/^fpr:/ {print $10; exit}')
+gpg --armor --export-secret-keys "$FPR" > "$USB/prime-release-secret.asc"
+cp ~/.gnupg/openpgp-revocs.d/"$FPR".rev "$USB/"     # the certificate that declares the key dead
+gpgconf --reload gpg-agent; sync
 ```
 
-For every subsequent release, use the signed candidate procedure above.
+Make a second stick and keep it somewhere else. Keep the passphrase on paper,
+apart from both sticks: a backup without it is useless. Then do the first
+rehearsal below.
+
+### Changing to a new key
+
+Computers trust the keys in the `release-keys.asc` they already have. `boot.sh`
+has no fingerprint in it and checks no signature: it trusts GitHub over HTTPS. The
+graphical setup archive carries its own copy of the key file.
+
+A planned change, with the old key safe:
+
+1. Make the new key under its own name:
+   `PRIME_RELEASE_UID='Prime Linux release key 2 <release@prime-linux.invalid>' tools/release-sign.sh --new-key`.
+   It is added to `release-keys.asc` beside the old one. Back it up.
+2. Release that, signed with the **old** key. Computers that install it trust both.
+3. Sign later releases with the new key (the same `PRIME_RELEASE_UID=…` in front
+   of `tools/release-sign.sh`). A computer that missed step 2 refuses them, so for
+   a few months also put a second tag, such as `v2027.1.0-oldkey`, signed with the
+   old key, on the same commit. One trusted tag is enough.
+4. When the old key is no longer needed, remove it from `release-keys.asc`.
+5. With step 2, change the fingerprint everywhere it is printed: `README.md`,
+   `SECURITY.md`, `docs/INSTALL.md`, `layer/system/release/README.md` (find them
+   with `git grep -n '9E04 *CC6D'`). Rebuild the graphical setup archive, and give
+   GitHub the new public key.
+
+### If the key is lost or stolen
+
+**The computer is gone, but there is a backup.** On a clean computer:
+`gpg --import prime-release-secret.asc`. If someone else could have the old
+computer, treat the key as stolen.
+
+**Lost: no backup, or the passphrase is forgotten.** Nobody can sign with it, so
+nobody is in danger, but installed computers will refuse every later release and
+stay on their last version. No update can fix that, and nobody should be told to
+switch checking off.
+
+1. Stop releasing. Make a new key and replace the old one in `release-keys.asc`.
+2. Publish the new fingerprint in the README, in a GitHub security advisory, and
+   somewhere outside GitHub that people already know is yours.
+3. Each person compares the fingerprint, then installs again by hand from the new,
+   signed files ([Install](INSTALL.md)). Their files and settings stay.
+
+**Stolen, or you aren't sure.** Someone could sign a fake release. To deliver it
+they would also need the GitHub repository.
+
+1. Lock the repository first: change the GitHub password, check two-factor
+   sign-in, remove unknown sessions, tokens and SSH keys. Check that `stable`
+   and the release tags are where you left them.
+2. Publish a security advisory: what happened, since when, and to stop updating
+   until the fix is announced.
+3. Make a new key on a clean computer. In `release-keys.asc`, **replace** the old
+   key with the new one and change the printed fingerprints.
+4. Sign that one release with the old key, for the last time. Computers that
+   install it stop trusting the stolen key. `tools/release-sign.sh` makes the tag
+   and then says **refused**, because this checkout no longer lists the old key,
+   and `tools/check-beta.sh` refuses for the same reason. Check it against the old
+   key file instead:
+
+   ```bash
+   git show HEAD~1:layer/system/release/release-keys.asc > /tmp/old-keys.asc    # from before the change
+   PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS=/tmp/old-keys.asc layer/bin/prime-release-verify . HEAD TAG
+   ```
+5. Sign everything after it with the new key only. A computer that missed step 4
+   must be installed again by hand, as for a lost key. Don't use the second-tag
+   trick here: it would keep the stolen key alive.
+6. Publish the old key's revocation: delete the `:` GnuPG puts in front of
+   `-----BEGIN` in a copy of `FPR.rev`, `gpg --import` that copy, export the public
+   key and give it to GitHub. Prime computers don't look revocations up; only
+   step 4 protects them.
+
+### Rehearse the recovery
+
+**1. Does the backup work?** Sean does this after each backup and once a year. It
+uses a throwaway keyring and signs only a scratch file.
+
+```bash
+bash
+USB=/run/media/$USER/KEYS
+PUB=~/.local/share/prime-linux/layer/system/release/release-keys.asc
+T=$(mktemp -d); mkdir -m 700 "$T/new" "$T/check"
+gpg --homedir "$T/new" --import "$USB/prime-release-secret.asc"      # asks for the passphrase
+echo rehearsal > "$T/note"
+gpg --homedir "$T/new" --armor --detach-sign "$T/note"
+gpg --homedir "$T/check" --import "$PUB"
+gpg --homedir "$T/check" --verify "$T/note.asc" "$T/note"            # must say "Good signature"
+gpgconf --homedir "$T/new" --kill all; gpgconf --homedir "$T/check" --kill all
+rm -rf "$T"; exit
+```
+
+A warning that the key isn't certified is normal here. **Good signature** means
+the stick and your passphrase can sign for Prime.
+
+**2. Do the key changes work?** `bash tests/check-signing-governance.sh` plays
+through a planned change, a computer that missed it, a stolen key and a lost key,
+with throwaway keys and the real verifier. An agent can run it.
+
+**3. On a whole computer**, before the first real key change: in a throwaway
+virtual machine with the previous release, using throwaway keys, install the
+release that adds the second key, then one signed only by it, and confirm that a
+release signed by neither is refused. This hasn't been done yet.
+
+Write the date and result of each rehearsal in the release's audit notes.
+
+### Before signing a tag
 
 Before signing any tag, check who the tag will name, in the checkout you will
 sign from:
@@ -323,10 +464,8 @@ trailer identity after the rc.5 baseline that is not on
 `tools/release-sign.sh --verify TAG` checks the requested tag against the
 checkout's keys. The beta check additionally tests the previous public keys.
 
-Rotating the key: add the new public key to `release-keys.asc` in a release
-signed by the old one; drop the old key one release later.
-`tests/check-release-signing.sh` holds all of this (forged, unsigned, untagged,
-self-keyed and damaged-key updates are refused).
+`tests/check-release-signing.sh` checks the updater's side (forged, unsigned,
+untagged, self-keyed and damaged-key updates are refused).
 
 ## Graphical setup archive
 

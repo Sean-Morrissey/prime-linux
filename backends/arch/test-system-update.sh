@@ -71,11 +71,20 @@ fake runuser 'shift 3; exec "$@"'
 fake paru 'cat "$FAKE/aur" 2>/dev/null'
 for c in flatpak systemd-run systemd-inhibit mkinitcpio limine-mkinitcpio dracut cachyos-rate-mirrors reflector; do fake "$c"; done
 
+# prime-recovery's verified copy: only a computer with $FAKE/capture has one.
+cat > "$T/fake-recovery" <<'EOF'
+#!/usr/bin/env bash
+echo "recovery $*" >> "$FAKE/calls"
+[ "$1" = capture ] && [ -e "$FAKE/capture" ] || { echo "Recovery stopped: simulated" >&2; exit 3; }
+printf '%064d\n' 7
+EOF
+chmod +x "$T/fake-recovery"
+
 NOW=1790000000
 world() { # world <name> — a fresh fake computer, updates waiting
   W="$T/$1"; FAKE="$W/fake"; mkdir -p "$FAKE" "$W/state" "$W/home" "$W/boot" "$W/modules/7.0-cachyos"
   printf 'archlinux-keyring 1\nlinux-cachyos 7.0\nfirefox 140\n' > "$FAKE/pending"
-  printf 'base 1\n' > "$FAKE/installed"; printf 'snap-pac\n' > "$FAKE/pkgs"; : > "$FAKE/pacman.log"
+  printf 'base 1\n' > "$FAKE/installed"; printf 'snap-pac\nlimine-snapper-sync\n' > "$FAKE/pkgs"; : > "$FAKE/pacman.log"
   echo linux-cachyos > "$W/modules/7.0-cachyos/pkgbase"
   mkdir -p "$W/boot/EFI/BOOT"
   echo loader > "$W/boot/EFI/BOOT/BOOTX64.EFI"
@@ -94,7 +103,7 @@ eng() { # eng <args…>  → output in $W/out, exit code in $rc
   env HOME="$W/home" PRIME_TEST_ALLOW_NONROOT=1 PRIME_ALLOW_REAL_SYSTEM_CHANGES="${ALLOW:-yes}" PATH="$FB:$PATH" FAKE="$FAKE" \
     PRIME_UPDATES_CONF="$W/updates.conf" PRIME_UPDATES_STATE="$W/state" PRIME_FACTS_FILE="$W/facts" \
     PRIME_PACMAN_LOCK="$W/db.lck" PRIME_PACMAN_LOG="$FAKE/pacman.log" PRIME_BOOT_DIR="$W/boot" PRIME_MODULES_DIR="$W/modules" \
-    PRIME_NOW_EPOCH="$NOW" PRIME_NOW_HOUR="$HOUR" "$ENGINE" "$@" > "$W/out" 2>&1
+    PRIME_RECOVERY_HELPER="$T/fake-recovery" PRIME_NOW_EPOCH="$NOW" PRIME_NOW_HOUR="$HOUR" "$ENGINE" "$@" > "$W/out" 2>&1
   rc=$?
 }
 installed() { cat "$FAKE/calls" 2>/dev/null | grep -c 'pacman -Su --needed' || true; }
@@ -110,8 +119,8 @@ section "2. update hours, nobody at the computer → installs, snapshot first, k
 world night; eng cycle
 check "cycle exits cleanly" 0 "$rc"
 check "packages installed once" 1 "$(installed)"
-order="$(grep -oE 'pacman -Sy |pacman -S --needed|pacman -Suw|snapper|pacman -Su --needed' "$FAKE/calls" | tr '\n' ',' )"
-check "order: snapshot, sync, keyring, download, install" "snapper,pacman -Sy ,pacman -S --needed,pacman -Suw,pacman -Su --needed," "$order"
+order="$(grep -oE 'pacman -Sy |pacman -S --needed|pacman -Suw|snapper -c|pacman -Su --needed' "$FAKE/calls" | tr '\n' ',' )"
+check "order: snapshot, sync, keyring, download, install" "snapper -c,pacman -Sy ,pacman -S --needed,pacman -Suw,pacman -Su --needed," "$order"
 has "keyring packages updated on their own first" "pacman -S --needed .*archlinux-keyring" "$FAKE/calls"
 check "result recorded" ok "$(status_of)"
 has "restart advised (new kernel)" '"restart": "yes"' "$W/state/last-run.json"
@@ -534,6 +543,80 @@ check "result: attention" attention "$(status_of)"
 has "names the service" "bluetooth.service" "$W/state/last-run.json"
 has "tried restarting it" "systemctl restart bluetooth.service" "$FAKE/calls"
 fake systemctl '[ "${1:-}" = --failed ] && { cat "$FAKE/failed" 2>/dev/null; exit 0; }; exit 1'
+
+section "12a. the result says each part on its own, and reduced recovery is never a plain success"
+field() { jq -r ".$1" "$W/state/last-run.json" 2>/dev/null; }
+parts() { echo "$(field status) $(field install) $(field health) $(field snapshot_result) $(field startup_recovery) $(field restart) $(field personal_backup)"; }
+# A systemd-boot computer: no snapshots in the boot menu, so everything depends on the verified copy.
+sdboot() { world "$1"; fact bootloader=systemd-boot; }
+line() { printf '%s\t%s' "$1" "$2"; }
+
+sdboot capture-ok; touch "$FAKE/capture"; eng cycle
+check "verified copy made: a kernel installs unattended" "ok completed passed created available yes not_included" "$(parts)"
+eng result
+has "result: installed" "$(line ok 'Installed: yes, 3 system update(s)')" "$W/out"
+has "result: health" "$(line ok 'Health checks: passed')" "$W/out"
+has "result: snapshot" "$(line ok 'Safety snapshot: created (#42)')" "$W/out"
+has "result: startup recovery" "$(line ok 'Startup recovery: available')" "$W/out"
+has "result: restart" "Restart: needed" "$W/out"
+has "result: personal files are not covered" "Your own files: not backed up" "$W/out"
+check "verified copy bound to this install" 42 "$(cut -d' ' -f1 "$W/state/snapshot-images")"
+
+sdboot hold; echo 27 > "$W/state/snapshot-last"; echo "27 before" > "$W/state/snapshot-images"; HOUR=14; eng cycle
+check "no verified copy: an unattended kernel update is held" 0 "$(installed)"
+check "held: every part reported" "skipped not_installed not_run created unavailable no not_included" "$(parts)"
+hasnt "held: signing keys and downloads wait too" 'pacman -S --needed\|pacman -Suw' "$FAKE/calls"
+check "held: marked as waiting for a person" true "$(field held)"
+has "held: tells the person" "NOTIFY\[normal\] Updates are waiting for you.*on hold" "$W/state/notifications.test"
+check "held: the last install's recovery point is kept" "27 27 before" "$(cat "$W/state/snapshot-last" "$W/state/snapshot-images" | tr '\n' ' ' | sed 's/ $//')"
+check "held: not counted as a failure" "" "$(cat "$W/state/failcount" 2>/dev/null)"
+check "held: the next look is tomorrow, not every hour" "$NOW" "$(cat "$W/state/last-attempt")"
+env PRIME_UPDATES_STATE="$W/state" "$LAYER/bin/prime-updates-settings" --status-line > "$W/out"
+has "held: Settings says why" "on hold" "$W/out"
+eng apply --manual
+check "a person can still install it" 1 "$(installed)"
+check "by hand: a warning, not a success" "attention completed passed created unavailable yes not_included" "$(parts)"
+has "by hand: warned before installing" "Startup recovery is unavailable" "$W/out"
+has "by hand: back up before restarting" "Back up your files before restarting" "$W/out"
+has "by hand: machine-readable result" "RESULT attention" "$W/out"
+eng result
+has "by hand: startup recovery is flagged" "$(line bad 'Startup recovery: unavailable')" "$W/out"
+has "by hand: health still reads as passed" "$(line ok 'Health checks: passed')" "$W/out"
+env PRIME_UPDATES_STATE="$W/state" "$LAYER/bin/prime-updates-settings" --status-line > "$W/out"
+has "by hand: the status line says recovery is reduced" "recovery is reduced" "$W/out"
+hasnt "by hand: never 'all good'" "all good" "$W/out"
+
+sdboot no-kernel; printf 'firefox 140\n' > "$FAKE/pending"; eng cycle
+check "no verified copy, no kernel waiting: installs, with a warning" "attention completed passed created unavailable no not_included" "$(parts)"
+
+sdboot repaired; echo 42 > "$W/state/recovery-required"; eng apply --manual
+check "reduced recovery doesn't trap a repaired computer" "attention no" "$(field status) $([ -e "$W/state/recovery-required" ] && echo yes || echo no)"
+
+world limine-nosync; echo snap-pac > "$FAKE/pkgs"; eng cycle
+check "Limine without snapshots in its menu: kernel held" "0 unavailable" "$(installed) $(field startup_recovery)"
+fake inotifywait
+for boot in no yes; do
+  world "grub-boot-$boot"; fact bootloader=grub; fact "boot_separate=$boot"; echo grub-btrfs >> "$FAKE/pkgs"
+  fake systemctl '[ "${1:-}" = --failed ] && exit 0; [ "${1:-}" = is-enabled ]'
+  eng cycle
+  check "GRUB, /boot on its own partition: $boot" "$([ $boot = no ] && echo "1 available" || echo "0 unavailable")" "$(installed) $(field startup_recovery)"
+done
+fake systemctl '[ "${1:-}" = --failed ] && { cat "$FAKE/failed" 2>/dev/null; exit 0; }; exit 1'
+
+world snapfail; touch "$FAKE/fail_snap"; eng apply --manual
+check "snapshot failed: nothing installed, and it says so" "failed not_installed not_run failed not_checked no not_included" "$(parts)"
+has "snapshot failed: clear warning" "Couldn't take a safety snapshot" "$W/out"
+eng result
+has "snapshot failed: flagged on its own line" "$(line bad 'Safety snapshot: failed')" "$W/out"
+has "snapshot failed: not installed" "$(line bad 'Installed: no')" "$W/out"
+world nosnap; fact root_fs=ext4; eng apply --manual
+check "no snapshots on this disk: a warning, not a success" "attention completed passed unavailable unavailable yes not_included" "$(parts)"
+world snapoff; sed -i 's/^SNAPSHOTS=.*/SNAPSHOTS=off/' "$W/updates.conf"; eng apply --manual
+check "snapshots switched off: a warning, not a success" "attention off" "$(field status) $(field snapshot_result)"
+world nothing; : > "$FAKE/pending"; eng apply --manual
+check "nothing to install: still a plain success" "ok nothing_to_install passed created not_checked no not_included" "$(parts)"
+echo '{"status":"ok","updates":3}' > "$W/state/last-run.json"; eng result
+check "a record from an older Prime claims nothing" "1 0" "$rc $(wc -c < "$W/out")"
 
 section "13. manual run (prime-update) and safety refusals"
 world locked; HOUR=14; touch "$W/db.lck"; eng apply --manual

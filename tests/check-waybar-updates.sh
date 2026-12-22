@@ -151,3 +151,35 @@ END
 bash "$T/refresh" 2>&1 | /usr/bin/timeout 2 cat >"$T/result"
 grep -Fxq '@summary Complete' "$T/result"
 echo '  PASS  a sleeping privilege refresh cannot hold the result window open'
+
+# The parts of the system update reach the window, and reduced recovery is never "All done".
+sed -i 's|^ENGINE=/usr/local.*|ENGINE="$LAYER/system/updates/prime-system-update"|' "$L/bin/prime-update"
+cp layer/system/updates/prime-system-update "$L/system/updates/"
+stub "$T/bin/paru" 'exit 0'
+stub "$L/bin/prime-titlebars" 'exit 0'
+stub "$T/bin/sudo" 'echo "RESULT $(jq -r .status "$PRIME_UPDATES_STATE/last-run.json")"'
+record() {   # record <status> <snapshot result> <startup recovery>
+    jq -n --arg s "$1" --arg n "$2" --arg r "$3" '{seq:53, time:2147483647, status:$s, updates:4, snapshot:"42", restart:"yes",
+        install:"completed", health:"passed", snapshot_result:$n, startup_recovery:$r, problems:[]}' >"$PRIME_UPDATES_STATE/last-run.json"
+}
+record ok created available
+"$L/bin/prime-update" >"$T/result"
+for row in '@ok Installed: yes, 4' '@ok Health checks: passed' '@ok Safety snapshot: created (#42)' \
+           '@ok Startup recovery: available' '@note Restart: needed' '@note Your own files: no backup found'; do
+    grep -Fq "$row" "$T/result"
+done
+grep -q '^@summary All done.' "$T/result"
+echo '  PASS  the window shows every part of the result on its own row'
+stub "$L/bin/prime-backup" 'echo "{\"last\": 1790000000.5}"'
+record attention created unavailable
+"$L/bin/prime-update" >"$T/result"
+grep -q '^@bad Startup recovery: unavailable' "$T/result"
+grep -q '^@summary Some steps need attention.*Back up your files first' "$T/result"
+if grep -q 'All done' "$T/result"; then exit 1; fi
+echo '  PASS  unavailable startup recovery is a warning, with a backup before the restart'
+grep -q '^@note Your own files: last backed up .* 2026' "$T/result"
+echo '  PASS  the last backup of personal files is shown'
+PRIME_PANEL="" PRIME_NO_PANEL=1 "$L/bin/prime-update" >"$T/result"
+grep -q 'Finished, with points to check above' "$T/result"
+if grep -q 'Done\.' "$T/result"; then exit 1; fi
+echo '  PASS  a terminal never ends on a plain Done after a warning'

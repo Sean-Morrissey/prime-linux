@@ -90,9 +90,29 @@ else
     step() { n=$((n+1)); printf '\n%s[%d/%d]%s %s%s%s\n' "$A" "$n" "$TOTAL" "$R" "$B" "$*" "$R"; }
     ok()   { printf '    %s✓%s %s\n' "$G" "$R" "$*"; }
     note() { printf '    %s\n' "$*"; }
-    warn() { printf '    %s!%s %s\n' "$Y" "$R" "$*"; }
+    warn() { has_warning=1; printf '    %s!%s %s\n' "$Y" "$R" "$*"; }
     stop() { printf '\n%s%s%s\n' "$B" "$1" "$R"; shift; for l in "$@"; do printf '  %s\n' "$l"; done; echo; exit 1; }
 fi
+# The system update, part by part: installed, health, snapshot, startup recovery,
+# restart, and when the person's own files were last backed up.
+show_result() {
+    local rows lvl msg last
+    rows="$(PRIME_UPDATES_STATE="$STATE" "$ENGINE" result 2>/dev/null)" || return 0
+    while IFS=$'\t' read -r lvl msg; do
+        case "$lvl" in
+          ok) ok "$msg" ;;
+          bad) warn "$msg" ;;
+          personal)
+            last="$(timeout 10 "$BIN/prime-backup" status 2>/dev/null | jq -r '.last // 0 | floor' 2>/dev/null)"
+            if [ "${last:-0}" -gt 0 ] 2>/dev/null; then
+                note "Your own files: last backed up $(date -d "@$last" '+%a %-d %b %Y'). Updates and system snapshots don't include them."
+            else
+                note "Your own files: no backup found. Updates and system snapshots don't include them. Set one up in Settings → Storage & Backup."
+            fi ;;
+          *) note "$msg" ;;
+        esac
+    done <<<"$rows"
+}
 # A button in the Prime window: action <label> <command>. In a terminal there is
 # no button, so the caller says what to type instead.
 action() { [ -n "${PRIME_PANEL:-}" ] && printf '@action %s\t%s\n' "$1" "$2"; return 0; }
@@ -324,9 +344,10 @@ if [ "$ONLY_PRIME" = 0 ]; then
   sudo env PRIME_ALLOW_REAL_SYSTEM_CHANGES=yes "$ENGINE" apply --manual --ensure "$_NEED_TMP" 2>&1 | tee "$_OUT_TMP"
   rm -f "$_NEED_TMP"; _NEED_TMP=""
   result="$(sed -n 's/^RESULT //p' "$_OUT_TMP" | tail -1)"; rm -f "$_OUT_TMP"; _OUT_TMP=""
+  [ -z "$result" ] || show_result
   case "$result" in
     ok)        ok "system up to date" ;;
-    attention) warn "system updated — see the ! lines above (nothing urgent)" ;;
+    attention) warn "The system was updated, but check the points above." ;;
     skipped)   stop "The system wasn't updated this time." "Check the reason above before trying again." ;;
     failed)    stop "The system update didn't go through." "Check the reason above before trying again." \
                     "If it keeps happening: Settings → Updates, or ask for help with the log in $STATE." ;;
@@ -446,7 +467,9 @@ elif [ "${last_time:-0}" -gt 0 ] && [ "$last_time" -le "$(awk '/^btime /{print $
 fi
 case "$restart" in
   blocked) after="Do not restart. Open Settings → Updates → Undo the last update." ;;
-  yes)  after="Restart the computer when convenient — a new system core is installed." ;;
+  yes)  after="Restart the computer when convenient — a new system core is installed."
+        [ "$(jq -r '.startup_recovery // ""' "$STATE/last-run.json" 2>/dev/null)" != unavailable ] ||
+            after="A restart is needed for the new system core. Back up your files first: startup recovery is unavailable." ;;
   soon) after="Restarting when convenient makes every part use the new versions." ;;
   *)    after="No restart needed." ;;
 esac
@@ -459,6 +482,6 @@ if [ -n "${PRIME_PANEL:-}" ]; then
     echo "@summary $summary $after"
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
-    printf '\n%sDone.%s %s%s\n' "$B" "$R" "${ahead_note:+$ahead_note }" "$after"
+    printf '\n%s%s%s %s%s\n' "$B" "$([ "${has_warning:-0}" = 1 ] && echo "Finished, with points to check above." || echo "Done.")" "$R" "${ahead_note:+$ahead_note }" "$after"
     echo "Use Super+H to check and repair the desktop. For a Prime regression, install a newer signed fix."
 fi

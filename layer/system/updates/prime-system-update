@@ -11,6 +11,7 @@
 #
 # Usage (read-only verbs work without root):
 #   prime-system-update status [--json]   what the updater is doing and did last
+#   prime-system-update result            the last update, part by part (level<TAB>words)
 #   prime-system-update gates             may it update right now? why not?
 #   prime-system-update check             what is waiting (repo, security, AUR, apps)
 #   prime-system-update snapshots [--tsv] can an update be undone from the boot menu?
@@ -38,6 +39,8 @@ BOOT_DIR="${PRIME_BOOT_DIR:-/boot}"
 MODULES_DIR="${PRIME_MODULES_DIR:-/usr/lib/modules}"
 TESTING="${PRIME_TEST_ALLOW_NONROOT:-0}"   # sandbox tests: fake commands on PATH, no root
 FACTS_FILE="${PRIME_FACTS_FILE:-}"         # sandbox tests: lie about the machine
+RECOVERY_HELPER=/usr/local/lib/prime-linux/prime-recovery
+[ "$TESTING" = 1 ] && RECOVERY_HELPER="${PRIME_RECOVERY_HELPER:-/bin/false}"   # never the real one in a test
 VERSION=1
 
 # Sandbox tests run this file for real, so every command that could change the
@@ -496,6 +499,25 @@ finish_recovery() {
   /usr/local/lib/prime-linux/prime-recovery "$1" "$digest"
 }
 
+# Can the system from before this update still be started once the kernel changes?
+# prime-recovery's verified copy covers simple systemd-boot computers. Elsewhere
+# the snapshot has to be in the boot menu, with its own kernel: Limine's snapshot
+# service keeps one for each entry; GRUB reads it from the snapshot, which only
+# holds /boot when that isn't a partition of its own.
+boot_separate() { local v; if v="$(fact_override boot_separate)"; then [ "$v" = yes ]; return; fi; mountpoint -q "$BOOT_DIR" 2>/dev/null; }
+boot_menu_recovery() {
+  case "$(bootloader)" in
+    limine) pacman -Qq limine-snapper-sync >/dev/null 2>&1 ;;
+    grub)   pacman -Qq grub-btrfs >/dev/null 2>&1 && systemctl is-enabled grub-btrfsd.service >/dev/null 2>&1 \
+              && command -v inotifywait >/dev/null 2>&1 && ! boot_separate ;;
+    *)      return 1 ;;
+  esac
+}
+kernel_pending() { # kernel_pending <pacman -Qu lines>: is an installed kernel among them?
+  local kernels; kernels="$(cat "$MODULES_DIR"/*/pkgbase 2>/dev/null | sort -u)"
+  [ -n "$kernels" ] && grep -Fxq -f <(printf '%s\n' "$kernels") <<<"$(awk '{print $1}' <<<"$1")"
+}
+
 take_snapshot() { # prints the snapshot number
   local n
   n="$(snapper -c root create --description "Prime: before update $(date '+%F %H:%M')" \
@@ -575,6 +597,13 @@ package_trust() {
 # ── the update itself ────────────────────────────────────────────────────────
 # Sets these for the caller's report:
 R_STATUS=""; R_SUMMARY=""; R_COUNT=0; R_SNAP=""; R_REBOOT=no; R_PACNEW=0; R_FLATPAK=""; R_PROBLEMS=()
+# …and each part of the result on its own, so one good word can't cover for another:
+R_INSTALL=not_installed   # completed | nothing_to_install | unfinished | not_installed
+R_HEALTH=not_run          # passed | problems | failed | not_run
+R_SNAPSHOT=not_attempted  # created | failed | unavailable | off | not_attempted
+R_STARTUP=not_checked     # available | unavailable | not_checked (nothing got that far)
+R_HEALTH_PROBLEMS=0       # how many of R_PROBLEMS the health checks found (they come first)
+R_HELD=no                 # yes: a kernel update waits for a person
 apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   local mode="$1"; shift
   local extra=("$@") stamp before_units before_state rc
@@ -605,16 +634,19 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   # Protect the database refresh and the separate signing-key transaction too.
   step "2. Safety snapshot"
   if can_snapshot; then
-    if R_SNAP="$(take_snapshot)"; then ok "snapshot #$R_SNAP — the system as it is now, before the update"
+    if R_SNAP="$(take_snapshot)"; then R_SNAPSHOT=created; ok "snapshot #$R_SNAP — the system as it is now, before the update"
     else
+      R_SNAPSHOT=failed
       R_STATUS=failed; R_SUMMARY="Couldn't take a safety snapshot, so the update was not installed."
       bad "$R_SUMMARY"; dim "Open Settings → Updates → System snapshots to check saved copies."; return 1
     fi
   elif [ "$mode" = nightly ] || [ "$SNAPSHOTS" = require ]; then
+    R_SNAPSHOT=unavailable; [ "$SNAPSHOTS" != off ] || R_SNAPSHOT=off
     R_STATUS=failed; R_SUMMARY="Safety snapshots are unavailable. Open Settings → Updates to review your options."
     bad "$R_SUMMARY"; return 1
   else
-    warn "no snapshot possible on this disk — continuing with every other safety check"
+    if [ "$SNAPSHOTS" = off ]; then R_SNAPSHOT=off; warn "safety snapshots are switched off — continuing with every other safety check"
+    else R_SNAPSHOT=unavailable; warn "no snapshot possible on this disk — continuing with every other safety check"; fi
   fi
 
   local digest=unavailable boot_mode=save image_copy="" installed=""
@@ -625,6 +657,7 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     rm -f "$STATE/boot-required.json" || return 1
   fi
   if ! digest="$(boot_digest "$boot_mode")"; then
+    R_STARTUP=unavailable
     if [ "$mode" = nightly ]; then
       R_STATUS=failed; R_SUMMARY="Couldn’t verify startup files. Automatic installation stopped. Open Settings → Updates for help."
       bad "$R_SUMMARY"; return 1
@@ -653,25 +686,41 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
   R_COUNT="$(printf '%s' "$pending" | grep -c . || true)"
   before_units="$(failed_units)"
   if [ "$R_COUNT" = 0 ] && [ ${#extra[@]} -eq 0 ]; then
+    R_INSTALL=nothing_to_install
     ok "the system is already up to date"
   else
     ok "$R_COUNT system update(s) to install"
+    # Keep at most one verified copy outside the snapshots. An idle check
+    # or repair attempt must never replace the last good restore point.
+    if [ "$boot_mode" = save ] && [ -n "$R_SNAP" ] && [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+      if ! image_copy="$("$RECOVERY_HELPER" capture "$R_SNAP" 2>>"$LOG")" ||
+         ! [[ "$image_copy" =~ ^[0-9a-f]{64}$ ]] || [ "$(boot_digest)" != "$digest" ]; then
+        image_copy=""
+      fi
+    fi
+    if [ -n "$image_copy" ] || { [ -n "$R_SNAP" ] && [ "$digest" != unavailable ] && boot_menu_recovery; }; then
+      R_STARTUP=available
+      ok "startup recovery: the system from before this update can still be started"
+    else
+      R_STARTUP=unavailable
+      hist "No verified startup image copy. Recovery across a kernel change is unavailable."
+      # Nobody is here to rescue a computer that doesn't start. Installing without
+      # the kernel would be a partial upgrade, so the whole update waits.
+      if [ "$mode" = nightly ] && kernel_pending "$pending"; then
+        R_HELD=yes; R_STATUS=skipped
+        R_SUMMARY="A new system core (kernel) is waiting, and Prime couldn't keep a way to start the current one. Automatic installation is on hold. If a restart is due, restart first. Otherwise back up your files, then run Update everything."
+        warn "$R_SUMMARY"; return 2
+      fi
+      warn "Startup recovery is unavailable: if a new kernel doesn't start, Prime can't start the old one for you."
+    fi
     # An empty check must not replace the restore point for the last install.
     if [ ! -e "$STATE/recovery-required" ] &&
        { ! sput snapshot-boot "$R_SNAP $digest" || ! sput snapshot-last "$R_SNAP"; }; then
       R_STATUS=failed; R_SUMMARY="Could not save recovery information. Installation stopped."
       bad "$R_SUMMARY"; return 1
     fi
-    # Keep at most one verified copy outside the snapshots. An idle check
-    # or repair attempt must never replace the last good restore point.
-    if [ "$TESTING" = 0 ] && [ "$boot_mode" = save ] && [ -n "$R_SNAP" ] &&
-       [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    if [ "$boot_mode" = save ] && [ -n "$R_SNAP" ] && [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       rm -f "$STATE/snapshot-images" || return 1
-      if ! image_copy="$(/usr/local/lib/prime-linux/prime-recovery capture "$R_SNAP" 2>>"$LOG")" ||
-         [ "$(boot_digest)" != "$digest" ]; then
-        image_copy=""
-        hist "No verified startup image copy. Recovery across a kernel change is unavailable."
-      fi
     fi
     # signing keys first: an outdated keyring makes every later download "invalid"
     local keys; keys="$(printf '%s\n' "$pending" | awk '{print $1}' | grep -Ex '(archlinux|cachyos)-keyring' | tr '\n' ' ')"
@@ -704,12 +753,13 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       warn "the install stopped part-way — finishing it"
       lock_wait 30 >/dev/null || true
       if ! INHIBIT=1 run_logged install-retry pacman -Su --needed "${PACMAN_FLAGS[@]}"; then
+        R_INSTALL=unfinished
         R_STATUS=broken; R_SUMMARY="The update stopped part-way and couldn't finish by itself."
         bad "$R_SUMMARY"
         R_PROBLEMS+=("the update is unfinished")
       fi
     fi
-    [ "$R_STATUS" = broken ] || ok "installed"
+    [ "$R_STATUS" = broken ] || { R_INSTALL=completed; ok "installed"; }
   fi
 
   if [ "$R_STATUS" != broken ] && [ "$FLATPAK" = yes ] && command -v flatpak >/dev/null; then
@@ -722,6 +772,8 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
 
   step "7. Checking the computer still works"
   health_after "$before_units" "$stamp"
+  R_HEALTH_PROBLEMS=${#R_PROBLEMS[@]}
+  R_HEALTH=passed; [ ${#R_PROBLEMS[@]} -eq 0 ] || R_HEALTH=problems; [ "$R_STATUS" != broken ] || R_HEALTH=failed
   [ "$R_STATUS" = broken ] || { [ ${#R_PROBLEMS[@]} -gt 0 ] && R_STATUS=attention || R_STATUS=ok; }
   rm -f "$stamp"
   if [ "$R_STATUS" = broken ]; then
@@ -736,10 +788,11 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
       return 1
     fi
   fi
-  if [[ "$image_copy" =~ ^[0-9a-f]{64}$ ]]; then
+  if [ -n "$image_copy" ]; then
     if ! installed="$(boot_digest check)" ||
        ! sput snapshot-images "$R_SNAP $image_copy $installed"; then
       hist "Could not bind the new boot files. Recovery across a kernel change is unavailable."
+      boot_menu_recovery || R_STARTUP=unavailable
     fi
   fi
   # Counts measured before installation no longer describe the installed system.
@@ -750,6 +803,18 @@ apply_update() { # apply_update <mode manual|nightly> [extra packages…]
     R_STATUS=attention
   else
     rm -f "$STATE/check-failed"
+  fi
+  # Installed and healthy, but with less to fall back on, is not a plain success.
+  # Added last: it must not keep a repaired computer in "needs repair".
+  if [ "$R_INSTALL" = completed ]; then
+    local reduced=()
+    [ "$R_SNAPSHOT" = created ] || reduced+=("no safety snapshot was taken, so this update can't be undone")
+    [ "$R_STARTUP" = available ] || reduced+=("startup recovery is unavailable")
+    if [ ${#reduced[@]} -gt 0 ]; then
+      R_PROBLEMS+=("${reduced[@]}"); R_STATUS=attention
+      R_SUMMARY="Installed, with reduced recovery: $(printf '%s; ' "${reduced[@]}" | sed 's/; $//')."
+      warn "$R_SUMMARY"
+    fi
   fi
   return 0
 }
@@ -817,7 +882,8 @@ health_after() { # health_after <failed units before> <stamp file>
   elif grep -Eqx 'systemd|glibc|mesa|nvidia[a-z0-9-]*|hyprland|libinput|linux-firmware[a-z-]*|amd-ucode|intel-ucode|dbus[a-z-]*|pipewire' <<<"$changed"; then R_REBOOT=soon
   fi
   case "$R_REBOOT" in
-    yes)  warn "restart when convenient — a new system core (kernel) is installed" ;;
+    yes)  if [ "$R_STARTUP" = available ]; then warn "restart when convenient — a new system core (kernel) is installed"
+          else warn "a restart is needed — a new system core (kernel) is installed. Back up your files before restarting: startup recovery is unavailable"; fi ;;
     soon) dim "restart when convenient so every part uses the new versions" ;;
   esac
 }
@@ -828,6 +894,7 @@ write_lastrun() { # write_lastrun <mode>
   local seq; seq=$(( $(sget seq || echo 0) + 1 )); sput seq "$seq"
   PRIME_R="$R_STATUS" PRIME_S="$R_SUMMARY" PRIME_C="$R_COUNT" PRIME_SN="$R_SNAP" PRIME_RB="$R_REBOOT" \
   PRIME_PN="$R_PACNEW" PRIME_FP="$R_FLATPAK" PRIME_M="$1" PRIME_SEQ="$seq" PRIME_LOG="$LOG" \
+  PRIME_IN="$R_INSTALL" PRIME_HE="$R_HEALTH" PRIME_SS="$R_SNAPSHOT" PRIME_ST="$R_STARTUP" PRIME_HD="$R_HELD" PRIME_HP="$R_HEALTH_PROBLEMS" \
   PRIME_PR="$(printf '%s\n' "${R_PROBLEMS[@]+"${R_PROBLEMS[@]}"}")" \
   python3 - "$STATE/last-run.json" <<'PY'
 import json, os, sys, time
@@ -837,6 +904,10 @@ out = {
   "status": e["PRIME_R"], "summary": e["PRIME_S"], "updates": int(e.get("PRIME_C") or 0),
   "snapshot": e.get("PRIME_SN", ""), "restart": e.get("PRIME_RB", "no"),
   "pacnew": int(e.get("PRIME_PN") or 0), "apps": e.get("PRIME_FP", ""),
+  "install": e["PRIME_IN"], "health": e["PRIME_HE"], "snapshot_result": e["PRIME_SS"],
+  "startup_recovery": e["PRIME_ST"], "held": e["PRIME_HD"] == "yes",
+  "personal_backup": "not_included",   # an update never copies anyone's own files
+  "health_problems": [p for p in e.get("PRIME_PR", "").splitlines() if p][:int(e["PRIME_HP"])],
   "problems": [p for p in e.get("PRIME_PR", "").splitlines() if p], "log": e.get("PRIME_LOG", ""),
 }
 tmp = sys.argv[1] + ".tmp"
@@ -880,6 +951,8 @@ report_result() { # after apply_update in nightly mode: tell the person, in plai
       notify_users critical "$t" "$b" ;;
     failed)
       notify_users normal "Update postponed" "$R_SUMMARY" ;;
+    skipped)
+      [ "$R_HELD" = no ] || notify_users normal "Updates are waiting for you" "$R_SUMMARY" ;;
   esac
   hist "$mode: $R_STATUS — $R_SUMMARY ${R_COUNT:+($R_COUNT updates)} ${R_SNAP:+snapshot #$R_SNAP}"
 }
@@ -1030,7 +1103,8 @@ cmd_cycle() {
   write_lastrun nightly
   case "$R_STATUS" in
     ok|attention) sput last-success "$(now)"; rm -f "$STATE/failcount" ;;
-    skipped)      sput last-attempt "$(( $(now) - 72000 + 3600 ))" ;;   # try again in an hour
+    skipped)      [ "$R_HELD" = yes ] ||       # held for a person: look again tomorrow, not every hour
+                    sput last-attempt "$(( $(now) - 72000 + 3600 ))" ;;   # try again in an hour
     *)            sput failcount "$(( fails + 1 ))" ;;
   esac
   report_result nightly
@@ -1129,6 +1203,43 @@ when_words() { # epoch -> "today 03:41" / "yesterday 03:41" / "3 days ago"
   else echo "$d days ago"; fi
 }
 
+# The last run, one line per question. prime-update shows these in its window.
+cmd_result() {
+  [ -r "$STATE/last-run.json" ] || return 1
+  python3 - "$STATE/last-run.json" "$([ ! -e "$STATE/recovery-required" ] || echo repair)" <<'PY'
+import json, sys
+try: d = json.load(open(sys.argv[1]))
+except (OSError, ValueError): sys.exit(1)
+if "install" not in d: sys.exit(1)      # written by an older Prime: it didn't record the parts
+n, snap = d.get("updates", 0), d.get("snapshot")
+rows = [
+  {"completed": ("ok", f"Installed: yes, {n} system update(s)"),
+   "nothing_to_install": ("ok", "Installed: nothing was waiting"),
+   "unfinished": ("bad", "Installed: only partly. The system needs repair"),
+  }.get(d["install"], ("bad", "Installed: no")),
+  {"passed": ("ok", "Health checks: passed"),
+   "problems": ("bad", "Health checks: " + "; ".join(d.get("health_problems") or ["something needs a look"])),
+   "failed": ("bad", "Health checks: failed. Do not restart yet"),
+  }.get(d["health"], ("note", "Health checks: not run")),
+  {"created": ("ok", f"Safety snapshot: created (#{snap})"),
+   "failed": ("bad", "Safety snapshot: failed"),
+   "off": ("bad", "Safety snapshot: none, they are switched off"),
+   "unavailable": ("bad", "Safety snapshot: none, this computer can't take them"),
+  }.get(d["snapshot_result"], ("note", "Safety snapshot: not attempted")),
+  {"available": ("ok", "Startup recovery: available"),
+   "unavailable": ("bad", "Startup recovery: unavailable. If a new kernel doesn't start, Prime can't start the old one"),
+  }.get(d["startup_recovery"], ("note", "Startup recovery: not checked")),
+]
+restart = "blocked" if sys.argv[2] or d.get("status") == "broken" else d.get("restart")
+rows.append({"blocked": ("bad", "Restart: not yet. The system needs repair first"),
+             "yes": ("note", "Restart: needed, to start the new system core (kernel)"),
+             "soon": ("note", "Restart: recommended, so everything uses the new versions"),
+            }.get(restart, ("ok", "Restart: not needed")))
+rows.append(("personal", "Your own files: not backed up by updates or snapshots of the system"))
+for level, text in rows: print(level, " ".join(text.split()), sep="\t")
+PY
+}
+
 cmd_status() {
   if [ "${1:-}" = --json ]; then
     local recovery=""
@@ -1162,6 +1273,10 @@ PY
   if [ -r "$STATE/last-run.json" ]; then
     say "  last result:  $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["status"], "—", d["summary"] or "%d update(s)" % d["updates"])' "$STATE/last-run.json" 2>/dev/null)"
   fi
+  local lvl msg
+  while IFS=$'\t' read -r lvl msg; do
+    case "$lvl" in ok) ok "$msg" ;; bad) warn "$msg" ;; *) dim "$msg" ;; esac
+  done < <(cmd_result)
   systemctl is-enabled prime-system-update.timer >/dev/null 2>&1 && ok "nightly service is on" \
     || { [ "$POLICY" = off ] && dim "nightly service is off" || warn "Automatic checks are off. Review Settings → Updates."; }
 }
@@ -1265,6 +1380,7 @@ case "${1:-status}" in
   status)        shift; cmd_status "$@" ;;
   package-trust) package_trust ;;
   bootloader)    bootloader ;;
+  result)        cmd_result ;;
   gates)         cmd_gates ;;
   check)         cmd_check ;;
   snapshots)     shift; cmd_snapshots "$@" ;;
@@ -1283,6 +1399,6 @@ case "${1:-status}" in
   resume)        need_root; rm -f "$STATE/PAUSED"; hist "resumed"; ok "automatic updates resumed" ;;
   clear-failure) need_root; rm -f "$STATE/failcount"; hist "failure count cleared by a person"; ok "cleared — the nightly updates will try again" ;;
   version)       echo "prime-system-update $VERSION" ;;
-  -h|--help|help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)             bad "unknown command: $1"; exit 2 ;;
 esac

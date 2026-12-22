@@ -32,7 +32,10 @@ status_line() {
   t="$(last_field .time)"; st="$(last_field .status)"; n="$(last_field .updates)"
   case "$st" in
     ok)        words="${n:-0} update(s), all good" ;;
-    attention) words="${n:-0} update(s), one thing to look at" ;;
+    attention) words="${n:-0} update(s), one thing to look at"
+               if [ "$(last_field .startup_recovery)" = unavailable ] || [[ "$(last_field .snapshot_result)" =~ ^(failed|unavailable|off)$ ]]; then
+                 words="${n:-0} update(s), but recovery is reduced"
+               fi ;;
     broken)    words="Do not restart yet. Open Updates → Undo the last update" ;;
     *)         words="$(last_field .summary)" ;;
   esac

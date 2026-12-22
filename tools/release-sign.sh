@@ -32,7 +32,8 @@ case "${1:-}" in
     if [ -f CHANGELOG.md ]; then
         notes="$(awk -v tag="$1" '$1 == "##" && $2 ~ /^v/ { active = ($2 == tag) } active' CHANGELOG.md)"
     fi
-    git -c gpg.format=openpgp tag -s -u "$(keyid)" "$1" -m "${notes:-Prime Linux $1}"
+    # --cleanup=whitespace: the default strips "#" lines, i.e. the changelog's ### headings
+    git -c gpg.format=openpgp tag -s --cleanup=whitespace -u "$(keyid)" "$1" -m "${notes:-Prime Linux $1}"
     PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$KEYS" layer/bin/prime-release-verify . "$(git rev-parse "$1^{commit}")" "$1"
     echo "Signed $1 locally. Run the delivery checks in docs/RELEASE.md before promotion." ;;
   *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

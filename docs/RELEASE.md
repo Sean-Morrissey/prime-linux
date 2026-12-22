@@ -292,16 +292,21 @@ gpg --list-keys --with-colons "$fpr" | awk -F: '$1 == "uid" {print $10}'
                                                  # one of these must carry that same no-reply address
 ```
 
-If the no-reply address is not a UID on the release key yet, add it once, refresh
-the shipped public key and give GitHub the updated key (the fingerprint stays the
-same, so installed computers keep trusting it):
+If the no-reply address is not a UID on the release key yet, add it once in your
+own keyring and give GitHub the re-exported public key:
 
 ```bash
 gpg --quick-add-uid "$fpr" "Prime Linux <$(git config user.email)>"
-gpg --armor --export "$fpr" > layer/system/release/release-keys.asc   # the file holds this one key
-git diff --stat                                  # only release-keys.asc; commit it before the release commit is frozen
+gpg --list-keys --with-colons "$fpr" | awk -F: '$1 == "uid" {print $10}'   # now lists the no-reply address
 gpg --armor --export "$fpr"                      # paste into GitHub → Settings → SSH and GPG keys (replace the old copy)
 ```
+
+The shipped `layer/system/release/release-keys.asc` does **not** need to change
+and must not be re-exported for this: installed computers verify a release by
+the key's fingerprint, not by its UIDs, and adding a UID keeps the fingerprint.
+So the release commit that passed the gate stays frozen; nothing is committed
+for this step. Only GitHub needs the updated key, before the tag is pushed, or
+the tag shows "Unverified" there.
 
 A tagger email that isn't on the release key and verified on GitHub makes the
 tag show "Unverified" there, even though `prime-release-verify` accepts it.

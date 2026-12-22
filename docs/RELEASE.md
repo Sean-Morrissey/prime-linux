@@ -65,6 +65,102 @@ All of these, on the commit being tagged:
 5. `docs/USER-GUIDE.md` matches the shortcuts (Super+/ list) and menu.
 6. No personal data: `tests/check-install.sh`'s "no trace of the author's machine".
 
+### Running the gate
+
+```bash
+PRIME_LEGACY_BASE_REPO=~/Projects/prime-linux tools/run-gate.sh
+```
+
+`tools/run-gate.sh` runs every suite in the gate groups of
+`docs/audits/phase1-close/tests.tsv`, each in a throwaway `HOME` (or, for the
+`*-in-container.sh` suites, in throwaway docker containers; without docker those
+fail). It refuses a group whose row count differs from the count it expects, and
+a suite that skipped the author scan. `PRIME_LEGACY_BASE_REPO` names a clone of
+the archived history that still has the signed `v2026.10.0` tag; with it the
+three `v2026.10.0` recovery scenarios run, without it they are reported as
+skipped. The summary says which.
+
+Evidence goes to a fresh `/tmp/prime-gate.XXXX`: one log per suite and
+`summary.tsv` (suite, exit, pass, fail, skip, seconds; the counts come from
+`tools/gate-log-counts.py` and are evidence, the exit status decides). The last
+lines print the number of suites, the failed ones and every suite that printed a
+SKIP line: a skip is never a pass, so read each of those logs before signing.
+`tools/run-gate.sh tests/x.sh …` runs only those suites in the same sandbox, for
+development; it is not a gate result.
+
+A new suite goes in a gate group in `tests.tsv` (and the group's count in
+`run-gate.sh`), or in the table below with the reason. `tests/check-gate-registry.sh`
+fails when a `tests/check-*` file is in neither.
+
+### Suites not in the gate
+
+| Suite | Why it is not in the gate |
+|---|---|
+| `tests/check-install.sh` | Runs inside the clean-install container, twice (two accounts): `tests/install-in-container.sh` |
+| `tests/check-uninstall.sh` | Runs inside the clean-install container after the install: `tests/install-in-container.sh` |
+| `tests/check-second-account.sh` | A helper for the second account in `tests/install-in-container.sh` |
+| `tests/check-packs.sh` | Changes the account it runs in; runs only inside `tests/packs-in-container.sh` |
+| `tests/check-desktop-upgrade.sh` | Needs a disposable account and key; runs inside `tests/recovery-in-container.sh` |
+| `tests/check-static.py` | Part of `tests/check-static.sh`, which runs it |
+| `tests/check-graphical-install.py` | A helper: `tests/check-release-signing.sh` builds the signed releases and calls it |
+
+## Release artifacts
+
+```bash
+tools/build-release.sh 2026.12.3-rc.6 /path/to/empty/folder
+tools/build-release.sh --from v2026.12.3-rc.5 2026.12.3-rc.6 /path/to/empty/folder
+```
+
+Built from the committed `HEAD` only: a checkout with uncommitted or untracked
+files is refused (`--allow-dirty` is for testing, and still leaves those changes
+out), `tools/check-distribution.py` must pass, and the folder must be new or empty
+and outside the checkout. Nothing is signed.
+
+| File | What it is |
+|---|---|
+| `prime-core-VERSION.tar.gz` | Portable Core (`tools/package-core.sh`; the list is `CORE_ARCHIVE` in `layer/lib/prime_core_files.py`). Unpacks to `prime-<commit>/` |
+| `prime-addons-VERSION.tar.gz` | The official add-on collection (`ADDONS_ARCHIVE`), into the same `prime-<commit>/` folder; `prime-core addon install-collection` checks it against `SHA256SUMS` |
+| `prime-addon-toolkit-VERSION.tar.gz` | For add-on developers, beyond Core: the guides (`docs/ADDON-DEVELOPMENT.md`, `CORE.md`, `PACKS.md`, `COMPATIBILITY.md`, `CONTEXT-ACTIONS.md`), the manifest schema, the examples and the `layer/addons/_lib` shell helpers. Core itself holds the commands and templates |
+| `prime-desktop-VERSION.tar.gz` | The Prime desktop tree as installed, in `prime-linux/`: everything except the test suites (`tests/e2e` stays for `prime-doctor --tests`), `tools/`, `.github/` and `docs/audits/`. For reading and offline reference: `install.sh` and `prime-update` work on a git checkout |
+| `prime-desktop-VERSION.bundle` | The installable and updatable form: a git bundle of the release history with the signed `vVERSION` tag and the earlier release tags. Before the tag exists it carries `HEAD` only, with a warning, and cannot pass the signed-update check |
+| `prime-desktop-VERSION-from-TAG.bundle` | With `--from TAG`: only the history since `TAG` (needs a checkout that has it), like the rc.5 upgrade bundle |
+| `prime-linux-VERSION-source.tar.gz` | The complete source, `git archive` of the commit |
+| `INSTALL.md`, `RECOVERY.md` | Copied from `docs/` when the commit has them; a warning says when one is missing |
+| `SHA256SUMS` | Every file above |
+
+The tarballs are `git archive` output, so the same commit gives the same bytes with
+the same git and zlib; zlib-ng can compress differently (backlog D98), which never
+affects checking a download against `SHA256SUMS`. A bundle's bytes depend on the
+repository it was made from, so check a bundle with `git bundle verify` and its
+signed tag, not by rebuilding it. The bundle carries the commit history, so the
+identities on commits up to rc.5 travel with it (see the changelog's known
+limitations). `tests/check-release-artifacts.sh` (gate group `rc6`) builds twice
+and compares, checks every archive's members, layout and personal details, and runs
+the packaged Core from its archive outside the checkout.
+
+### Signing the artifacts (owner)
+
+In the release checkout, on the exact commit that passed the gate, with the
+identity checks from **Signing** below done first:
+
+```bash
+git status --porcelain                     # must print nothing
+tools/release-sign.sh v2026.12.3-rc.6      # signs the tag on HEAD with the changelog section, then verifies it
+tools/release-sign.sh --verify v2026.12.3-rc.6
+out=$(mktemp -d)/v2026.12.3-rc.6
+tools/build-release.sh --from v2026.12.3-rc.5 2026.12.3-rc.6 "$out"   # after signing: the bundle carries the tag
+fpr=$(gpg --show-keys --with-colons layer/system/release/release-keys.asc | awk -F: '/^fpr:/ {print $10; exit}')
+gpg --local-user "$fpr" --armor --detach-sign --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
+gpg --verify "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
+(cd "$out" && sha256sum -c SHA256SUMS)
+```
+
+Anyone can then check a download with the published key:
+`gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`.
+`SHA256SUMS.asc` is made after `SHA256SUMS`, so it is not listed in it. Build into
+a new folder after signing: a build from before the tag has a `HEAD`-only bundle and
+a different `SHA256SUMS`.
+
 ## Preparing a public beta
 
 Start from the last trusted public stable commit in a separate checkout. Carry
@@ -183,13 +279,30 @@ Before signing any tag, check who the tag will name, in the checkout you will
 sign from:
 
 ```bash
-git config user.name; git config user.email      # must be the owner and the email on the release key
+git config user.name; git config user.email      # must print the project identity: Prime Linux and its
+                                                 # GitHub no-reply address (tools/approved-identities.txt)
 git config --global user.email                   # a test once overwrote this (backlog D65)
+fpr=$(gpg --show-keys --with-colons layer/system/release/release-keys.asc | awk -F: '/^fpr:/ {print $10; exit}')
+gpg --list-keys --with-colons "$fpr" | awk -F: '$1 == "uid" {print $10}'
+                                                 # one of these must carry that same no-reply address
+```
+
+If the no-reply address is not a UID on the release key yet, add it once, refresh
+the shipped public key and give GitHub the updated key (the fingerprint stays the
+same, so installed computers keep trusting it):
+
+```bash
+gpg --quick-add-uid "$fpr" "Prime Linux <$(git config user.email)>"
+gpg --armor --export "$fpr" > layer/system/release/release-keys.asc   # the file holds this one key
+git diff --stat                                  # only release-keys.asc; commit it before the release commit is frozen
+gpg --armor --export "$fpr"                      # paste into GitHub → Settings → SSH and GPG keys (replace the old copy)
 ```
 
 A tagger email that isn't on the release key and verified on GitHub makes the
 tag show "Unverified" there, even though `prime-release-verify` accepts it.
-Keep this check until D65 is fixed.
+`tests/check-identity-metadata.py` (gate group `rc6`) refuses any commit, tag or
+trailer identity after the rc.5 baseline that is not on
+`tools/approved-identities.txt`. Keep the manual check until D65 is fixed.
 `tools/release-sign.sh --verify TAG` checks the requested tag against the
 checkout's keys. The beta check additionally tests the previous public keys.
 

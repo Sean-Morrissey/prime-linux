@@ -401,7 +401,7 @@ while IFS=$'\t' read -r lvl msg fix; do [ -n "$lvl" ] && row "$lvl" "$msg" "$fix
 # 8c — Prime's own files, edited. An update is a fast-forward: an edit under the
 # layer doesn't get quietly reverted, it makes the whole update refuse to run.
 REPO="$(readlink -f "$BIN/../..")"
-if [ -d "$REPO/.git" ]; then
+if [ -e "$REPO/.git" ]; then   # a directory, or a file in a worktree
     dirty="$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)"
     if [ -n "$dirty" ]; then
         echo "edited in $REPO:" >>"$LOG"; echo "$dirty" >>"$LOG"

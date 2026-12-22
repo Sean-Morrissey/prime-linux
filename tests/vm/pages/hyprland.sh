@@ -34,7 +34,7 @@ setting() { tool change_setting "{\"setting\":\"$1\",\"value\":\"$2\"}"; }
 option() { # (jq's // would skip a false, so pick the field by name)
     gs "hyprctl -j getoption $1 | jq -r 'if has(\"bool\") then (if .bool then 1 else 0 end) elif has(\"css\") then .css elif has(\"int\") then .int elif has(\"float\") then .float elif has(\"custom\") then .custom elif has(\"gradient\") then .gradient else .str end'"; }
 option_is() { [ "$(option "$1")" = "$2" ]; }
-option_has() { option "$1" | grep -q "$2"; }
+option_has() { grep -q "$2" < <(option "$1"); }
 wait_for() { local s=$1; shift; for _ in $(seq "$s"); do "$@" 2>/dev/null && return 0; sleep 1; done; return 1; }
 frame() { (cd "$dir" && python3 frame.py "$1") >/dev/null; }
 colour() { frame "$1"; python3 "$here/colour.py" "$out/$1.png" "$2" "$3" "$4" "$5"; }

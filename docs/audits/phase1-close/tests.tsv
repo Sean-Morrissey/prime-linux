@@ -118,3 +118,25 @@ rc3	tests/check-bar-clock.sh	11
 rc3	tests/check-toggle-signal.sh	14
 rc3	tests/check-retired-commands.sh	22
 core	tests/check-core.py	4
+rc6	tests/check-grub-watcher.sh	66
+rc6	tests/check-e2e-lib.sh	30
+rc6	tests/check-core-adapters.py	27
+rc6	tests/check-addon-kit.py	95
+rc6	tests/check-welcome-narrow.sh	578
+rc6	tests/check-identity-metadata.py	19
+rc6	tests/check-release-artifacts.sh	43
+rc6	tests/check-gate-registry.sh	16
+rc6	tests/addons-in-container.sh	64
+rc6	tests/core-matrix-in-container.sh	172 (4 not tested: Alpine has no package adapter)
+rc6-backfill	tests/check-doctor-breakage.sh	25
+rc6-backfill	tests/check-shellcheck.sh	ALL PASSED
+rc6-backfill	tests/check-file-history.sh	17
+rc6-backfill	tests/check-greeting.sh	27
+rc6-backfill	tests/check-import.sh	41
+rc6-backfill	tests/check-prime-do.sh	47
+rc6-backfill	tests/check-snap.sh	12
+rc6-backfill	tests/check-timetable.sh	31
+rc6-backfill	tests/check-plain-fixes.sh	14
+rc6-backfill	tests/check-welcome.py	11
+rc6-backfill	tests/check-setup-window.py	successful exit
+rc6-backfill	tests/check-text-size.py	successful exit

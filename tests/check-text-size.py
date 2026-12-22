@@ -1,11 +1,26 @@
-"""Check GTK 3 page widths with large text under Xvfb."""
+"""Check GTK 3 page widths with large text under Xvfb.
+
+  check-text-size.py NAME    one app (prime-control or prime-switch)
+  check-text-size.py         both, as the release gate runs it
+"""
 import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from unittest.mock import patch
+
+# No display (the release gate's sandbox): run again inside a throwaway Xvfb.
+if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    if shutil.which("xvfb-run"):
+        os.execvp("xvfb-run", ["xvfb-run", "-a", sys.executable, *sys.argv])
+    sys.exit("needs a display or xvfb-run")
+# No name (the release gate): both GTK 3 apps, each in its own process.
+if len(sys.argv) < 2:
+    sys.exit(max([subprocess.call([sys.executable, __file__, name]) for name in ("prime-control", "prime-switch")]))
 
 
 def check(name):

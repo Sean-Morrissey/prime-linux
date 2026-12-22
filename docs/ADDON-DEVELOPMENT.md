@@ -189,7 +189,8 @@ a list of program names, and shows the kind in `install`, `update`, `enable`,
 A portable add-on is described as: "its menu entries open this desktop's own
 tools or start the installed programs listed below, with no files or options.
 It carries no commands or code of its own." `prime-core run` holds it to that:
-only the targets of file actions accept files. For one that runs commands the
+in an add-on installed from an archive, only the targets of file actions accept
+files. For one that runs commands the
 summary says: "This add-on runs the commands listed
 below with your own user rights. Prime shows them but cannot judge what they
 do. Only install it if you trust who made it."
@@ -251,8 +252,9 @@ Core refuses an archive that:
   `~/.bash_login`, `~/.bash_logout`, `~/.profile`, `~/.zshrc`, `~/.zprofile`,
   `~/.zshenv`, `~/.zlogin`, `~/.zlogout`, `~/.config/fish`, `~/.xprofile`,
   `~/.xinitrc`, `~/.xsession`, `~/.pam_environment`, `~/.config/environment.d`,
-  `~/.local/bin`, `~/.config/systemd`, `~/.local/share/applications` or
-  `~/.config/prime`. Each argument is checked as written and as it may be
+  `~/.local/bin`, `~/.config/systemd`, `~/.local/share/systemd`,
+  `~/.local/share/applications`, `~/.config/hypr`, `~/.config/plasma-workspace`,
+  `~/.ssh`, `~/.gnupg` or `~/.config/prime`. Each argument is checked as written and as it may be
   read: `file://` removed, percent-escapes decoded, repeated slashes and
   `/./` collapsed, `..` resolved, and the real path where it exists, also
   after an `=`. `prime-core run` checks this again with the values of the day.
@@ -279,7 +281,8 @@ Core refuses an archive that:
 - uses the name of a shipped add-on (`ai`, `coding`, `creator`, `gaming`,
   `student`, and the reserved `core`, `prime`, `addon`, `addons`, and Prime
   Desktop's own menu sections and row prefixes `apps`, `settings`, `toggles`,
-  `tools`, `style`, `update`, `power`, `about`, `set`, `tog`, `tool`, `upd`), or a name
+  `tools`, `style`, `update`, `power`, `about`, `set`, `tog`, `tool`, `upd`, and
+  the official add-ons' row prefixes `code`, `create`, `game`, `study`), or a name
   or action name with `--` in it
 - has an `addon.conf` with anything but printable ASCII `KEY="value"` or
   `KEY='value'` lines and comment lines (no `$`, backticks, `\` or `;` in
@@ -352,8 +355,9 @@ argument is passed exactly as written.
 A program is a name found on `PATH`: no slashes, no spaces.
 
 Files passed to `run` (and from the file manager) are added at the end, as
-absolute paths. `launch`, `exec` and `first` take files; `open` and `steps`
-don't. A Flatpak gets them through `flatpak run --file-forwarding`.
+absolute paths. In an add-on installed from an archive, only the targets of
+its file actions take files. In one you made yourself (or a shipped one),
+`launch`, `exec` and `first` take files. `open` and `steps` never do. A Flatpak gets them through `flatpak run --file-forwarding`.
 
 ### Dependencies
 
@@ -400,8 +404,8 @@ Focus length works this way).
 ```
 
 The action must pass the files to a program: a `launch` or `exec` action, or a
-`first` that chooses one. Only these targets accept files, also from
-`prime-core run NAME ACTION FILE…`. A file action makes the add-on one that
+`first` that chooses one. In an add-on installed from an archive, only these
+targets accept files, also from `prime-core run NAME ACTION FILE…`. A file action makes the add-on one that
 *runs commands*: the program it starts on your files is listed as a command.
 
 On enable, Core writes:

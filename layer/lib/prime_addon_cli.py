@@ -628,7 +628,15 @@ def cmd_config(args, core):
     if path.is_file():
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            saved = None
+        if not isinstance(saved, dict):         # damaged: only a full reset may replace it, and it is kept
+            if not args.reset or args.key:
+                raise ValueError(f"The saved settings in {path} are damaged, so nothing was changed. Fix the file, or "
+                                 f"start fresh (the damaged file is kept): prime-core addon config {name} --reset")
+            kept = path.with_name(f"{path.name}.damaged-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}")
+            path.rename(kept)
+            say(f"The damaged file is kept as {kept}")
             saved = {}
     if args.reset:
         if args.key:

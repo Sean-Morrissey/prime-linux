@@ -45,6 +45,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(LAYER, "lib"))
 import prime_tokens  # noqa: E402
 import prime_apps  # noqa: E402
+import prime_state  # noqa: E402
 
 ACCENTS = [("Rose", "f87171"), ("Ember", "fb923c"), ("Amber", "fbbf24"), ("Emerald", "34d399"),
            ("Teal", "2dd4bf"), ("Sapphire", "60a5fa"), ("Amethyst", "c084fc"), ("Silver", "d4d4d8")]
@@ -204,6 +205,8 @@ def login_items() -> list:
 
 
 def write_atomic(path: str, text: str):
+    if os.path.exists(path) and not os.access(path, os.R_OK):
+        raise PermissionError(f"{path} can't be read, so it was left as it is")   # what's in it would be lost
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", dir=os.path.dirname(path))
     try:
@@ -385,6 +388,11 @@ def toolbox_result(tool: str, args: dict) -> tuple:
         return False, r.get("message", "")
     except ValueError:
         return False, "That didn't work — Get help (About this computer) makes a report."
+
+
+def start_fresh(kind: str) -> tuple:
+    """Put a settings file that can't be read away (it is kept) and use the defaults."""
+    return act("prime-settings", "start-fresh", kind)
 
 
 def managed_state() -> dict:
@@ -830,7 +838,7 @@ def save_monitor(name: str, line: str, path: str = MONITORS_CONF) -> None:
     """Replace this screen's rule in monitors.conf (or add it); other screens stay as they are."""
     try:
         lines = open(path).read().splitlines()
-    except OSError:
+    except FileNotFoundError:
         lines = ["# Screens — Settings → Displays rewrites this file."]
     pat = re.compile(r"^\s*monitor\s*=\s*" + re.escape(name) + r"\s*,")
     out, done = [], False
@@ -1777,6 +1785,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             search_button.connect("clicked", self.focus_search)
             self.content_bar.pack_end(search_button)
             self.content_view.add_top_bar(self.content_bar)
+            # stays on every page until the person has decided about a file that can't be read
+            self.damaged_bar = Adw.Banner(button_label="Choose…")
+            self.damaged_bar.connect("button-clicked", self.ask_damaged)
+            self.content_view.add_top_bar(self.damaged_bar)
             self.content = Adw.NavigationPage(title="", child=self.content_view)
             self.split.set_content(self.content)
             self.built = {}
@@ -1787,9 +1799,50 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             # The updater and recovery panels run separately. On return,
             # reload their result unless a settings change is still in flight.
             page = self.content_view.get_content()
+            self.check_damaged()
             if (self.is_active() and page is not None and page == self.built.get("updates")
                     and page.get_sensitive() and page.update_state != update_state()):
                 self.show("updates")
+
+        # A settings file that can't be read
+        def check_damaged(self):
+            kinds = prime_state.damaged()
+            for kind, why in list(kinds.items())[:1]:
+                self.damaged_bar.set_title(f"Your {prime_state.FILES[kind][1]} {why}. It hasn't been changed.")
+            self.damaged_bar.set_revealed(bool(kinds))
+            return kinds
+
+        def ask_damaged(self, *_args):
+            """Keep the file or start fresh. Escape, or closing the question, keeps it."""
+            kinds = self.check_damaged()
+            if not kinds or getattr(self, "damaged_dialog", None):      # nothing to ask, or asking already
+                return False
+            kind, why = next(iter(kinds.items()))
+            _file, name, holds, *_ = prime_state.FILES[kind]
+            d = Adw.AlertDialog(heading=f"Your {name} {why}", body=(
+                f"It holds {holds}. Nothing in it has been changed, and nothing new can be saved until you choose.\n\n"
+                "Start fresh uses Prime's defaults and keeps the old file in ~/.config-backups/damaged.\n\n"
+                "To go back to a saved copy instead, keep it and open About → Restore desktop settings."))
+            d.add_response("keep", "Keep it and fix later")
+            d.add_response("fresh", "Start fresh")
+            d.set_response_appearance("fresh", Adw.ResponseAppearance.DESTRUCTIVE)
+            d.set_default_response("keep")
+            d.set_close_response("keep")
+            said = []
+
+            def work():
+                good, msg = start_fresh(kind)
+                said.append(msg)
+                return good, msg
+
+            def answered(_d, response):
+                self.damaged_dialog = None
+                if response == "fresh":
+                    background(self, work, lambda: said[0] or "Started fresh", "Not started fresh")
+            d.connect("response", answered)
+            d.present(self)
+            self.damaged_dialog = d
+            return False
 
         def section_header(self, row, previous):
             section = self.sections.get(row.pid, "")
@@ -1852,6 +1905,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 self.show(min(results, key=lambda row: self.search_rank(row, terms)).pid)
 
         def toast(self, text: str):
+            self.check_damaged()                    # a change was refused: the way out must be on screen
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
 
         def focus_target(self, page, pid):
@@ -1926,6 +1980,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                                     subtitle="About &amp; Help → Get help makes a report you can send"))
                 page.add(g)
             page.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            self.check_damaged()
             self.built[pid] = page
             self.content.set_title(title)
             # the window says where it is (window switcher, Overview): "Bluetooth", or "Settings" at Home
@@ -3410,9 +3465,12 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return
             state["done"] = True
             if keep:
-                for n_, nl, _o in changes:
-                    save_monitor(n_, nl)
-                win.toast("Saved — it stays like this")
+                try:
+                    for n_, nl, _o in changes:
+                        save_monitor(n_, nl)
+                    win.toast("Saved — it stays like this")
+                except OSError:
+                    win.toast("Couldn't save that — it lasts until you sign out")
             else:
                 for _n, _nl, ol in reversed(changes):
                     apply(ol)
@@ -4535,7 +4593,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             def set_app(v, name=name):
                 good, why = act(tool, "--set", name, v, timeout=20)
                 if not good:
-                    return False, f"{name} didn't change"
+                    return False, why if "notifications" in prime_state.damaged() else f"{name} didn't change"
                 try:
                     really = json.loads(sh(tool, "--apps", timeout=8)).get(name, {}).get("state")
                 except ValueError:
@@ -5526,8 +5584,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         auto = None
         if st.get("chosen"):
             auto = switch(win, gb_, "Back up automatically", "Every hour while the drive is plugged in",
-                          st.get("auto", True), lambda on: (bool(backup_tool("set-auto", "on" if on else "off")),
-                                                            "Backs up every hour" if on else "Automatic backups off"))
+                          st.get("auto", True), lambda on: (
+                              lambda res: done(res.get("ok"), "Backs up every hour" if on else "Automatic backups off",
+                                               res.get("message") or "That didn't change")
+                          )(backup_tool("set-auto", "on" if on else "off") or {}))
         restore = Adw.ActionRow(title="Open a backup", subtitle="Get back a file as it was in an earlier backup")
         open_b = Gtk.Button(label="Open…", valign=Gtk.Align.CENTER)
         restore.add_suffix(open_b)
@@ -5819,7 +5879,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
 
             def pick(v, kind=kind):
                 try:
+                    prime_state.guard("shortcut-apps")
                     prime_apps.choose(kind, v)
+                except prime_state.Damaged as e:
+                    return False, str(e)
                 except OSError:
                     return False, "Couldn't save that"
                 return done(prime_apps.chosen().get(kind, "") == v,
@@ -7531,6 +7594,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         if requested_page in win.rows:
             win.show(requested_page)
         win.present()
+        if not testing:
+            win.ask_damaged()
         if selftest:
             GLib.timeout_add(300, lambda: run_selftest(win) and False)
         elif screenshots:

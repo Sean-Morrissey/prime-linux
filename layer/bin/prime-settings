@@ -12,6 +12,8 @@ needed, preceded by a desktop backup, written to the audit log, and undoable.
   prime-settings autonomy [LEVEL]             show / set how much Prime may do on its own:
                                                 suggest (ask me first) · auto-user · auto-all
   prime-settings status                       current settings as JSON
+  prime-settings damaged                      the settings files that can't be read, if any
+  prime-settings start-fresh NAME             put such a file away (it is kept) and use the defaults
 
 How the assistant calls it (prime-ask does this — you don't need to):
   prime-settings run <tool> '<json>' --actor ai [--confirm tty|gui|deny] [--untrusted WHAT]
@@ -43,6 +45,10 @@ HOME = os.path.expanduser("~")
 BIN = os.path.dirname(os.path.realpath(__file__))
 LAYER = os.path.realpath(os.path.join(BIN, ".."))
 REPO = os.path.realpath(os.path.join(LAYER, ".."))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_state  # noqa: E402
+
 CFG = os.path.join(HOME, ".config/prime")
 CAPS = os.path.join(CFG, "capabilities.yaml")
 AUDIT = os.path.join(CFG, "audit.jsonl")
@@ -202,6 +208,7 @@ def _atomic_write_text(path, content, mode=0o644):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
             f.flush()
+            os.fsync(f.fileno())    # a power cut must not leave an empty file in its place
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except Exception:
@@ -211,13 +218,12 @@ def _atomic_write_text(path, content, mode=0o644):
 
 
 def load_state():
+    """The saved settings, or the defaults when there are none yet. A file that can't be
+    read is refused, not treated as empty: the next save would replace it."""
     try:
-        with open(STATE, encoding="utf-8") as f:
-            s = json.load(f)
-    except (OSError, ValueError):
-        s = {}
-    if not isinstance(s, dict):
-        s = {}
+        s = prime_state.read("settings")
+    except prime_state.Damaged as e:
+        raise Refuse(str(e))
     s.setdefault("settings", {})
     s.setdefault("shortcuts", [])
     s.setdefault("window_rules", [])
@@ -411,6 +417,13 @@ def backup(reason):
     return path if path and os.path.exists(path) else ""
 
 
+def _put_back(kept):
+    """A restore that didn't happen leaves damaged files where they were."""
+    for kind, where in kept.items():
+        if not os.path.lexists(prime_state.path(kind)):
+            os.rename(where, prime_state.path(kind))
+
+
 def restore_tarball(path, *, save_current=False):
     """Validate before extracting. Hold the archive open while rotation runs."""
     undo_path = None
@@ -418,15 +431,25 @@ def restore_tarball(path, *, save_current=False):
         if run(["tar", "-tzf", "-"], stdin=archive, stdout=subprocess.DEVNULL).returncode:
             raise Refuse("This saved copy is damaged. Choose another copy.")
         archive.seek(0)
+        # a damaged settings file would be replaced by the one in the copy: keep it first
+        kept = {}
+        try:
+            for kind in prime_state.damaged():
+                kept[kind] = prime_state.set_aside(kind)
+        except OSError as e:
+            _put_back(kept)
+            raise Refuse(f"Couldn't keep your damaged settings file, so nothing was restored: {e.strerror}.")
         if save_current:
             saved = run([os.path.join(BIN, "prime-desktop-backup"), "save", "before-restore"])
             undo_path = saved.stdout.strip()
             if saved.returncode or not os.path.isfile(undo_path):
+                _put_back(kept)
                 raise Refuse("Couldn't save your current settings. Check free space and try again.")
         r = run(["tar", "-C", HOME, "-xzf", "-",
                  "--exclude=.config/prime/capabilities.yaml", "--exclude=.config/prime/audit.jsonl",
                  "--exclude=.config/prime/ai.key"], stdin=archive)
     if r.returncode:
+        _put_back(kept)
         raise Refuse("Restore was interrupted. Choose the copy saved just before restoring.")
     # the copy brings its own timetable, backup drive and schedules: their timers follow
     sync_timers()
@@ -668,22 +691,29 @@ def write_hypr(state):
         run(["hyprctl", "reload"])
 
 
-def _write_keyboard_conf(layout):
-    conf = os.path.join(HOME, ".config/hypr/keyboard.conf")
-    existing = []
-    if os.path.exists(conf):
-        try:
-            existing = open(conf, encoding="utf-8").read().splitlines()
-        except OSError:
-            existing = []
-    extras = [ln for ln in existing if re.match(r"^\s*(kb_variant|kb_options|kb_model|kb_rules)\s*=", ln)]
+KEYBOARD_CONF = os.path.join(HOME, ".config/hypr/keyboard.conf")
+
+
+def _keyboard_extras():
+    """The person's own lines in keyboard.conf, which a rewrite keeps."""
+    try:
+        with open(KEYBOARD_CONF, encoding="utf-8") as f:
+            existing = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        raise Refuse("Your keyboard layout file (~/.config/hypr/keyboard.conf) can't be read, so nothing was changed.")
+    return [ln for ln in existing if re.match(r"^\s*(kb_variant|kb_options|kb_model|kb_rules)\s*=", ln)]
+
+
+def _write_keyboard_conf(layout, extras):
     lines = [
         "# Keyboard layouts — written by Settings → Keyboard layout.",
         "# Switch between them with Super+Ctrl+Space. You can edit this file too.",
         "input {",
         f"    kb_layout = {layout}",
     ] + extras + ["}"]
-    _atomic_write_text(conf, "\n".join(lines) + "\n")
+    _atomic_write_text(KEYBOARD_CONF, "\n".join(lines) + "\n")
     if live():
         run([os.path.join(BIN, "prime-hypr"), "keyword", "input:kb_layout", layout])
         run(["pkill", "-RTMIN+11", "-x", "waybar"])
@@ -793,7 +823,6 @@ def _apply_clock():
     """The time format shows on the bar and the lock screen: rebuild the lock
     screen's theme file always, and reload the bar only in the real session."""
     try:
-        sys.path.insert(0, os.path.join(LAYER, "lib"))
         import prime_tokens
         prime_tokens.generate_all(home=HOME, layer=LAYER)
     except Exception:  # the theme files are rebuilt again at the next sign-in
@@ -917,10 +946,11 @@ def apply_state(state):
     s = state["settings"]
     previous = load_state()["settings"]
     warning = ""
+    keyboard_extras = _keyboard_extras() if "keyboard_layout" in s else []
     write_hypr(state)
     save_state(state)
     if "keyboard_layout" in s:
-        _write_keyboard_conf(s["keyboard_layout"])
+        _write_keyboard_conf(s["keyboard_layout"], keyboard_extras)
     _write_hypridle_conf(s)
     apply_night_light(s.get("night_light", "off"), s.get("night_light_temp"), s)
     if any(previous.get(k) != s.get(k) for k in NOTIFY_KEYS):
@@ -2227,6 +2257,33 @@ def notify(title, body):
              "-a", os.path.join(BIN, "prime-system-settings") + " --page about"])
 
 
+# ── a settings file that can't be read ───────────────────────────────────────
+def start_fresh(kind):
+    """The person chose the defaults over a file that can't be read. The file is moved
+    away untouched first; if that fails, nothing changes. Returns (worked, message)."""
+    if kind not in prime_state.FILES:
+        return False, "Name one of: " + ", ".join(prime_state.FILES)
+    name, warning = prime_state.FILES[kind][1], ""
+    with settings_lock():
+        if kind not in prime_state.damaged():
+            return False, f"Your {name} is fine, so nothing was changed."
+        try:
+            kept = prime_state.set_aside(kind)
+        except OSError as e:
+            return False, f"Couldn't keep a copy of the damaged file, so nothing was changed: {e.strerror}."
+        if kind == "settings":
+            try:                         # the window manager's block still holds the old choices
+                warning = apply_state(load_state())
+            except (Refuse, OSError) as e:
+                warning = f" Not everything could be put back to the defaults: {e}"
+    audit({"id": uuid.uuid4().hex[:10], "actor": "user", "tool": "start_fresh", "status": "done",
+           "summary": f"start fresh with a new {name} (the damaged one is kept as {kept})"})
+    sync_timers()
+    if kind in ("settings", "notifications"):
+        run([os.path.join(BIN, "prime-notifications"), "--write-config"], timeout=30)
+    return True, f"Started fresh. The damaged file is kept as {kept.replace(HOME, '~', 1)}.{warning}"
+
+
 # ── command line ─────────────────────────────────────────────────────────────
 def say(line, kind="text"):
     """A line for a person: a row in the Prime window (prime-panel), plain text in a terminal."""
@@ -2256,7 +2313,10 @@ def main(argv):
     if cmd == "--night-light-tick":
         # prime-night-light.timer, every ten minutes: brings a scheduled night
         # light on and off without the user having to touch anything.
-        s = load_state()["settings"]
+        try:
+            s = load_state()["settings"]
+        except Refuse:
+            return 0                     # leave the screen as it is; Settings asks about the file
         if s.get("night_light", "off") != "schedule":
             return 0
         want = night_light_warm(s)
@@ -2293,8 +2353,23 @@ def main(argv):
         print(f"{len(tools)} tools, all wired")
         return 0
     if cmd == "status":
-        print(json.dumps(t_get_status({}).do()[0], indent=2))
+        try:
+            print(json.dumps(t_get_status({}).do()[0], indent=2))
+        except Refuse as e:
+            print(e, file=sys.stderr)
+            return 1
         return 0
+    if cmd == "damaged":
+        for kind in prime_state.damaged():
+            say(f"{kind}: {prime_state.path(kind)}")
+        return 0
+    if cmd == "start-fresh":
+        if os.environ.get("PRIME_ACTOR") == "ai":
+            print("Prime can't decide this — only you can.", file=sys.stderr)
+            return 1
+        good, msg = start_fresh(argv[1] if len(argv) > 1 else "")
+        print(msg, file=sys.stdout if good else sys.stderr)
+        return 0 if good else 1
     if cmd == "log":
         cmd_log(int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 30)
         return 0

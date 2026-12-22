@@ -43,6 +43,9 @@ CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "prime")
 LAYER = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(LAYER, "bin")
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(LAYER, "lib"))
+import prime_state  # noqa: E402
 DEFAULT_CONF = os.path.join(LAYER, "default/swaync/config.json")
 OUR_CONF = os.path.join(CFG, "notifications.json")
 GEN_CONF = os.path.join(CFG, "swaync.json")
@@ -78,6 +81,7 @@ def load() -> dict:
 
 
 def save(d: dict):
+    prime_state.guard("notifications")      # never over a file that couldn't be read
     _write(OUR_CONF, json.dumps(d, indent=2, sort_keys=True) + "\n")
 
 
@@ -205,7 +209,10 @@ def seen(name: str) -> int:
         for n in oldest[:len(d["apps"]) - MAX_APPS]:
             if d["apps"][n].get("state", "normal") == "normal":
                 del d["apps"][n]
-    save(d)
+    try:
+        save(d)
+    except prime_state.Damaged:
+        pass                                # runs for every notification: Settings asks, not this
     return 0
 
 
@@ -284,6 +291,14 @@ def main(argv) -> int:
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0 if argv else 2
+    try:
+        return command(argv)
+    except prime_state.Damaged as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+def command(argv) -> int:
     cmd = argv[0]
     if cmd == "--seen" and len(argv) > 1:
         return seen(argv[1])

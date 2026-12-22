@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build matching portable archives from the committed tree. No install step.
-# The same commit always gives byte-identical archives (git archive is
-# deterministic), so anyone can rebuild them and compare SHA256SUMS.
+# The same commit always gives the same uncompressed tar (git archive is
+# deterministic); the .tar.gz bytes match only with the same git and zlib, so a
+# rebuild is compared with `gzip -dc FILE | sha256sum` (docs/INSTALL.md).
 # What goes in each archive is listed once, in layer/lib/prime_core_files.py
 # (CORE_ARCHIVE and ADDONS_ARCHIVE), which `prime-core remove-core` also uses.
 #

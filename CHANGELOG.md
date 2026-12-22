@@ -17,7 +17,7 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 
 ### Add-ons and the developer toolkit
 
-- **Make your own add-on** with `prime-core create`, from three templates (a launcher, a right-click file action, a workflow of several steps), then check it with `validate` and `test` and share it with `pack`. The same commit always packs the same bytes.
+- **Make your own add-on** with `prime-core create`, from three templates (a launcher, a right-click file action, a workflow of several steps), then check it with `validate` and `test` and share it with `pack`. The same files always pack the same bytes with the same Python and zlib.
 - **Installing an add-on shows what it can do before anything happens.** Core sorts add-ons into three kinds by what they contain: *portable* add-ons only open desktop tools and start named apps, and install with the ordinary confirmation; one that *runs commands* also needs `--allow-commands`; one that *runs its own code* needs `--allow-code`. Every file and command is listed, and text in an add-on can't disguise or hide those lines.
 - **Archives are checked before they are unpacked**: links, `..`, hidden files, oversized or deeply nested archives, unprintable names and code hidden in settings files are refused, and nothing is left behind when an install is refused or interrupted.
 - **The official add-ons come as their own download**, and `prime-core addon install-collection` checks it against the release checksums before installing. Installing enables nothing.
@@ -39,7 +39,8 @@ Release candidate. Prime Core runs on other Linux distributions, add-ons can be 
 ### Tests and release process
 
 - **The release gate runs every suite**, including the twelve that existed but were never part of it, the new add-on and Core container tests, and a check that no new test can be left out. It writes a summary table and prints how many suites ran, failed and printed a SKIP line, so a skipped test is never read as a pass. The three v2026.10.0 recovery scenarios run when the archived history is available, and the summary says whether they did.
-- **Separate release downloads**, built from the committed revision only, with the same bytes every time: Core, the official add-ons, the add-on toolkit, the desktop tree, the desktop as a git bundle for signed updates, the complete source, and SHA256SUMS. docs/RELEASE.md lists them and the owner's signing steps.
+- **Separate release downloads**, built from the committed revision only: Core, the official add-ons, the add-on toolkit, the desktop tree, the desktop as a git bundle for signed updates, the complete source, SHA256SUMS with its signature, and SHA256SUMS-uncompressed. The archives' uncompressed contents are the same for the same commit; the compressed bytes only with the same git and zlib. docs/RELEASE.md lists them and the owner's signing steps.
+- **Checking a download starts with the signature**: docs/INSTALL.md now checks `SHA256SUMS.asc` first, then each file, and compares a rebuilt Core or add-on archive by its uncompressed contents, which do not depend on the computer's zlib.
 - **The people named in commit and tag details are checked**, not only file contents: every author, committer, tagger and co-author after rc.5 must be an approved identity. New commits use the project's own no-reply address.
 - **The desktop tests no longer write into the installed copy** and treat a switched-off optional add-on as off rather than broken.
 - shellcheck 0.12 warnings fixed: checks that read a command's output through `grep -q` could report "no match" by mistake.

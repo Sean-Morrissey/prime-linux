@@ -126,16 +126,21 @@ and outside the checkout. Nothing is signed.
 | `prime-desktop-VERSION-from-TAG.bundle` | With `--from TAG`: only the history since `TAG` (needs a checkout that has it), like the rc.5 upgrade bundle |
 | `prime-linux-VERSION-source.tar.gz` | The complete source, `git archive` of the commit |
 | `INSTALL.md`, `RECOVERY.md` | Copied from `docs/` when the commit has them; a warning says when one is missing |
+| `SHA256SUMS-uncompressed` | The SHA-256 of each `.tar.gz` after decompressing it, listed as `NAME.tar`. It does not depend on zlib, so someone who rebuilds an archive on another computer compares against this (docs/INSTALL.md). `SHA256SUMS` covers it, so the signature does too |
 | `SHA256SUMS` | Every file above |
 
-The tarballs are `git archive` output, so the same commit gives the same bytes with
-the same git and zlib; zlib-ng can compress differently (backlog D98), which never
-affects checking a download against `SHA256SUMS`. A bundle's bytes depend on the
+The tarballs are `git archive` output, so the same commit gives the same
+uncompressed tar anywhere, and the same `.tar.gz` bytes only with the same git and
+zlib: zlib and zlib-ng compress differently (backlog D98). That never affects
+checking a download against `SHA256SUMS`; a rebuild is compared by its
+uncompressed stream (`gzip -dc FILE | sha256sum`) against the download or
+`SHA256SUMS-uncompressed`. A bundle's bytes depend on the
 repository it was made from, so check a bundle with `git bundle verify` and its
 signed tag, not by rebuilding it. The bundle carries the commit history, so the
 identities on commits up to rc.5 travel with it (see the changelog's known
 limitations). `tests/check-release-artifacts.sh` (gate group `rc6`) builds twice
-and compares, checks every archive's members, layout and personal details, and runs
+and compares (compressed bytes and uncompressed tar, and a `package-core.sh` rebuild
+against `SHA256SUMS-uncompressed`), checks every archive's members, layout and personal details, and runs
 the packaged Core from its archive outside the checkout.
 
 ### Signing the artifacts (owner)

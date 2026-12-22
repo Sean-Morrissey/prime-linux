@@ -21,6 +21,8 @@
 #   prime-desktop-VERSION-from-TAG.bundle  with --from: only what is new since TAG
 #   prime-linux-VERSION-source.tar.gz    the complete source (git archive)
 #   INSTALL.md, RECOVERY.md              copied from docs/ when the commit has them
+#   SHA256SUMS-uncompressed              sha256 of each .tar.gz's decompressed stream, as NAME.tar
+#                                        (the same on any zlib; a rebuild compares against it)
 #   SHA256SUMS                           every file above
 set -euo pipefail
 umask 022
@@ -119,6 +121,11 @@ for doc in INSTALL.md RECOVERY.md; do
         warn "docs/$doc is not in $commit; $doc is missing from the release"
     fi
 done
+# The compressed bytes depend on the zlib git links (zlib and zlib-ng differ); the
+# tar inside does not. SHA256SUMS covers this file, so its signature covers it too.
+( cd "$stage" && for f in $(LC_ALL=C find . -maxdepth 1 -type f -name '*.tar.gz' -printf '%P\n' | LC_ALL=C sort); do
+      printf '%s  %s\n' "$(gzip -dc -- "$f" | sha256sum | cut -d' ' -f1)" "${f%.gz}"
+  done > SHA256SUMS-uncompressed )
 ( cd "$stage" && LC_ALL=C find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort |
     xargs -d '\n' sha256sum -- > SHA256SUMS )
 chmod 644 "$stage"/*

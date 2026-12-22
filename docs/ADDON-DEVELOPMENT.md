@@ -94,8 +94,8 @@ prime-core pack my-viewer -o ~/Desktop
 ```
 
 This writes `my-viewer-0.1.0.tar.gz` and `my-viewer-0.1.0.tar.gz.sha256`.
-Packing the same files always gives the same bytes, so the checksum identifies
-the add-on. Share both files. The other person installs it with:
+Packing the same files gives the same bytes with the same Python and zlib, so
+the checksum identifies the add-on. Share both files. The other person installs it with:
 
 ```sh
 prime-core addon install my-viewer-0.1.0.tar.gz

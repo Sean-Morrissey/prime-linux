@@ -129,7 +129,7 @@ and outside the checkout. Nothing is signed.
 | `SHA256SUMS` | Every file above |
 
 The tarballs are `git archive` output, so the same commit gives the same bytes with
-the same git and zlib; zlib-ng can compress differently (backlog D108), which never
+the same git and zlib; zlib-ng can compress differently (backlog D98), which never
 affects checking a download against `SHA256SUMS`. A bundle's bytes depend on the
 repository it was made from, so check a bundle with `git bundle verify` and its
 signed tag, not by rebuilding it. The bundle carries the commit history, so the

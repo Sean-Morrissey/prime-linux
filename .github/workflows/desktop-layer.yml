@@ -80,6 +80,8 @@ jobs:
           python3 tests/check-desktop-review.py
       - name: Syntax (bash -n, Python AST, JSON)
         run: bash tests/check-syntax.sh
+      - name: Every test suite is in the release gate or explained
+        run: bash tests/check-gate-registry.sh
       - name: Static suite (layer, menus, bar, wording, GTK windows)
         run: bash tests/check-static.sh
       - name: Design tokens schema, WCAG contrast and generated outputs

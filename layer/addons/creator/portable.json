@@ -1,10 +1,101 @@
 {
-  "version": 1,
+  "version": 2,
+  "name": "creator",
   "title": "Creator",
+  "description": "Kdenlive, Blender, Krita, GIMP, OBS and Audacity — with your graphics card doing the video encoding",
+  "addon_version": "2026.12.3",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "kind": "pack",
+  "license": "MIT",
   "actions": {
-    "blender": ["launch", "blender", "org.blender.Blender"],
-    "krita": ["launch", "krita", "org.kde.krita"],
-    "kdenlive": ["launch", "kdenlive", "org.kde.kdenlive"],
-    "obs": ["launch", "obs", "com.obsproject.Studio"]
+    "blender": [
+      "launch",
+      "blender",
+      "org.blender.Blender"
+    ],
+    "krita": [
+      "launch",
+      "krita",
+      "org.kde.krita"
+    ],
+    "kdenlive": [
+      "launch",
+      "kdenlive",
+      "org.kde.kdenlive"
+    ],
+    "obs": [
+      "launch",
+      "obs",
+      "com.obsproject.Studio"
+    ]
+  },
+  "dependencies": [
+    {
+      "app": "blender",
+      "flatpak": "org.blender.Blender",
+      "optional": true,
+      "why": "3D"
+    },
+    {
+      "app": "krita",
+      "flatpak": "org.kde.krita",
+      "optional": true,
+      "why": "drawing and painting"
+    },
+    {
+      "app": "kdenlive",
+      "flatpak": "org.kde.kdenlive",
+      "optional": true,
+      "why": "video editing"
+    },
+    {
+      "app": "gimp",
+      "flatpak": "org.gimp.GIMP",
+      "optional": true,
+      "why": "photo editing"
+    },
+    {
+      "app": "audacity",
+      "flatpak": "org.audacityteam.Audacity",
+      "optional": true,
+      "why": "sound editing"
+    },
+    {
+      "app": "obs",
+      "command": "obs",
+      "flatpak": "com.obsproject.Studio",
+      "optional": true,
+      "why": "recording and streaming"
+    }
+  ],
+  "menu": [
+    {
+      "action": "blender",
+      "label": "Blender"
+    },
+    {
+      "action": "krita",
+      "label": "Krita"
+    },
+    {
+      "action": "kdenlive",
+      "label": "Kdenlive"
+    },
+    {
+      "action": "obs",
+      "label": "OBS Studio"
+    }
+  ],
+  "enables": {
+    "hooks": {
+      "setup": "bin/prime-creator setup",
+      "check": "bin/prime-creator check"
+    },
+    "services": [],
+    "changes": [
+      "Prime Desktop: installs Kdenlive, Blender, Krita, GIMP, OBS Studio, Audacity and the video-encoding drivers for this graphics card",
+      "Prime Desktop: Creator menu and shortcuts; GPU rendering for Blender is a separate menu row that shows its size first"
+    ]
   }
 }

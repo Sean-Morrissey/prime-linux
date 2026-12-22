@@ -7,7 +7,7 @@ You keep your CachyOS kernel, packages, hardware support and original desktop.
 
 ## Modular preview
 
-[Prime Core](docs/CORE.md) opens your desktop tools, translates application requests for several Linux package managers, and runs portable add-on actions. Start with Core alone, add the five-pack collection, or create a personal action with `prime-core create`. The full desktop installer targets CachyOS and Arch.
+[Prime Core](docs/CORE.md) opens your desktop tools, translates application requests for several Linux package managers, and runs portable add-on actions. Start with Core alone, add the five-pack collection, or create a personal action with `prime-core create` and share it ([making add-ons](docs/ADDON-DEVELOPMENT.md)). The full desktop installer targets CachyOS and Arch.
 
 ## Screenshots
 

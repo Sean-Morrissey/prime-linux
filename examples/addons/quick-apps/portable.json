@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "name": "quick-apps",
+  "title": "Quick apps",
+  "description": "Open your files, a terminal or the office suite from one menu",
+  "addon_version": "1.0.0",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "license": "MIT",
+  "actions": {
+    "files": ["open", "files"],
+    "terminal": ["open", "terminal"],
+    "office": ["launch", "libreoffice", "org.libreoffice.LibreOffice"]
+  },
+  "dependencies": [
+    {"app": "libreoffice", "flatpak": "org.libreoffice.LibreOffice", "optional": true,
+     "why": "the office suite"}
+  ],
+  "menu": [
+    {"action": "files", "label": "Files"},
+    {"action": "terminal", "label": "Terminal"},
+    {"action": "office", "label": "Office", "hint": "LibreOffice"}
+  ]
+}

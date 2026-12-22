@@ -87,13 +87,13 @@ class CoreTests(unittest.TestCase):
     def test_package_routes(self):
         core = runpy.run_path(str(CORE))
         for system, expected in [
-            ("arch", "pacman -S --needed libreoffice-fresh github-cli"),
-            ("cachyos", "pacman -S --needed libreoffice-fresh github-cli"),
-            ("ubuntu", "apt-get install libreoffice gh"),
-            ("debian", "apt-get install libreoffice gh"),
-            ("fedora", "dnf install libreoffice gh"),
-            ("opensuse-leap", "zypper install libreoffice gh"),
-            ("opensuse-tumbleweed", "zypper install libreoffice gh"),
+            ("arch", "pacman -S --needed -- libreoffice-fresh github-cli"),
+            ("cachyos", "pacman -S --needed -- libreoffice-fresh github-cli"),
+            ("ubuntu", "apt-get install -- libreoffice gh"),
+            ("debian", "apt-get install -- libreoffice gh"),
+            ("fedora", "dnf install -- libreoffice gh"),
+            ("opensuse-leap", "zypper install -- libreoffice gh"),
+            ("opensuse-tumbleweed", "zypper install -- libreoffice gh"),
         ]:
             with self.subTest(system=system):
                 command = core["package_command"](system, ["libreoffice", "github-cli", "libreoffice"])
@@ -114,7 +114,7 @@ class CoreTests(unittest.TestCase):
              patch("subprocess.run", side_effect=[policy, installed]) as run:
             self.assertEqual(core["main"](), 7)
             self.assertEqual(run.call_args_list[0].args[0], ["apt-cache", "policy", "--", "gh"])
-            run.assert_called_with(["sudo", "apt-get", "install", "gh"])
+            run.assert_called_with(["sudo", "apt-get", "install", "--", "gh"])
             self.assertEqual(run.call_count, 2)
 
 

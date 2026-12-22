@@ -1,10 +1,89 @@
 {
-  "version": 1,
+  "version": 2,
+  "name": "student",
   "title": "Student",
+  "description": "Local Markdown notes, citations (Zotero), LibreOffice, PDF annotation, a Focus mode and a Study folder",
+  "addon_version": "2026.12.3",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "kind": "pack",
+  "license": "MIT",
   "actions": {
-    "notes": ["open", "notes"],
-    "writer": ["launch", "libreoffice", "org.libreoffice.LibreOffice"],
-    "zotero": ["launch", "zotero", "org.zotero.Zotero"],
-    "calculator": ["open", "calculator"]
+    "notes": [
+      "open",
+      "notes"
+    ],
+    "writer": [
+      "launch",
+      "libreoffice",
+      "org.libreoffice.LibreOffice"
+    ],
+    "zotero": [
+      "launch",
+      "zotero",
+      "org.zotero.Zotero"
+    ],
+    "calculator": [
+      "open",
+      "calculator"
+    ]
+  },
+  "dependencies": [
+    {
+      "app": "libreoffice",
+      "flatpak": "org.libreoffice.LibreOffice",
+      "optional": true,
+      "why": "documents, spreadsheets and slides"
+    },
+    {
+      "app": "xournalpp",
+      "optional": true,
+      "why": "annotate PDFs and handwrite"
+    },
+    {
+      "app": "zotero",
+      "flatpak": "org.zotero.Zotero",
+      "optional": true,
+      "why": "citations"
+    }
+  ],
+  "menu": [
+    {
+      "action": "notes",
+      "label": "Notes"
+    },
+    {
+      "action": "writer",
+      "label": "LibreOffice"
+    },
+    {
+      "action": "zotero",
+      "label": "Zotero",
+      "hint": "citations"
+    }
+  ],
+  "settings": [
+    {
+      "key": "focus_minutes",
+      "label": "Focus mode length (minutes)",
+      "type": "number",
+      "default": 25,
+      "min": 5,
+      "max": 180,
+      "help": "Super+Alt+F; PRIME_FOCUS_MINUTES still wins when set"
+    }
+  ],
+  "enables": {
+    "hooks": {
+      "setup": "bin/prime-student setup",
+      "teardown": "bin/prime-student teardown",
+      "check": "bin/prime-student check"
+    },
+    "services": [],
+    "changes": [
+      "Prime Desktop: installs LibreOffice, Xournal++, PDF Arranger and Zotero (Flathub)",
+      "Prime Desktop: makes ~/Study (Notes, Classes, Reading, Assignments) with a file-manager bookmark",
+      "Prime Desktop: Focus mode (Super+Alt+F) with a bar countdown, and the AI tutor shortcut"
+    ]
   }
 }

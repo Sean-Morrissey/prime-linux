@@ -88,6 +88,13 @@ jobs:
         run: bash tests/check-cli-metadata.sh
       - name: Spotlight provider isolation and offline launch
         run: python3 tests/check-spotlight-providers.py
+      - name: Prime Core, its distribution adapters and the add-on toolkit (each in a throwaway home)
+        run: |
+          for suite in tests/check-core.py tests/check-core-adapters.py tests/check-addon-kit.py; do
+            home=$(mktemp -d)
+            env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home" USER=test LANG=C.UTF-8 \
+              PYTHONDONTWRITEBYTECODE=1 python3 "$suite"
+          done
       - name: Timetable reminders and schedule parser
         run: bash tests/check-timetable.sh
       - name: Menus and Start menu

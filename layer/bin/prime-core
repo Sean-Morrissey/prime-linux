@@ -12,6 +12,7 @@ import sys
 
 LAYER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LAYER / "lib"))
+import prime_addon_cli
 import prime_apps
 import prime_modules
 
@@ -77,49 +78,16 @@ def main():
                           help="let the package manager proceed without asking")
     remove = commands.add_parser("remove-core", help="delete this extracted Core folder")
     remove.add_argument("--personal-addons", action="store_true",
-                        help="also delete personal add-ons in ~/.config/prime/addons.d")
+                        help="also move personal add-ons in ~/.config/prime/addons.d to a backup")
     remove.add_argument("--preview", action="store_true")
-    commands.add_parser("list", help="show portable add-ons and their actions")
-    action = commands.add_parser("run", help="run an add-on action")
-    action.add_argument("name")
-    action.add_argument("action")
-    action.add_argument("--preview", action="store_true")
-    create = commands.add_parser("create", help="make a personal add-on, initially off")
-    create.add_argument("name")
-    source = create.add_mutually_exclusive_group()
-    source.add_argument("--role", choices=ROLES, default="files")
-    source.add_argument("--command", nargs=argparse.REMAINDER, help="program followed by its arguments")
-    validate = commands.add_parser("validate", help="check a portable manifest without running it")
-    validate.add_argument("name")
+    remove.add_argument("--yes", action="store_true", help="agree without asking")
+    prime_addon_cli.register(commands, ROLES)   # list run create validate test pack addon …
     args = parser.parse_args()
-    if args.verb == "create":
-        initial = ["open", args.role] if args.command is None else ["exec", *args.command]
-        folder = prime_modules.create(args.name, initial, ROLES)
-        print(f"Edit the new action in {folder / 'portable.json'}")
-        print(f"Preview with prime-core run {args.name} start --preview")
-        return 0
-    if args.verb == "validate":
-        title, actions = prime_modules.read(args.name, ROLES)
-        print(f"{title} · valid portable actions · {', '.join(actions)}")
-        return 0
-    if args.verb == "list":
-        names = prime_modules.names()
-        if not names:
-            print("No portable add-ons yet. Unpack the main add-ons beside Core.")
-        failed = False
-        for name in names:
-            try:
-                title, actions = prime_modules.read(name, ROLES)
-                print(f"{name} ({title})  {'  '.join(actions)}")
-            except (OSError, ValueError) as error:
-                print(f"{name} — {error}", file=sys.stderr)
-                failed = True
-        return int(failed)
-    if args.verb == "run":
-        _, actions = prime_modules.read(args.name, ROLES)
-        if args.action not in actions:
-            raise ValueError(f"Choose an action from {', '.join(actions)}.")
-        return execute(prime_modules.command(actions[args.action], desktop_command), args.preview)
+    if args.verb in prime_addon_cli.VERBS:
+        return prime_addon_cli.dispatch(args, globals())
+    if args.verb == "install" and any(app.endswith((".tar.gz", ".tgz")) for app in args.apps):
+        print("To install an add-on archive, use: prime-core addon install ARCHIVE", file=sys.stderr)
+        return 2
     release = prime_distro.detect()
     if args.verb == "status":
         info = prime_distro.describe(release)
@@ -137,10 +105,22 @@ def main():
     if args.verb == "remove-core":
         personal = prime_modules.PERSONAL
         targets = prime_core_files.removal_plan(LAYER.parent, personal, args.personal_addons)
+        safe = prime_addon_cli.kit.safe
+        ask = args.preview or not args.yes
         for target in targets:
-            print(f"{'Would remove' if args.preview else 'Removing'} {target}")
+            if target.parent == personal:
+                print(f"{'Would move' if ask else 'Moving'} {safe(target)} to a backup in "
+                      f"{safe(prime_core_files.backup_folder(target).parent)}")
+            else:
+                print(f"{'Would remove' if ask else 'Removing'} {safe(target)}")
         if not args.preview:
-            prime_core_files.remove(targets)
+            if not args.yes:
+                if not sys.stdin.isatty():
+                    raise CoreError("Nothing was removed. Read the list above, then run again with "
+                                    "--yes to agree.", prime_distro.CONFIRM)
+                if input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
+                    raise CoreError("Nothing was removed.", prime_distro.CONFIRM)
+            prime_core_files.remove(targets, personal)
         for line in prime_core_files.kept(personal, args.personal_addons):
             print(line)
         return 0
@@ -151,6 +131,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:     # the reader went away (| head): stop quietly
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(141)
     except (OSError, ValueError) as error:
         print(f"Prime Core — {error}", file=sys.stderr)
         sys.exit(getattr(error, "code", 1) if isinstance(error, CoreError) else 1)

@@ -1,0 +1,13 @@
+{
+  "name": "prime-official",
+  "title": "Prime add-on collection",
+  "version": "2026.12.3",
+  "core_api": 1,
+  "addons": [
+    "ai",
+    "coding",
+    "creator",
+    "gaming",
+    "student"
+  ]
+}

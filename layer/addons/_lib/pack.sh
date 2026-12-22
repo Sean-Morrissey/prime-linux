@@ -82,6 +82,15 @@ gpus() {
     [ $found = 1 ] || echo none
 }
 
+# addon_setting <addon> <key> <default> — the user's choice from
+# `prime-core addon config` (~/.config/prime/addons.d/<addon>.settings.json),
+# or the default when it isn't set or can't be read. Prints one line.
+addon_setting() {
+    local f="${PRIME_PERSONAL_ADDONS:-$HOME/.config/prime/addons.d}/$1.settings.json" v=""
+    [ -f "$f" ] && have jq && v="$(jq -r --arg k "$2" 'if type == "object" and has($k) and (.[$k] | type) != "object" and (.[$k] | type) != "array" then .[$k] else empty end' "$f" 2>/dev/null | head -1)"
+    printf '%s\n' "${v:-$3}"
+}
+
 # rc_add <file> <tag> <line> — add one line to a shell startup file, marked so
 # rc_remove can take exactly that line out again. Never touches anything else.
 rc_add() {

@@ -1,0 +1,72 @@
+{
+  "version": 2,
+  "name": "open-in-studio",
+  "title": "Open in Prime Studio",
+  "description": "Open 3D files from the file manager in Prime Studio, or in Blender when Prime Studio isn't installed",
+  "addon_version": "1.0.0",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "license": "MIT",
+  "actions": {
+    "studio": [
+      "launch",
+      "prime-studio"
+    ],
+    "blender": [
+      "exec",
+      "blender",
+      "--python-expr",
+      "import bpy,sys,os;a=sys.argv;fs=a[a.index('--')+1:] if '--' in a else [];o=bpy.ops;m={'.blend':o.wm.open_mainfile,'.stl':o.wm.stl_import,'.obj':o.wm.obj_import,'.ply':o.wm.ply_import,'.fbx':o.import_scene.fbx,'.glb':o.import_scene.gltf,'.gltf':o.import_scene.gltf};[m[os.path.splitext(f)[1].lower()](filepath=f) if os.path.splitext(f)[1].lower() in m else print('Prime: Blender cannot import',f) for f in fs]",
+      "--"
+    ],
+    "open": [
+      "first",
+      "studio",
+      "blender"
+    ]
+  },
+  "dependencies": [
+    {
+      "app": "blender",
+      "optional": true,
+      "why": "opens the files when Prime Studio isn't installed"
+    }
+  ],
+  "menu": [
+    {
+      "action": "open",
+      "label": "Prime Studio",
+      "hint": "3D models: Prime Studio, or Blender"
+    }
+  ],
+  "file_actions": [
+    {
+      "action": "open",
+      "label": "Open in Prime Studio",
+      "extensions": [
+        "stl",
+        "obj",
+        "3mf",
+        "step",
+        "stp",
+        "blend",
+        "ply",
+        "fbx",
+        "glb",
+        "gltf"
+      ],
+      "mime_types": [
+        "model/stl",
+        "model/x.stl-ascii",
+        "model/x.stl-binary",
+        "model/obj",
+        "model/3mf",
+        "model/step",
+        "application/x-blender",
+        "model/gltf-binary",
+        "model/gltf+json"
+      ],
+      "selection": "multiple"
+    }
+  ]
+}

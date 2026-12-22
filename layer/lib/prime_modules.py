@@ -34,6 +34,10 @@ def read(name, roles):
 
 def validate(data, name, roles):
     path = f"{name}/portable.json"
+    if isinstance(data, dict) and data.get("version") == 2:
+        import prime_addon_kit   # format 2 (docs/ADDON-DEVELOPMENT.md) lives in the toolkit
+        manifest = prime_addon_kit.validate(data, name, roles)
+        return manifest["title"], manifest["actions"]
     if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError(f"{name} needs a version 1 manifest.")
     title = data.get("title")

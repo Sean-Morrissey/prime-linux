@@ -105,7 +105,7 @@ strip_markup() { printf '%s' "$1" | sed 's/<[^>]*>//g'; }
 esc() { local s="$1" a='&amp;' l='&lt;' g='&gt;'; s="${s//&/"$a"}"; s="${s//</"$l"}"; s="${s//>/"$g"}"; printf '%s' "$s"; }
 # A fixed-width icon column: Nerd Font glyphs from the Mono family are all one cell
 # wide, so every label starts at the same x, with a real gap after the icon.
-icon_col() { printf '<span font_family="JetBrainsMono Nerd Font Mono" size="large">%s</span>   ' "${1:- }"; }
+icon_col() { printf '<span font_family="JetBrainsMono Nerd Font Mono" size="large">%s</span>   ' "$(esc "${1:- }")"; }
 dim()      { printf '  <span alpha="50%%" size="small">%s</span>' "$(esc "$1")"; }
 
 [ -f "$REGISTRY" ] || { echo "the menu list is missing: $REGISTRY" >&2; notify "The Prime menu couldn't load its list — Update everything (or Super+H) repairs it"; exit 1; }

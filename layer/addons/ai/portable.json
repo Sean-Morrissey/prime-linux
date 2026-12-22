@@ -1,8 +1,41 @@
 {
-  "version": 1,
+  "version": 2,
+  "name": "ai",
   "title": "Ask Prime",
+  "description": "Ask Prime — an AI assistant in Spotlight, right-click menus and screenshots (local model only)",
+  "addon_version": "2026.12.3",
+  "core_api": 1,
+  "min_core": "2026.12.3",
+  "kind": "addon",
+  "license": "MIT",
   "actions": {
-    "ask": ["exec", "gtk-launch", "prime-ask.desktop"],
-    "tutor": ["exec", "gtk-launch", "prime-tutor.desktop"]
+    "ask": [
+      "exec",
+      "gtk-launch",
+      "prime-ask.desktop"
+    ],
+    "tutor": [
+      "exec",
+      "gtk-launch",
+      "prime-tutor.desktop"
+    ]
+  },
+  "dependencies": [],
+  "menu": [
+    {
+      "action": "ask",
+      "label": "Ask Prime"
+    }
+  ],
+  "enables": {
+    "hooks": {
+      "setup": "bin/prime-ai-setup",
+      "check": "bin/prime-ask --test"
+    },
+    "services": [],
+    "changes": [
+      "Connects to a local model server that is already running (localhost only); nothing is downloaded",
+      "Prime Desktop: Ask Prime in Spotlight, right-click rows and screenshot actions"
+    ]
   }
 }

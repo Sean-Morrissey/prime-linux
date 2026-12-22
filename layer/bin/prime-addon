@@ -61,6 +61,13 @@ load() {   # load <dir> — read addon.conf into fresh variables
     SUGGEST_WHEN=""; SUGGEST_WHY=""
     . "$1/addon.conf"
     [ -n "$TITLE" ] || TITLE="$(basename "$1")"
+    # text from an add-on is printed: no control characters reach the terminal
+    TITLE="${TITLE//[[:cntrl:]]/?}"; DESCRIPTION="${DESCRIPTION//[[:cntrl:]]/?}"
+    ICON="${ICON//[[:cntrl:]]/?}"; SUGGEST_WHY="${SUGGEST_WHY//[[:cntrl:]]/?}"
+}
+printable() {   # a filter: control characters, C1 controls and bidi overrides become ?
+    LC_ALL=C sed -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' -e 's/\xc2[\x80-\x9f]/?/g' \
+        -e 's/\xe2\x80[\x8b-\x8f\xaa-\xae]/?/g' -e 's/\xe2\x81[\xa6-\xa9]/?/g'
 }
 need() {   # need <name> — sets D to the add-on's folder (shipped, else personal), or explains and exits
     D="$(addon_dir "${1:-}")" || { echo "No pack or add-on called '${1:-}'. These exist:"; list_all; exit 1; }
@@ -147,14 +154,42 @@ units_unlink() { # units_unlink <dir> — stop its services and remove only the 
     user_bus && systemctl --user daemon-reload
     return 0
 }
+# core_files <dir> <name> on|off — the file-manager actions ("Open in…") and
+# "Open with" entries a portable.json declares; Prime Core writes and removes them.
+core_files() {
+    [ -f "$1/portable.json" ] && [ -x "$LAYER/bin/prime-core" ] || return 0
+    "$LAYER/bin/prime-core" addon integrate "$2" "$3" >/dev/null 2>&1 \
+        || warn "its file-manager actions couldn't be $([ "$3" = on ] && echo added || echo removed) (prime-core addon integrate $2 $3)"
+    return 0
+}
 desktop_files() { # desktop_files <dir> install|remove — app-list entries
-    local f
-    mkdir -p "$HOME/.local/share/applications"
+    # Never replace an entry that isn't this add-on's (another app's, or yours), and
+    # remove only what it wrote: $PACK_STATE/<add-on>.desktop-files records each
+    # entry's name and checksum as written.
+    local f b t new rec apps="$HOME/.local/share/applications"
+    rec="$PACK_STATE/${1##*/}.desktop-files"
+    mkdir -p "$apps"; touch "$rec"
     for f in "$1"/*.desktop; do
         [ -f "$f" ] || continue
-        if [ "$2" = install ]; then sed "s|@LAYER@|$LAYER|g; s|@ADDON@|$1|g" "$f" > "$HOME/.local/share/applications/$(basename "$f")"
-        else rm -f "$HOME/.local/share/applications/$(basename "$f")"; fi
+        b="$(basename "$f")"; t="$apps/$b"
+        new="$(sed "s|@LAYER@|$LAYER|g; s|@ADDON@|$1|g" "$f")"
+        if [ -L "$t" ]; then warn "$b: $t is a link — left alone"; continue; fi
+        if [ "$2" = install ]; then
+            if [ -e "$t" ] && ! desktop_owned "$rec" "$b" "$t" && [ "$(cat "$t")" != "$new" ]; then
+                warn "$b: an app entry with this name is already there and isn't this add-on's — kept it"
+                continue
+            fi
+            printf '%s\n' "$new" > "$t"
+            grep -v "^$b " "$rec" > "$rec.tmp"; mv -f "$rec.tmp" "$rec"
+            echo "$b $(sha256sum < "$t" | cut -d' ' -f1)" >> "$rec"
+        else
+            if [ -f "$t" ] && { desktop_owned "$rec" "$b" "$t" || [ "$(cat "$t")" = "$new" ]; }; then rm -f "$t"; fi
+            grep -v "^$b " "$rec" > "$rec.tmp"; mv -f "$rec.tmp" "$rec"
+        fi
     done
+}
+desktop_owned() { # desktop_owned <record> <name> <file> — the file is exactly what this add-on wrote
+    grep -qx "$2 $(sha256sum < "$3" | cut -d' ' -f1)" "$1" 2>/dev/null
 }
 
 # ── packages ─────────────────────────────────────────────────────────────────
@@ -167,7 +202,7 @@ plan() {   # fills WANT (repo packages for this machine) and UNAVAILABLE
         for p in ${!v:-}; do WANT+=("$p"); done
     done
     for p in $PACKAGES_IF_AVAILABLE; do
-        if pacman -Si "$p" >/dev/null 2>&1; then WANT+=("$p"); else UNAVAILABLE+=("$p"); fi
+        if pacman -Si -- "$p" >/dev/null 2>&1; then WANT+=("$p"); else UNAVAILABLE+=("$p"); fi
     done
     [ ${#WANT[@]} -gt 0 ] && mapfile -t WANT < <(printf '%s\n' "${WANT[@]}" | awk '!seen[$0]++')
     return 0
@@ -211,16 +246,16 @@ record() { local f="$PACK_STATE/$1.installed"; shift; touch "$f"; for x in "$@";
 
 install_repo() {   # install_repo <name> — WANT must be planned
     local missing=() p
-    for p in "${WANT[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 || missing+=("$p"); done
+    for p in "${WANT[@]}"; do pacman -Qq -- "$p" >/dev/null 2>&1 || missing+=("$p"); done
     if [ ${#missing[@]} -eq 0 ]; then say "Everything it needs is already installed."; return 0; fi
     case "$PKG_MODE" in
         skip)  note "(skipping ${#missing[@]} packages: PRIME_ADDON_PACKAGES=skip)"; return 0 ;;
         check) note "checking ${#missing[@]} packages resolve: ${missing[*]}"
-               pacman -Sp --print-format '%n' "${missing[@]}" >/dev/null; return ;;
+               pacman -Sp --print-format '%n' -- "${missing[@]}" >/dev/null; return ;;
     esac
     say "Installing ${#missing[@]} packages: ${missing[*]}"
     say "(this can take a few minutes; it asks for your password once)"
-    sudo pacman -S --needed --noconfirm "${missing[@]}" || return 1
+    sudo pacman -S --needed --noconfirm -- "${missing[@]}" || return 1
     record "$1" "${missing[@]/#/pacman }"
 }
 install_flatpaks() {   # install_flatpaks <name> <ids…> — returns 1 if any failed
@@ -228,13 +263,13 @@ install_flatpaks() {   # install_flatpaks <name> <ids…> — returns 1 if any f
     [ $# -gt 0 ] || return 0
     flathub_ready || return 1
     for id in "$@"; do
-        if flatpak info "$id" >/dev/null 2>&1; then say "$id — already installed"; continue; fi
+        if flatpak info -- "$id" >/dev/null 2>&1; then say "$id — already installed"; continue; fi
         case "$PKG_MODE" in
             skip)  note "(skipping $id)" ;;
-            check) if flatpak remote-info --user flathub "$id" >/dev/null 2>&1; then say "$id — found on Flathub"
+            check) if flatpak remote-info --user -- flathub "$id" >/dev/null 2>&1; then say "$id — found on Flathub"
                    else warn "$id — not found on Flathub (or no internet)"; bad=1; fi ;;
             *)     say "Downloading $id from Flathub…"
-                   if flatpak install --user -y --noninteractive flathub "$id" >/dev/null 2>&1; then record "$n" "flatpak $id"
+                   if flatpak install --user -y --noninteractive -- flathub "$id" >/dev/null 2>&1; then record "$n" "flatpak $id"
                    else warn "$id couldn't be downloaded — check the internet connection; enabling again resumes"; bad=1; fi ;;
         esac
     done
@@ -248,9 +283,9 @@ binds_of() {   # "Super+Alt+G   Gaming menu" for each bindd line
         m=tolower($1); n=split(m, w, " "); keys="";
         for (i=1;i<=n;i++) keys = keys toupper(substr(w[i],1,1)) substr(w[i],2) "+";
         k=$2; if (length(k)==1) k=toupper(k);
-        printf "      %-18s %s\n", keys k, $3 }'
+        printf "      %-18s %s\n", keys k, $3 }' | printable
 }
-menu_of() { [ -f "$1/menu.json" ] && jq -r '.sections[] | "      \(.icon // "") \(.label): \([.items[].label] | join(" · "))"' "$1/menu.json" 2>/dev/null; return 0; }
+menu_of() { [ -f "$1/menu.json" ] && jq -r '.sections[] | "      \(.icon // "") \(.label): \([.items[].label] | join(" · "))"' "$1/menu.json" 2>/dev/null | printable; return 0; }
 
 # ── list / pick ──────────────────────────────────────────────────────────────
 list_all() {
@@ -377,6 +412,7 @@ cmd_enable() {
     step "Switching it on"
     enabled "$n" || echo "$n" >> "$LIST"
     desktop_files "$d" install
+    core_files "$d" "$n" on
     units_link "$d"
     reload
     say "Menu, shortcuts and bar updated."
@@ -399,14 +435,15 @@ cmd_disable() {
     grep -vx "$n" "$LIST" > "$list_tmp" 2>/dev/null || true
     mv -f "$list_tmp" "$LIST"
     desktop_files "$d" remove
+    core_files "$d" "$n" off
     units_unlink "$d"
     reload
     printf '\n  %s%s is off.%s Its menu, shortcuts and bar items are gone.\n' "$_B" "$TITLE" "$_R"
     if [ -f "$PACK_STATE/$n.installed" ]; then
         while read -r line; do
             case "$line" in
-                "pacman "*)  pacman -Qq "${line#pacman }" >/dev/null 2>&1 && kept+=("${line#pacman }") ;;
-                "flatpak "*) flatpak info "${line#flatpak }" >/dev/null 2>&1 && fl+=("${line#flatpak }") ;;
+                "pacman "*)  pacman -Qq -- "${line#pacman }" >/dev/null 2>&1 && kept+=("${line#pacman }") ;;
+                "flatpak "*) flatpak info -- "${line#flatpak }" >/dev/null 2>&1 && fl+=("${line#flatpak }") ;;
             esac
         done < "$PACK_STATE/$n.installed"
     fi
@@ -427,7 +464,7 @@ cmd_info() {
     echo "    Status: $(enabled "$n" && echo on || echo off)"
     if [ ${#WANT[@]} -gt 0 ]; then
         echo "    Packages for this computer:"
-        for p in "${WANT[@]}"; do printf '      %-28s %s\n' "$p" "$(pacman -Qq "$p" >/dev/null 2>&1 && echo installed || echo '')"; done
+        for p in "${WANT[@]}"; do printf '      %-28s %s\n' "$p" "$(pacman -Qq -- "$p" >/dev/null 2>&1 && echo installed || echo '')"; done
     fi
     [ ${#UNAVAILABLE[@]} -gt 0 ] && echo "    Skipped here (not in your repositories): ${UNAVAILABLE[*]}"
     [ -n "$FLATPAKS" ] && echo "    From Flathub: $FLATPAKS"
@@ -484,11 +521,11 @@ cmd_check() {   # check [name] — exit 1 if anything is broken
             esac
         done < <(
             miss=()
-            for p in "${WANT[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 || miss+=("$p"); done
+            for p in "${WANT[@]}"; do pacman -Qq -- "$p" >/dev/null 2>&1 || miss+=("$p"); done
             [ ${#miss[@]} -eq 0 ] && ck_ok "All its packages are installed" \
                                   || ck_bad "Not installed: ${miss[*]} — fix: prime-addon enable $n"
             for id in $FLATPAKS; do
-                flatpak info "$id" >/dev/null 2>&1 && ck_ok "$id installed (Flathub)" \
+                flatpak info -- "$id" >/dev/null 2>&1 && ck_ok "$id installed (Flathub)" \
                                                    || ck_warn "$id not installed — fix: prime-addon enable $n"
             done
             [ -n "$CHECK" ] && hook "$d" "$CHECK"
@@ -547,14 +584,14 @@ cmd_get() {   # get <package|flatpak-id>…
     [ $# -gt 0 ] || { echo "get what? e.g. prime-addon get ardour"; exit 2; }
     local repo=() fps=() x
     for x in "$@"; do
-        if pacman -Qq "$x" >/dev/null 2>&1 || flatpak info "$x" >/dev/null 2>&1; then say "$x is already installed."; continue; fi
-        if is_flatpak "$x" && ! pacman -Si "$x" >/dev/null 2>&1; then fps+=("$x"); else repo+=("$x"); fi
+        if pacman -Qq -- "$x" >/dev/null 2>&1 || flatpak info -- "$x" >/dev/null 2>&1; then say "$x is already installed."; continue; fi
+        if is_flatpak "$x" && ! pacman -Si -- "$x" >/dev/null 2>&1; then fps+=("$x"); else repo+=("$x"); fi
     done
     [ $((${#repo[@]} + ${#fps[@]})) -gt 0 ] || return 0
     ask "Install ${repo[*]} ${fps[*]}?" y || return 0
     if [ ${#repo[@]} -gt 0 ]; then
-        if [ "$PKG_MODE" = check ]; then pacman -Sp --print-format '%n' "${repo[@]}" >/dev/null || return 1
-        else sudo pacman -S --needed --noconfirm "${repo[@]}" || { warn "Couldn't install ${repo[*]}."; return 1; }
+        if [ "$PKG_MODE" = check ]; then pacman -Sp --print-format '%n' -- "${repo[@]}" >/dev/null || return 1
+        else sudo pacman -S --needed --noconfirm -- "${repo[@]}" || { warn "Couldn't install ${repo[*]}."; return 1; }
              record "extras" "${repo[@]/#/pacman }"; fi
     fi
     install_flatpaks extras "${fps[@]}" || return 1

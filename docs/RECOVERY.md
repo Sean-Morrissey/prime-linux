@@ -36,9 +36,17 @@ administrator rights ask for your password in a Prime window.
 
 ## Undo a system update
 
-Every update Prime runs takes a system snapshot first and records its number.
-Snapshots need Btrfs and Snapper, which the CachyOS installer sets up by
-default. A snapshot covers the system (`/`), not your home folder.
+On a computer with Btrfs and Snapper, which the CachyOS installer sets up by
+default, Prime takes a system snapshot before it updates the system and records
+its number. That is what can be undone, with these limits:
+
+- A snapshot covers the system (`/`), not your home folder.
+- Without Btrfs and Snapper, or with snapshots switched off, there is no
+  snapshot. Automatic updates then don't install; an update you start yourself
+  still does, and can't be undone this way.
+- `prime-update --prime`, which updates only Prime's own files in your home
+  folder, takes no snapshot. A problem there is fixed by
+  [a newer signed release](#recover-forward-with-a-signed-release).
 
 Open **Settings → Updates → Undo the last update**, or run
 `prime-update --undo` in a terminal. Both show the steps for this computer.

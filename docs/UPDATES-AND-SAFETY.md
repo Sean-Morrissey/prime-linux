@@ -1,7 +1,7 @@
 # Updates and safety
 
-How Prime Linux keeps a CachyOS machine current without ever breaking it, how a
-beginner undoes an update, and which safety defaults it sets. Status 2026-10-01.
+How Prime Linux keeps a CachyOS machine current, how a beginner undoes a system
+update when the computer supports snapshots, and which safety defaults it sets. Status 2026-10-01.
 
 ## What the person sees
 

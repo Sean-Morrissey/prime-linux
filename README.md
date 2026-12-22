@@ -1,11 +1,14 @@
 # Prime Linux
 
 Prime Linux is a modular desktop and translation layer for Linux, from New Age
-Organization LLC. Your distribution keeps providing the kernel, file system,
-drivers and packages. Prime adds a consistent desktop, integrated controls,
-automation and apps on top. It reuses existing Linux software (Hyprland,
-Waybar, SwayNC, Kitty, Fish, Nemo) and adds its own interfaces only where new
-behaviour is needed.
+Organization LLC. It comes in two sizes: **Prime Core**, one command that works
+beside the desktop you already have (tested in containers on Arch, CachyOS,
+Debian, Ubuntu, Fedora and openSUSE), and the **complete Prime desktop**, which
+runs on CachyOS and Arch Linux only. Your distribution keeps providing the
+kernel, file system, drivers and packages. The complete desktop adds a
+consistent look, integrated controls, automation and apps on top. It reuses
+existing Linux software (Hyprland, Waybar, SwayNC, Kitty, Fish, Nemo) and adds
+its own interfaces only where new behaviour is needed.
 
 **Current release: v2026.12.2** (signed, public beta, MIT). **Release
 candidate: v2026.12.3-rc.6**, the first modular release. It is a beta: back up
@@ -132,8 +135,7 @@ rc.6. More, page by page, in the [Settings audit folder](docs/audits/phase2-sett
 
 ## Status and roadmap
 
-Prime is in **public beta**. The goal for this stage is the first 10 people
-using it day to day.
+Prime is in **public beta**.
 
 - **Done in v2026.12.2:** the Settings app. Every page was built, tested and
   audited: Wi-Fi, Bluetooth, sound, displays, keyboard and shortcuts, power,
@@ -165,8 +167,10 @@ is the process, and it is on record in this repository.
 - **Test-first fixes.** A finding is fixed together with a test that fails
   without the fix.
 - **The release gate.** [`tools/run-gate.sh`](tools/run-gate.sh) runs every
-  registered test suite, each in a throwaway home folder, plus a scan for
-  personal information and a clean install in a container. Release candidates
+  test suite registered in [its list](docs/audits/phase1-close/tests.tsv), each
+  in a throwaway home folder or a container, including a scan for personal
+  information and a clean install. It prints how many suite runs that was;
+  one suite is on the list twice, so runs are not all different suites. Release candidates
   are also installed and upgraded in real-boot virtual machines, and on
   physical computers before wider rollout. The record for v2026.12.2 is the
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).

@@ -202,7 +202,8 @@ choose *File transfer* on the phone.
 ## 5. Keeping it healthy
 
 - **Updates**: when a number appears next to the update icon on the bar, click it.
-  It updates everything — system, apps and Prime — and takes a snapshot first.
+  It updates everything — system, apps and Prime — and takes a snapshot of the
+  system first (on CachyOS's standard disk layout, btrfs).
 - **If an update breaks something**: open Settings → Updates → **Undo the last
   update**. It shows the steps for this computer: with the CachyOS default boot
   menu (Limine) or GRUB, you restart and choose the snapshot from before the

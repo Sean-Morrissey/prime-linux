@@ -15,7 +15,8 @@
 # Run it as your normal user — it asks for your password once, for packages.
 # Safe to re-run. Anything of yours it replaces is copied to
 # ~/.config-backups/prime-install-<time>/ first, and everything it does is
-# written down so `prime-uninstall` can put the computer back as it was.
+# written down so `prime-uninstall` can put your settings back (packages stay
+# unless you add --packages).
 # A full log goes to ~/.local/state/prime/logs/.
 set -euo pipefail
 
@@ -35,7 +36,7 @@ for a in "$@"; do
         --fresh)       FRESH=1 ;;
         --graphical)   GRAPHICAL=1; YES=1 ;;
         --yes|-y)      YES=1 ;;
-        -h|--help)     sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -676,5 +677,5 @@ else info "Restart the computer, choose ${B}Prime${R} on the login screen, and l
 info "Then:  click the P logo (or Super+X) for the Start menu · Super+Space search · Super+/ every shortcut"
 suggest_report
 [ -d "$BACKUP" ] && info "Your previous settings are saved in ${BACKUP/#$HOME/\~}"
-info "Changed your mind? prime-uninstall puts everything back."
+info "Changed your mind? prime-uninstall puts your settings back and removes Prime. Installed packages stay unless you add --packages."
 echo

@@ -4,7 +4,9 @@
 #     install) hands over to the newer installed copy instead of putting the old
 #     one back — also when the two have no history in common;
 #   * prime-update follows GitHub after the repo's history was restarted (a
-#     fast-forward can't), but never over files someone edited.
+#     fast-forward can't), but never over files someone edited;
+#   * a computer on the managed channel with a newer Prime than the channel says so
+#     (not "up to date"), stays put, and takes the next signed release normally.
 # Everything happens in a temporary HOME with throwaway git repos; no pacman.
 set -u
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
@@ -73,6 +75,65 @@ git -C "$INSTALLED" checkout -q -- layer/bin/prime-about
 up
 ck "unedited copy: moves to the new history"                "[ \"\$(git -C $INSTALLED log -1 --format=%s)\" = new ] && [ -f $INSTALLED/NEW ]"
 ck "and says so"                                            "grep -q 'history was restarted' $T/out"
+
+echo "prime-update when the channel is older than what is installed"
+# A replica of a managed computer: a bare repository stands in for GitHub, a
+# throwaway key for the release key. The updater and the signature check are the
+# shipped ones; the desktop steps after them are stand-ins.
+if ! command -v gpg >/dev/null; then echo "  FAIL  gpg is needed for the managed-channel checks"; fail=$((fail+1)); else
+M="$HOME/.local/share/prime-linux"; U="$T/managed"; KEYS=layer/system/release/release-keys.asc
+rm -rf "$M"; export GNUPGHOME="$T/gpg"; mkdir -m 700 "$GNUPGHOME"
+trap 'gpgconf --homedir "$T/gpg" --kill all >/dev/null 2>&1; rm -rf "$T"' EXIT
+fpr() { gpg --list-keys --with-colons "$1" 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}'; }
+for who in current retired; do gpg --batch --quiet --passphrase '' --quick-generate-key "$who <$who@test.invalid>" ed25519 sign never 2>/dev/null; done
+release() {   # release <version> <key, or none>: commit it, and tag it signed
+    echo "$1" > "$U/VERSION"; git -C "$U" add -A; git -C "$U" commit -qm "$1"
+    [ "$2" = none ] || git -C "$U" -c gpg.format=openpgp tag -s -u "$(fpr "$2")" "$1" -m "$1"
+}
+mkdir -p "$U/layer/bin" "$U/layer/system/release"
+cp layer/bin/prime-update layer/bin/prime-release-verify "$U/layer/bin/"
+for tool in prime-migrate prime-addon prime-theme; do printf '#!/bin/sh\nexit 0\n' > "$U/layer/bin/$tool"; chmod +x "$U/layer/bin/$tool"; done
+gpg --export --armor "$(fpr current)" > "$U/$KEYS"
+git init -q -b stable-managed "$U"
+release v1 retired                                   # the channel's newest: older, and signed by a key no longer trusted
+git clone -q --bare "$U" "$T/channel.git"; git -C "$U" remote add origin "$T/channel.git"
+release v2-rc current                                # what is installed: a newer release candidate
+git clone -q "$U" "$M"; git -C "$M" remote set-url origin "$T/channel.git"
+git -C "$M" fetch -q; git -C "$M" branch -q --set-upstream-to=origin/stable-managed
+mkdir -p "$HOME/.config/prime" "$HOME/.config/hypr"
+echo '{"rounding":14}' > "$HOME/.config/prime/settings.json"; echo mine > "$HOME/.config/hypr/custom.lua"
+prefs() { cat "$HOME/.config/prime/settings.json" "$HOME/.config/hypr/custom.lua" "$M/$KEYS" | sha256sum; }
+prefs_before="$(prefs)"
+mkdir -p "$T/stub"; for c in systemctl hyprctl sudo; do printf '#!/bin/sh\nexit 1\n' > "$T/stub/$c"; chmod +x "$T/stub/$c"; done
+mup() { env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS -u PRIME_PANEL \
+        PATH="$T/stub:$PATH" PRIME_NO_PANEL=1 ${1:+"$1"} timeout 120 bash "$M/layer/bin/prime-update" --prime > "$T/out" 2>&1 </dev/null; }
+at() { [ "$(git -C "$M" log -1 --format=%s)" = "$1" ]; }
+mup; rc=$?
+ck "ahead of the channel: finishes normally"                "[ $rc = 0 ]"
+ck "ahead of the channel: says so"                          "grep -q 'ahead of its update channel (stable-managed)' $T/out"
+ck "ahead of the channel: waits for the next release"       "grep -q 'Done.*[Ww]aiting for the next approved release' $T/out"
+ck "ahead of the channel: never claims to be up to date"    "! grep -qi 'up to date' $T/out"
+ck "ahead of the channel: no signature scare for an older release" "! grep -qi 'verify\|signature' $T/out"
+ck "ahead of the channel: not moved back"                   "at v2-rc"
+mup PRIME_PANEL=1
+ck "the window's last line says it too"                     "grep -q '^@summary .*Waiting for the next approved release' $T/out"
+release v3 none; git -C "$U" push -q origin stable-managed
+mup
+ck "an unsigned newer version is refused"                   "at v2-rc && grep -q \"couldn't verify this release\" $T/out"
+release v4 current; git -C "$U" push -q origin stable-managed --tags
+installed_was="$(git -C "$M" rev-parse HEAD)"
+mup; rc=$?
+ck "the next signed release installs normally"              "[ $rc = 0 ] && at v4 && [ \"\$(cat $M/VERSION)\" = v4 ]"
+ck "it moved forward, not back"                             "git -C $M merge-base --is-ancestor $installed_was HEAD"
+ck "settings and the trusted key are unchanged"             "[ \"\$(prefs)\" = '$prefs_before' ]"
+ck "still on the managed channel"                           "[ \"\$(git -C $M symbolic-ref --short HEAD)\" = stable-managed ]"
+mup
+ck "on the channel's newest release: up to date"            "at v4 && grep -q 'already up to date' $T/out && ! grep -q 'ahead of' $T/out"
+# the channel is wound back to an older, properly signed release: the computer stays
+git -C "$T/channel.git" update-ref refs/heads/stable-managed "$(git -C "$M" rev-parse 'v2-rc^{commit}')"
+mup
+ck "a channel wound back never takes the computer with it"  "at v4 && grep -q 'ahead of its update channel' $T/out && ! grep -q 'already up to date' $T/out"
+fi
 
 [ $fail = 0 ] || sed 's/^/      | /' "$T/out" | tail -20
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

@@ -79,6 +79,37 @@ password) when the layer changes (`install-system.sh needs-update`).
 9. **Report:** `/var/lib/prime-linux/updates/last-run.json` (readable by everyone, no
    secrets), `history.log`, the full pacman log of the run (newest 7 kept).
 
+### What the result says
+
+**Update everything** and `prime-system-update status` report each part on its own
+line. `last-run.json` holds the same parts:
+
+| Line | Field | Values |
+|---|---|---|
+| Installed | `install` | `completed`, `nothing_to_install`, `unfinished`, `not_installed` |
+| Health checks | `health` | `passed`, `problems`, `failed`, `not_run` |
+| Safety snapshot | `snapshot_result` | `created`, `failed`, `unavailable`, `off`, `not_attempted` |
+| Startup recovery | `startup_recovery` | `available`, `unavailable`, `not_checked` |
+| Restart | `restart` | `yes`, `soon`, `no` |
+| Your own files | `personal_backup` | always `not_included`: updates never back up your files. The window adds the date of your last backup, if there is one |
+
+**Startup recovery** means the system from before the update can still be started
+if a new kernel doesn't work. It is available when Prime made a verified copy of
+the startup files (simple systemd-boot computers), or when snapshots appear in the
+boot menu with their own kernel: Limine with `limine-snapper-sync`, or GRUB with
+`grub-btrfs` running and `/boot` not on a partition of its own. Prime checks that
+these are set up. It does not test-start the snapshot.
+
+An update that installed without a snapshot or without startup recovery ends as
+*needs attention*, never as a plain success, even when every health check passed.
+
+**Kernel updates wait for you when startup recovery is unavailable.** The
+automatic run then installs nothing, because Arch doesn't support leaving one
+package out. It says so once a day and keeps the last install's recovery point.
+A copy can't be made while a restart for an earlier kernel is still due, so
+restart first in that case. Otherwise back up your files and run
+**Update everything**, which warns and then installs.
+
 ## When the system needs repair
 
 Prime never reboots automatically. A failed package repair or startup-image rebuild

@@ -48,6 +48,10 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+import prime_state  # noqa: E402
+
 HOME = os.path.expanduser("~")
 CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "prime")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "prime")
@@ -593,6 +597,12 @@ def cmd_status():
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd in ("choose", "forget", "set-auto"):    # these write or remove the file that names the drive
+        try:
+            prime_state.guard("backup")
+        except prime_state.Damaged as e:
+            say({"ok": False, "message": str(e)})
+            return 1
     if cmd == "drives":
         say(drives())
         return 0

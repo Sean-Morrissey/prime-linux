@@ -49,6 +49,8 @@ home masked masked inactive unitfile
 ck "masked: switched off" "[ \"\$(state)\" = disabled ]"
 home files "" "" unitfile
 ck "its files are here but the user manager can't be asked: switched off, never assumed on" "[ \"\$(state)\" = disabled ]"
+home linked linked inactive unitfile
+ck "unit file only linked in, nothing starts it: switched off" "[ \"\$(state)\" = disabled ]"
 home on enabled active unitfile
 ck "enabled: enabled" "[ \"\$(state)\" = enabled ]"
 home unknown "" ""

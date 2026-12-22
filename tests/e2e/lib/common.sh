@@ -65,8 +65,10 @@ optional_state() {
   command -v "$OPT_CMD" >/dev/null 2>&1 && installed=1
   st="$(_opt_systemctl is-enabled "$OPT_UNIT")"
   case "$st" in
-    enabled|enabled-runtime|static|indirect|linked|linked-runtime|alias) echo enabled ;;
-    disabled|masked|masked-runtime) echo disabled ;;
+    enabled|enabled-runtime|static|indirect|alias) echo enabled ;;
+    # linked: the unit file is only made available (a personal add-on's unit linked
+    # into the user folder) and nothing starts it, so it is switched off
+    disabled|masked|masked-runtime|linked|linked-runtime) echo disabled ;;
     *) if [ $installed = 1 ]; then echo disabled; else echo absent; fi ;;
   esac
 }

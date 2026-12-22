@@ -20,7 +20,7 @@
 set -u
 ORIG_ARGS=("$@")
 PHASE2="${PRIME_UPDATE_PHASE2:-0}"
-KEEPALIVE=""; _OUT_TMP=""; _NEED_TMP=""
+KEEPALIVE=""; _OUT_TMP=""; _NEED_TMP=""; ahead_note=""
 cleanup() {
     rm -f "${_OUT_TMP:-}" "${_NEED_TMP:-}"
     [ -n "${KEEPALIVE:-}" ] && kill "$KEEPALIVE" 2>/dev/null || true
@@ -210,6 +210,15 @@ else
       target="$(git -C "$REPO" rev-parse --verify -q '@{upstream}' 2>/dev/null || true)"
       if [ -z "$target" ]; then
           warn "couldn't update Prime Linux itself: this copy doesn't follow a release channel — carrying on"
+      elif [ "$(git -C "$REPO" rev-parse "$target^{commit}")" != "$(git -C "$REPO" rev-parse HEAD)" ] \
+           && git -C "$REPO" merge-base --is-ancestor "$target" HEAD 2>/dev/null; then
+          # The channel is older than what is installed (a release candidate, say).
+          # git calls that "already up to date"; it isn't: this copy is ahead, and
+          # stays put. Checked before the signature, because nothing would be
+          # installed: an older release may be signed by a key this one retired.
+          ahead_note="Prime is newer than its update channel ($channel). Waiting for the next approved release."
+          note "This computer is ahead of its update channel ($channel): the Prime installed here is newer than the newest one published there."
+          note "Nothing was changed, and Prime never goes back to an older version. It is waiting for the next approved release."
       elif ! verdict="$("$BIN/prime-release-verify" "$REPO" "$target" 2>&1)"; then
           stop "Prime couldn't verify this release. Nothing was installed." \
                "Try again later. If this keeps happening, use Get help in Settings → About & Help." "$verdict"
@@ -442,7 +451,7 @@ case "$restart" in
   *)    after="No restart needed." ;;
 esac
 if [ -n "${PRIME_PANEL:-}" ]; then
-    summary="${community_note:-All done.}"
+    summary="${community_note:-${ahead_note:-All done.}}"
     if [ "${has_warning:-0}" = 1 ] && [ -z "$community_note" ]; then
         summary="Some steps need attention. Review the messages above."
     fi
@@ -450,6 +459,6 @@ if [ -n "${PRIME_PANEL:-}" ]; then
     echo "@summary $summary $after"
     printf '@action %s\t%s\n' "Check the desktop" "$BIN/prime-doctor"
 else
-    printf '\n%sDone.%s %s\n' "$B" "$R" "$after"
+    printf '\n%sDone.%s %s%s\n' "$B" "$R" "${ahead_note:+$ahead_note }" "$after"
     echo "Use Super+H to check and repair the desktop. For a Prime regression, install a newer signed fix."
 fi

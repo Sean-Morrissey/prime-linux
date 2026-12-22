@@ -6,6 +6,44 @@ in [Updates and safety](UPDATES-AND-SAFETY.md). That updater runs through
 when needed. The automatic restart and boot rollback described below belong to
 the image-based build.
 
+## When this computer is newer than its update channel
+
+A computer that tests a release candidate can have a newer Prime than its
+channel (`stable` or `stable-managed`) offers. **Update everything** then says
+that the computer is ahead of its channel and is waiting for the next approved
+release. That is not "up to date", and it is not a fault. System and app updates
+carry on as usual. Prime never moves itself back to the older version.
+
+The way out is always forward: the channel catches up with a newer signed
+release, and the computer installs it normally. Don't use `git reset`, force the
+channel, switch to an unsigned branch or replace the key file to hurry it.
+
+**For whoever publishes the release.** The next release must be built on top of
+the version already installed, and its tag must be signed with a key that the
+installed copy trusts. Test and sign it as described in
+[Releasing](RELEASE.md), then move the channel to it by a plain (never forced)
+push. A release that is not built on top of the installed version cannot be
+installed this way; Prime leaves the computer where it is.
+
+**On the computer**, once that release is announced. Start `bash` first if you
+use another shell, and put the announced version in `V`. Everything before the
+last line only looks:
+
+```bash
+P=~/.local/share/prime-linux
+V=vYEAR.MONTH.N
+git -C "$P" status --short --branch      # the channel's name, "ahead", and no changed files under it
+git -C "$P" fetch --tags
+git -C "$P" merge-base --is-ancestor HEAD "$V^{commit}" && echo "goes forward"
+[ "$(git -C "$P" rev-parse "$V^{commit}")" = "$(git -C "$P" rev-parse '@{upstream}')" ] && echo "on this channel"
+"$P/layer/bin/prime-release-verify" "$P" "$V^{commit}" "$V"      # must print "verified:"
+prime-update --prime                     # installs it; settings and add-ons stay
+```
+
+If one of the checks doesn't print its line, stop there: nothing has changed.
+
+## The image-based build
+
 Written for the person using the computer, not for the person who built it. The
 short version: **you never update this thing.** It updates itself every three days,
 at a moment that costs you nothing, and if the new version is broken it puts itself

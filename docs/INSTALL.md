@@ -318,7 +318,28 @@ prime-update --prime          # checks the signed tag with your installed key, t
 git -C "$P" remote set-url origin "$OLD"
 ```
 
+The update prints only **updated**: an unsigned or wrongly signed version would
+have stopped with "Prime couldn't verify this release". To see the check
+yourself first, run
+`PRIME_RELEASE_KEYS="$P/layer/system/release/release-keys.asc" "$P/layer/bin/prime-release-verify" "$S" "$V^{commit}" "$V"`
+before `prime-update`; it must print `verified:`.
+
+With the smaller `prime-desktop-VERSION-from-TAG.bundle` (it holds only the
+history since that tag), `git clone --bare` of the bundle fails because the
+older history isn't in it. Make the source from your installed copy instead,
+then add the bundle:
+
+```sh
+git clone --bare --quiet "$P" "$S"
+git -C "$S" fetch --quiet "$BUNDLE" 'refs/tags/*:refs/tags/*'
+```
+
+and continue with the `git -C "$S" branch -f …` line above.
+
 `prime-update --prime` updates only Prime itself, not the system packages.
+A release that adds packages (rc.6 adds `inotify-tools`) gets them at the next
+**Update everything** (`prime-update` without `--prime`); run it once after
+the upgrade.
 It runs the one-time upgrade steps and refreshes the desktop. Your settings,
 add-ons, update policy and packages stay as they are. After the address is put
 back, `prime-update` reports **already up to date** until a newer release

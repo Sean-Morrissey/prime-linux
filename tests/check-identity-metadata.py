@@ -215,11 +215,20 @@ def self_tests(allow):
     try:
         base = box.commit()
         co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-        box.commit(f"work\n\n{co}", author=("Alex Example", "alex@example.com"))
+        box.commit(f"work\n\n{co}")                      # the project identity
         box.commit("web merge", committer=("GitHub", "noreply@github.com"))
-        box.tag("v1", f"release\n\n{co}", tagger=("Prime Local QA", "local@prime.invalid"))
+        box.tag("v1", f"release\n\n{co}")
         found = problems(box.dir, [f"{base}..HEAD"], allow, fake_patterns)
         check("approved authors, committers, tagger and trailers pass", not found, found)
+
+        # the suites' throwaway identities are not approved (one leaked into
+        # published tags once: backlog D65)
+        start = box.run("rev-parse", "HEAD")
+        h = box.commit(author=("Alex Example", "alex@example.com"))
+        box.tag("v1-qa", tagger=("Prime Local QA", "local@prime.invalid"))
+        found = problems(box.dir, [f"{start}..HEAD"], allow, None)
+        check("the test suites' identities (author, tagger) are not approved",
+              fields(found) == ["author", "tagger"] and any(o == h for _, o, _, _, _ in found), found)
 
         cases = {
             "author": dict(author=secret),

@@ -46,7 +46,7 @@ warn() { echo "build-release.sh: WARNING: $*" >&2; }
     die "VERSION must look like 2026.12.3 or 2026.12.3-rc.6 (got $1)"
 
 # ── the committed revision, and only that ────────────────────────────────────
-commit=$(git rev-parse --verify HEAD^{commit})
+commit=$(git rev-parse --verify "HEAD^{commit}")
 if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
     [ $allow_dirty = 1 ] || die "the checkout has uncommitted or untracked files; commit them (artifacts come from HEAD only) or pass --allow-dirty to test"
     warn "uncommitted changes are present and are NOT in the artifacts (built from $commit)"

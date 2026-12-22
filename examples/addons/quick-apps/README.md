@@ -3,11 +3,12 @@
 Three menu entries: your files, a terminal, and LibreOffice (or its Flatpak).
 
 Every action is `open` (one of the desktop's own tools) or `launch` (a named
-app with an optional Flatpak id), and the folder holds only `portable.json` and
-this README. That makes it a **portable** add-on, the first of the three kinds
-in [ADDON-DEVELOPMENT.md](../../../docs/ADDON-DEVELOPMENT.md#trust-what-you-see-before-installing):
-it runs no commands of its own, so it installs with the ordinary confirmation and
-no extra flag.
+app with an optional Flatpak id), it has no file-manager actions, so no program
+ever gets files or options, and the folder holds only `portable.json` and this
+README. That makes it a **portable** add-on, the first of the three kinds in
+[ADDON-DEVELOPMENT.md](../../../docs/ADDON-DEVELOPMENT.md#trust-what-you-see-before-installing):
+it carries no commands or code of its own, so it installs with the ordinary
+confirmation and no extra flag.
 
 ```sh
 prime-core test examples/addons/quick-apps        # Kind: portable add-on

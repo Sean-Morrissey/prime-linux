@@ -182,26 +182,31 @@ a list of program names, and shows the kind in `install`, `update`, `enable`,
 
 | Kind | What makes it this kind | Installing it needs |
 |---|---|---|
-| *portable add-on* | Every action is `open` (a desktop tool), `launch` (a bare program name, optionally a Flathub id) or `steps`/`first` of those. The only files are `portable.json`, text to read at the top level (`README`, `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `AUTHORS`, `CHANGELOG`, `CHANGES`, optionally `.md`, `.txt` or `.rst`), icons (`NAME.png`/`.svg`, also in `icons/`) and a `menu.json` that only runs the add-on's own actions. | the ordinary confirmation |
-| *RUNS COMMANDS* | Any `exec` action, directly or through `steps` or `first`. | `--allow-commands` |
+| *portable add-on* | Every action is `open` (a desktop tool), `launch` (a bare program name, optionally a Flathub id) or `steps`/`first` of those, and no program ever receives files or options: a portable add-on has no file-manager actions (a file action always passes the selected files to a program, so it makes the add-on one that runs commands). The only files are `portable.json`, text to read at the top level (`README`, `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `AUTHORS`, `CHANGELOG`, `CHANGES`, optionally `.md`, `.txt` or `.rst`), icons (`NAME.png`/`.svg`, also in `icons/`) and a `menu.json` that only runs the add-on's own actions. | the ordinary confirmation |
+| *RUNS COMMANDS* | Any `exec` action, directly or through `steps` or `first`, and any `launch` that receives files (the target of a file-manager action, directly or through `first`): its program is listed as a command, `"PROGRAM" + the selected files`. | `--allow-commands` |
 | *RUNS ITS OWN CODE / CHANGES YOUR SYSTEM* | Anything else: `bin/` or any executable file, `hypr.conf`, `.desktop` entries, bar items, `elements.json`, `do.json`, a `menu.json` with other rows or fields, `systemd/` units, packages, Flathub apps, multilib, setup hooks, or any file Core doesn't recognise (a program could use it). | `--allow-code` (includes `--allow-commands`) |
 
-Only a portable add-on is described as running no commands of its own. For one
-that runs commands the summary says: "This add-on runs the commands listed
+A portable add-on is described as: "its menu entries open this desktop's own
+tools or start the installed programs listed below, with no files or options.
+It carries no commands or code of its own." `prime-core run` holds it to that:
+only the targets of file actions accept files. For one that runs commands the
+summary says: "This add-on runs the commands listed
 below with your own user rights. Prime shows them but cannot judge what they
 do. Only install it if you trust who made it."
 
 Before installing an archive, Core shows:
 
-- **Kind**, as above.
+- **Kind**, as above, and the flag it needs, first, before any text the add-on
+  supplies.
 - **Every file** in the archive, each with what it is. Nothing is left out.
-- every action and what it does; the `launch` program of a shell or
+- every action and what it does, every menu entry and file-manager action as
+  `"LABEL" → ACTION: what it does`, so a label can't hide its action; the
+  `launch` program of a shell or
   interpreter (`sh`, `python…`, `node`, `env`, `sudo` and similar) carries a
   warning
 - **every command in full**, numbered, each argument in double quotes with
   `\` and `"` escaped and runs of spaces written as `{N spaces}`, with
-  today's setting values filled in. Long commands wrap onto lines that start
-  with `↳`, so padding can't fake a line of the summary. Arguments built from
+  today's setting values filled in. Arguments built from
   `{home}` are repeated as "in your home folder". A program that runs what
   it is given, or an argument such as `-c`, `-e` or `--python-expr`, carries
   an extra warning; it doesn't change the kind.
@@ -218,9 +223,16 @@ Before installing an archive, Core shows:
 - its dependencies
 - the archive's sha256, and whether it matches the `.sha256` file beside it
 
-Anything printed from an add-on has control characters shown as `\xNN`, so an
-add-on can't redraw the summary; `prime-addon info` and `list` replace them
-with `?`. The summary is computed from the files, never taken from the
+Anything printed from an add-on has control characters, and characters that
+draw nothing (such as U+2800, U+3164, U+115F, U+1160, U+FFA0, zero-width and
+bidi controls and odd spaces), shown as `\xNN` or `\uNNNN`, so an add-on can't
+redraw the summary; `prime-addon info` and `list` replace control characters
+with `?`. Labels, hints, setting labels and what the add-on says enabling does
+are shown in quotes after Core's own words, runs of two or more spaces in any
+add-on text are written as `{N spaces}`, and Core wraps every line itself to
+the terminal's width, with continuation lines indented and starting with `↳`.
+That makes forged lines hard to pass off as Core's, but read the summary as
+what it is: text an add-on author chose, in Core's frame. The summary is computed from the files, never taken from the
 manifest's own claims. Then Core asks. Without a person to answer, it
 installs only with `--yes`, and only with the flag its kind needs, after you
 have read every item. Add-ons that ship with Prime and ones you made yourself
@@ -240,17 +252,24 @@ Core refuses an archive that:
   `~/.zshenv`, `~/.zlogin`, `~/.zlogout`, `~/.config/fish`, `~/.xprofile`,
   `~/.xinitrc`, `~/.xsession`, `~/.pam_environment`, `~/.config/environment.d`,
   `~/.local/bin`, `~/.config/systemd`, `~/.local/share/applications` or
-  `~/.config/prime`. `prime-core run` checks this again with the values of the
-  day.
+  `~/.config/prime`. Each argument is checked as written and as it may be
+  read: `file://` removed, percent-escapes decoded, repeated slashes and
+  `/./` collapsed, `..` resolved, and the real path where it exists, also
+  after an `=`. `prime-core run` checks this again with the values of the day.
+  This is a safety net against obvious mistakes and tricks, not a boundary:
+  an add-on that runs commands can do anything you can, for example through
+  `sh -c`, which is why it needs `--allow-commands` and your trust.
 - has a file Core must show that contains a control character (including
   NUL; this also refuses compiled programs in `bin/`), isn't UTF-8 text, or
   has more than 1000 lines
 - has a `source =` line in `hypr.conf` or an `include` in a bar file, which
   would pull in lines Core can't show
 - has a `menu.json` whose sections don't all have the add-on's name as their
-  `id`, or whose labels, hints, icons or ids aren't one line of printable text
+  `id`, whose section `icon` isn't a plain icon name (letters, digits, `.`,
+  `_`, `-`), or whose labels, hints or ids aren't one line of printable text
   (at most 120 characters). Core writes its own copy of a menu that only runs
-  the add-on's own actions, with only the known fields.
+  the add-on's own actions, with only the known fields, the section id set to
+  the add-on's name and every row id set to `NAME.ACTION`.
 - has JSON nested too deeply to read
 
 - has a path outside its one top folder (`..`, absolute paths)
@@ -258,7 +277,9 @@ Core refuses an archive that:
 - contains hidden files or folders
 - has more than one top folder, or a top folder that isn't the manifest's name
 - uses the name of a shipped add-on (`ai`, `coding`, `creator`, `gaming`,
-  `student`, and the reserved `core`, `prime`, `addon`, `addons`), or a name
+  `student`, and the reserved `core`, `prime`, `addon`, `addons`, and Prime
+  Desktop's own menu sections and row prefixes `apps`, `settings`, `toggles`,
+  `tools`, `style`, `update`, `power`, `about`, `set`, `tog`, `tool`, `upd`), or a name
   or action name with `--` in it
 - has an `addon.conf` with anything but printable ASCII `KEY="value"` or
   `KEY='value'` lines and comment lines (no `$`, backticks, `\` or `;` in
@@ -377,6 +398,11 @@ Focus length works this way).
    "selection": "multiple"}
 ]
 ```
+
+The action must pass the files to a program: a `launch` or `exec` action, or a
+`first` that chooses one. Only these targets accept files, also from
+`prime-core run NAME ACTION FILE…`. A file action makes the add-on one that
+*runs commands*: the program it starts on your files is listed as a command.
 
 On enable, Core writes:
 

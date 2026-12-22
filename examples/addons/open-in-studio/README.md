@@ -8,7 +8,9 @@ It is one `portable.json`: no scripts, no services, no Prime Desktop files.
 Its Blender fallback is an `exec` action: it runs Blender with a line of
 Python (`--python-expr`). So Prime Core labels it honestly as an add-on that
 **runs commands**, shows that command in full in the install summary, and
-installs it only with `--allow-commands`.
+installs it only with `--allow-commands`. Its `studio` action is listed as a
+command too, `"prime-studio" + the selected files`: any program that receives
+your files is one.
 Everything it can run is in the `actions` below.
 
 | File | What it is |

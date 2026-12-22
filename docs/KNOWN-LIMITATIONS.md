@@ -23,14 +23,24 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Boot menus and snapshots
 
+- **Going back after a bad update isn't possible on every computer, and never
+  automatic.** It needs Btrfs and Snapper, and depends on the boot menu, on UEFI
+  or BIOS, and on whether the kernel changed. See the table in
+  [Recovery](RECOVERY.md#undo-a-system-update).
+- **Recovering a computer that won't start has not been rehearsed.** Neither
+  has starting a snapshot from Limine's or GRUB's menu. The
+  [written steps](RECOVERY.md#the-desktop-wont-start), including the USB stick, are
+  untested.
 - **Limine and BIOS boot are covered by stubbed tests, not virtual machines.**
-  For rc.6, GRUB and systemd-boot were tested in virtual machines. Limine
+  For rc.6, GRUB and systemd-boot were tested in virtual machines (which snapshot
+  service is switched on, not starting a snapshot). Limine
   detection and legacy BIOS layouts are tested with stand-in firmware data and
   files.
-- **systemd-boot can't start snapshots.** On systemd-boot, undo works from the
-  running desktop, not the boot menu. See [Recovery](RECOVERY.md#undo-a-system-update).
+- **systemd-boot can't list snapshots.** Undo works only from a system that still
+  starts, and not always after a kernel update. See [Recovery](RECOVERY.md#undo-a-system-update).
 - **Legacy BIOS and unrecognised boot layouts need manual updates.** Nightly
-  updates stop unless Prime can fingerprint the start-up files.
+  updates stop unless Prime can fingerprint the start-up files, and Prime doesn't
+  offer to restore a snapshot from the desktop there.
 
 ## Desktop
 

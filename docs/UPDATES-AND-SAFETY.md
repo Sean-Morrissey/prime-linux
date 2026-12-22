@@ -1,7 +1,7 @@
 # Updates and safety
 
-How Prime Linux keeps a CachyOS machine current without ever breaking it, how a
-beginner undoes an update, and which safety defaults it sets. Status 2026-10-01.
+How Prime Linux keeps a CachyOS machine current, what it does to lower the risk of
+a bad update, how a beginner undoes one where the computer supports it, and which safety defaults it sets. Status 2026-10-01.
 
 ## What the person sees
 
@@ -103,6 +103,28 @@ the saved number to the actual snapshot, then follow the bootloader instructions
 below. Verify the earlier version and test document after restoring and again
 after a normal boot. Repeat for each supported bootloader.
 
+### Rehearsing a computer that won't start
+
+Not done yet for any boot menu. Until it is, [Recovery](RECOVERY.md#the-desktop-wont-start)
+says so. Use a virtual machine with nothing you need in it, **never your own
+computer**: a CachyOS install from the normal installer, on Btrfs, with the boot
+menu being tested. Do it once each for Limine, GRUB and systemd-boot, then once
+with Limine set up for BIOS instead of UEFI.
+
+1. Install Prime, save a test document in the home folder, and run **Update
+   everything** when updates are waiting. Note the snapshot number. Shut down and
+   copy the virtual disk, so each test can start from here.
+2. **The desktop fails.** In a terminal: `sudo mv /usr/bin/Hyprland /usr/bin/Hyprland.off`,
+   then restart. Follow part 1 of the recovery page. Pass: you reach a text login,
+   and `prime-update --undo` shows steps that match this boot menu.
+3. **The start fails.** From the copied disk: `sudo rm -r /usr/lib/modules/"$(uname -r)"`,
+   then restart. Follow part 2 (Limine, GRUB), then on a fresh copy part 3. Pass:
+   the computer starts, `uname -r` matches a folder in `/usr/lib/modules`, and the
+   test document is there. Restart once more and check again.
+4. Write down the date, boot menu, UEFI or BIOS, whether `/boot` is its own
+   partition, and which step failed or needed other words. Then correct the
+   recovery page and [Known limitations](KNOWN-LIMITATIONS.md).
+
 ## The nightly decision (`cycle`, hourly timer)
 
 Hourly and cheap: no network until all of these hold.
@@ -133,11 +155,20 @@ the rest arrive as one summary at the next login (`prime-updates-settings
 
 ## Undo
 
+Undo isn't possible on every computer, and nothing goes back by itself. Prime
+doesn't write snapshot boot entries for Limine or GRUB: it switches on the tools
+that do. A desktop restore is offered only when the kernels and boot files match
+the recorded ones. A BIOS start has no EFI file, which `boot_digest` needs, and on
+Limine and GRUB each new snapshot changes the boot menu's own file, so expect it
+to be withheld there. `prime-recovery` can start a snapshot once on a plain systemd-boot layout.
+[Recovery](RECOVERY.md#undo-a-system-update) has the table for people, and what to
+do when the computer won't start.
+
 | Boot menu | Snapshots in the menu via | Prime checks | Making it permanent |
 |---|---|---|---|
 | Limine (CachyOS default) | `limine-snapper-sync` (snapper plugin) | package installed, service enabled | `sudo limine-snapper-restore` (offered by `prime-update --undo`) |
 | GRUB | `grub-btrfs` + `grub-btrfsd` | service enabled, `grub-btrfs-overlayfs` hook | Btrfs Assistant → Snapper → Restore |
-| systemd-boot / rEFInd | — (can't list snapshots) | says so | Btrfs Assistant from the running desktop |
+| systemd-boot / rEFInd | — (can't list snapshots) | Btrfs Assistant installed | Btrfs Assistant from the running desktop, when the check passes |
 | not btrfs | — | says updates can't be undone | desktop settings only (Restore desktop settings) |
 
 The boot loader is read from the `LoaderInfo` EFI variable (works without root).

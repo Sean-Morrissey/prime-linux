@@ -1,5 +1,9 @@
 # Dual-boot: Prime OS next to Windows, with a snapshot menu
 
+**A design for a future Prime OS installer, not what Prime Linux does today.** The
+complete desktop doesn't write a rollback boot entry and never goes back by itself.
+What works now is in [Recovery](RECOVERY.md#undo-a-system-update).
+
 Owner requirement, 2026-09-27: *"hes gonna be dual booting like me too so he needs the boot
 menu for snapshots and windows and linux options like i do."*
 

@@ -54,6 +54,9 @@ That is the entire product. You use the computer; it stays current.
 
 ## If the new version is broken
 
+**Image-based build only.** On an ordinary CachyOS or Arch installation nothing
+goes back by itself: see [Recovery](RECOVERY.md#undo-a-system-update).
+
 The previous version is still on disk. That is the point of building this way — the
 undo button is a property of the system, not a promise from the agent.
 

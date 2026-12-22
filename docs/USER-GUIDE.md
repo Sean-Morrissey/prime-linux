@@ -27,7 +27,7 @@ install CachyOS first, the normal way.
    - **Desktop**: **KDE Plasma** is a safe choice. (It stays on the computer as
      a second option on the login screen, in case you ever want it.)
    - **Bootloader**: leave the default (Limine). **File system**: leave the
-     default (btrfs) — it's what lets you undo a bad update from the boot menu.
+     default (btrfs). Together they usually let you undo a bad update from the boot menu.
    - On the disk setup screen, tick **Encrypt system** to protect your files
      if the computer is lost or stolen. This is especially useful on a laptop.
      Keep the passphrase somewhere safe, separate from the computer. You'll
@@ -185,13 +185,18 @@ choose *File transfer* on the phone.
 ## 5. Keeping it healthy
 
 - **Updates**: when a number appears next to the update icon on the bar, click it.
-  It updates everything — system, apps and Prime — and takes a snapshot first.
+  It updates everything — system, apps and Prime — and takes a snapshot of the
+  system first if your disk supports it (the CachyOS default does).
 - **If an update breaks something**: open Settings → Updates → **Undo the last
   update**. It shows the steps for this computer: with the CachyOS default boot
   menu (Limine) or GRUB, you restart and choose the snapshot from before the
-  update; with systemd-boot, you restore it from the desktop. Your desktop
+  update; with systemd-boot, you restore it from the desktop, if Prime's check
+  allows it. It can't undo every update on every computer. Your desktop
   settings can also be put back separately in Settings → About & Help →
-  **Restore desktop settings**. [Recovery](RECOVERY.md) has every case.
+  **Restore desktop settings**.
+- **If the desktop or the computer won't start**: follow
+  [these steps](RECOVERY.md#the-desktop-wont-start) on your phone. Keep the CachyOS
+  USB stick; you may need it.
 - **Lost or overwrote a file?** Settings → Storage → **Get a file back**: pick a moment (an hour, a day, a week ago) and your home folder opens as it was then — copy the file back. Prime keeps these automatically on CachyOS's standard disk layout.
 - **If the desktop misbehaves**: **Super+H** checks it and fixes what it can. Prime also checks by itself — at every login and once a day while you stay logged in — repairs what it safely can, and only tells you about something new: a disk getting full, a background service that stopped, or a desktop part that was updated (Undo an update goes back if it looks wrong).
   **Super+W** restarts the bar.

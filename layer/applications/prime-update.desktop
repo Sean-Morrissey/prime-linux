@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Update Everything
-Comment=The system, apps and Prime — a snapshot is taken first
+Comment=The system, apps and Prime — with a snapshot first if the disk supports it
 Exec=@LAYER@/bin/prime-update
 Icon=system-software-update
 Categories=System;

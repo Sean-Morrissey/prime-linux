@@ -431,7 +431,7 @@
         {
           "id": "upd.all",
           "label": "Update everything",
-          "hint": "the system, apps and Prime — a snapshot is taken first",
+          "hint": "the system, apps and Prime — with a snapshot first if the disk supports it",
           "kind": "run",
           "cmd": "exec ~/.local/share/prime-linux/layer/bin/prime-update"
         },

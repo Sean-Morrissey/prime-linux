@@ -80,6 +80,13 @@ the archived history that still has the signed `v2026.10.0` tag; with it the
 three `v2026.10.0` recovery scenarios run, without it they are reported as
 skipped. The summary says which.
 
+The suites read the working tree, not `HEAD`, so a full run refuses a tree where
+`git status --porcelain` prints anything. `--allow-dirty` runs it anyway for
+development: the summary says `DIRTY`, the last line is `gate DIRTY failed=…`
+instead of `gate failed=0`, and it exits 3 when nothing failed. Every run prints
+the commit and whether the tree was clean, and writes both as the first row of
+`summary.tsv`.
+
 Evidence goes to a fresh `/tmp/prime-gate.XXXX`: one log per suite and
 `summary.tsv` (suite, exit, pass, fail, skip, seconds; the counts come from
 `tools/gate-log-counts.py` and are evidence, the exit status decides). The last

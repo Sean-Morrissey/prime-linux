@@ -5,14 +5,21 @@
 # clean install, packs, recovery, the add-on lifecycle and the Core matrix in
 # throwaway containers; nothing touches this machine). Without docker those fail.
 #
-#   tools/run-gate.sh                    from the repo root; exits non-zero on any failure
+#   tools/run-gate.sh                    from the repo root; exits non-zero on any failure.
+#                                        Refused at once when `git status --porcelain` is not
+#                                        empty: the suites read the working tree, not HEAD
+#   tools/run-gate.sh --allow-dirty      run anyway on a dirty tree, for development: the
+#                                        summary says DIRTY, the last line is never a clean
+#                                        pass, and it exits 3 when nothing failed
 #   tools/run-gate.sh tests/x.sh ...     only these suites, run exactly the same way
-#                                        (no group counts: never evidence for a release)
+#                                        (no group counts: never evidence for a release;
+#                                        a dirty tree is labelled, not refused)
 #   PRIME_LEGACY_BASE_REPO=<clone> ...   also run the three v2026.10.0 recovery scenarios
 #                                        (a clone of the archived history with that tag)
 #
 # Evidence goes to a fresh /tmp/prime-gate.XXXX: one log per suite and summary.tsv
-# (suite, exit, pass, fail, skip, seconds; counts by tools/gate-log-counts.py).
+# (first row: commit, its hash and clean/DIRTY; then suite, exit, pass, fail, skip,
+# seconds; counts by tools/gate-log-counts.py).
 set -eu
 umask 022
 cd "$(dirname "$0")/.."
@@ -24,11 +31,25 @@ expected_count() {
     phase-a) echo 10 ;; rc3) echo 7 ;; core) echo 1 ;; rc6) echo 10 ;; rc6-backfill) echo 12 ;;
   esac
 }
+allow_dirty=0
+if [[ ${1:-} == --allow-dirty ]]; then allow_dirty=1; shift; fi
+named=$#
+commit=$(git rev-parse HEAD)
+state=clean
+[[ -z $(git status --porcelain) ]] || state=DIRTY
+if (( ! named )) && [[ $state == DIRTY ]] && (( ! allow_dirty )); then
+  echo "DIRTY TREE: uncommitted changes, so a gate run here is not evidence for $commit." >&2
+  echo "Commit them (or pass --allow-dirty for a development run that can never pass)." >&2
+  git status --porcelain | head -20 >&2
+  exit 1
+fi
 logs=$(mktemp -d /tmp/prime-gate.XXXX)
 summary="$logs/summary.tsv"
-printf 'suite\texit\tpass\tfail\tskip\tseconds\n' > "$summary"
+printf 'commit\t%s\t%s\n' "$commit" "$state" > "$summary"
+printf 'suite\texit\tpass\tfail\tskip\tseconds\n' >> "$summary"
 printf "Evidence in %s\n" "$logs"
-git rev-parse HEAD
+echo "$commit"
+[[ $state == clean ]] || echo "DIRTY: uncommitted changes are in this run; it is not evidence for $commit"
 failed=0 suites=0 failed_suites=() skipped_suites=()
 # the author's patterns live outside the repo; the scans must use them, never skip
 patterns="${PRIME_AUTHOR_PATTERNS:-$HOME/.config/prime/author-patterns.json}"
@@ -87,6 +108,7 @@ else
 fi
 echo
 echo "Summary ($summary)"
+echo "  commit: $commit ($state)"
 echo "  suites run: $suites"
 echo "  failed: ${#failed_suites[@]}${failed_suites[*]:+ — ${failed_suites[*]}}"
 echo "  suites with SKIP lines: ${#skipped_suites[@]}${skipped_suites[*]:+ — ${skipped_suites[*]}}"
@@ -104,6 +126,12 @@ if [[ -e $recovery ]]; then
   else
     echo "  v2026.10.0 recovery scenarios: NOT REACHED (the recovery suite stopped earlier)"
   fi
+fi
+if [[ $state == DIRTY ]]; then
+  # never the clean pass line: a dirty run is not evidence for any commit
+  echo "gate DIRTY failed=$failed (uncommitted changes: not evidence for ${commit:0:12})"
+  if (( ! failed )) && (( ! named )); then exit 3; fi
+  exit $failed
 fi
 echo "gate failed=$failed"
 exit $failed

@@ -262,7 +262,7 @@ itself is not signed.
 **Signing history.** The previous key's passphrase was lost on December 22, 2026.
 Nobody can sign with that key (`9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`), which
 signed the releases up to v2026.12.3-rc.6. v2026.12.3-rc.7 and later are signed with
-the new key (`KEY2FPR SPACED`). Each installed computer
+the new key (`0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5`). Each installed computer
 [moves to it by hand, once](INSTALL.md#moving-a-computer-to-the-new-release-key).
 
 Release tags are signed with GnuPG (`git tag -s`). GnuPG is already on every

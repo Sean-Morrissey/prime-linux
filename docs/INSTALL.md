@@ -38,7 +38,7 @@ signed. From v2026.12.3-rc.7 on, Prime releases are signed with the new Prime
 release key. Its fingerprint is:
 
 ```text
-KEY2FPR SPACED
+0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5
 ```
 
 v2026.12.3-rc.6 and earlier were signed with the previous key,
@@ -268,7 +268,7 @@ git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/pr
 cd ~/prime-linux
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG KEY2FPR40' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
 ```
 
 A good release prints one line with `VALIDSIG`. If it doesn't, the installer
@@ -302,7 +302,7 @@ git switch --quiet -c stable                      # follow the signed release ch
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG KEY2FPR40' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same

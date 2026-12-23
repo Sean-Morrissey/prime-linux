@@ -6,7 +6,7 @@ ASCII-armored (`gpg --export --armor`).
 Current key (ed25519), for v2026.12.3-rc.7 and later:
 
     Prime Linux release key 2 <release@prime-linux.invalid>
-    KEY2FPR SPACED
+    0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5
 
 Previous key (ed25519, made 2026-10-03), for v2026.12.3-rc.6 and earlier:
 

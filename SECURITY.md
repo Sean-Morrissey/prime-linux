@@ -27,7 +27,7 @@ Only the latest release gets security fixes. Prime updates itself, so keeping up
 
 From v2026.12.3-rc.7 on, release tags are signed with Prime's new release key:
 
-    KEY2FPR SPACED
+    0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5
 
 The public key is in [`layer/system/release/release-keys.asc`](layer/system/release/release-keys.asc). Installed computers check this signature before accepting an update. To check a tag yourself from a clone:
 

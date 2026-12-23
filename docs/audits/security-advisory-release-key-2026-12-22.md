@@ -39,7 +39,7 @@ Move each computer to the new key by hand, once. Your files and settings stay.
 
 The new key's fingerprint is:
 
-    KEY2FPR SPACED
+    0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5
 
 The README on Prime's GitHub page and newageorg.dev must show the same one. If they
 don't, stop and tell us. Then follow

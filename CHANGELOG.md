@@ -3,6 +3,50 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.7 — 2026-12-22
+
+Release candidate, for testers. This one is about trust and recovery: Prime installs only signed releases, says exactly what an update did, never overwrites a settings file it can't read, and gives the assistant fewer powers. It has no new apps or pages.
+
+### Installing and signing
+
+- **The installer accepts only signed Prime releases.** It refuses development code, untagged copies and extracted archives, and says how to get the signed release. Testers can still ask for development code on purpose.
+- **The install guides use one route**: get the signed release, check it against the published fingerprint, then install. No guide tells you to run a script straight from the internet.
+- **Signing is done by the maintainer, in person.** The signing tool refuses when it isn't run in a terminal or when it can tell that an AI agent started it. It wants a typed sentence and the key's passphrase each time. The documents now say plainly that v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's instruction, and what happens if the key is lost or stolen.
+
+### Updates
+
+- **Each update is reported part by part**: what was installed, the health checks, the safety snapshot, startup recovery, whether to restart, and when your own files were last backed up. If the snapshot or startup recovery was missing, the result is "needs attention", never "all done".
+- **Automatic updates wait when a new kernel can't be undone.** The kernel is the core of the system. If a new one is waiting and Prime has no way to start the old one, the automatic update installs nothing and tells you. You then back up your files and run **Update everything** yourself. See the known limitations below.
+- **"Ahead of its update channel".** A computer with a newer Prime than its channel offers, such as one running this candidate, now says so instead of "already up to date". Prime never goes back to the older version by itself.
+- **The upgrade guide finishes the job.** Its commands now include the last update, which installs the packages a new version needs, and they work in fish as well as bash.
+
+### Your settings
+
+- **A damaged settings file is kept, never overwritten.** This covers your desktop settings, notifications, shortcut apps, backup settings and timetable. Settings asks whether to keep the file and fix it later, or start fresh. Starting fresh moves the old file to `~/.config-backups/damaged`.
+
+### Ask Prime and Get help
+
+- **The assistant can do only what is on a short list.** It can look at settings, and change everyday ones such as colours, wallpaper and shortcuts after you say yes, every time. It can't update, install, repair, undo, reset or restore. Prime's own code enforces that, whatever the model answers.
+- **Updates, repairs, undo and emptying the Trash no longer start from the Ask box.** Typing them there opens the right Settings page.
+- **Get help shows you the report first.** It hides names, addresses, passwords and keys where it recognises them, no longer includes logs, and copies nothing until you choose to. Before, it copied the report straight away.
+
+### Recovery
+
+- **The recovery page says what each computer can really do**, by boot menu, and which parts have never been tested.
+- **New steps for a desktop or computer that won't start**, including repair from a USB stick. They have not been rehearsed on a broken computer.
+
+### Tests
+
+- The release gate has two new suites, for the install rules and for signing. It also gives the same result when it is started in the background.
+
+### Known limitations
+
+- **On a computer that starts with GRUB and has a separate `/boot` partition, or with Limine without snapshots in its menu, Prime can't offer startup recovery.** Automatic updates wait whenever a new kernel is waiting. **Update everything** still installs, but ends as "needs attention". Back up your files, then update by hand.
+- The three permission levels for Ask Prime currently behave the same: Prime always asks before the assistant changes something.
+- The Get help filter works by recognising patterns and can miss something private. Read the report before you share it.
+- Not tested: any physical computer, starting a snapshot from Limine's or GRUB's boot menu, and the USB rescue steps.
+- The limitations listed for v2026.12.3-rc.6 below still apply.
+
 ## v2026.12.3-rc.6 — 2026-12-21
 
 Release candidate. Prime Core runs on other Linux distributions, add-ons can be made, shared and installed safely, and every release now comes as a set of separate, checkable downloads.

@@ -9,7 +9,8 @@
 #   * Prime's release keys are layer/system/release/release-keys.asc (GnuPG,
 #     armored). The copy that decides is the one ALREADY INSTALLED on this
 #     computer — read before the update is applied — so a new key can only
-#     arrive inside an update the old key signed.
+#     arrive inside an update the old key signed, or when the person moves the
+#     computer by hand (install.sh --trust-new-key, docs/INSTALL.md).
 #   * On the `stable` and `stable-managed` channels every update must be a commit carrying a v* tag
 #     signed by one of those keys. Unsigned, wrongly-signed or untagged: refused,
 #     whoever managed to push it.

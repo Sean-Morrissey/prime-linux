@@ -240,8 +240,10 @@ else
           note "This computer is ahead of its update channel ($channel): the Prime installed here is newer than the newest one published there."
           note "Nothing was changed, and Prime never goes back to an older version. It is waiting for the next approved release."
       elif ! verdict="$("$BIN/prime-release-verify" "$REPO" "$target" 2>&1)"; then
+          new_key=()
+          [[ "$verdict" != *"this computer trusts" ]] || new_key=("If Prime has announced a new release key, move this computer to it by hand, once: \"Moving a computer to the new release key\" in docs/INSTALL.md on Prime's GitHub page.")
           stop "Prime couldn't verify this release. Nothing was installed." \
-               "Try again later. If this keeps happening, use Get help in Settings → About & Help." "$verdict"
+               "Try again later. If this keeps happening, use Get help in Settings → About & Help." "${new_key[@]}" "$verdict"
       elif ! git -C "$REPO" merge-base HEAD "$target" >/dev/null 2>&1 \
            && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] \
            && [ "$(git -C "$REPO" log -1 --format=%ct "$target")" -gt "$(git -C "$REPO" log -1 --format=%ct HEAD)" ]; then

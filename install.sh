@@ -8,6 +8,9 @@
 #   bash install.sh --graphical     used by the signed-release setup window
 #   bash install.sh --yes           don't stop to ask anything (automation)
 #   bash install.sh --no-packages   skip pacman (tests, or packages already in place)
+#   bash install.sh --trust-new-key=FINGERPRINT
+#                                   move an installed Prime to a new release key, once
+#                                   (docs/INSTALL.md, "Moving a computer to the new release key")
 #
 # Only a signed Prime release installs. Testers can install unsigned code (main, a
 # feature branch) with PRIME_ALLOW_DEVELOPMENT=1 in front of the command.
@@ -28,7 +31,7 @@ MANIFEST="$STATE_DIR/install.manifest"   # what we changed (uninstall)
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$HOME/.config-backups/prime-install-$STAMP"
 TOTAL=8
-DRY=0; PKGS=1; FRESH=0; YES=0; GRAPHICAL=0
+DRY=0; PKGS=1; FRESH=0; YES=0; GRAPHICAL=0; MOVE=0; NEW_KEY=""
 for a in "$@"; do
     case "$a" in
         --dry-run)     DRY=1 ;;
@@ -36,7 +39,8 @@ for a in "$@"; do
         --fresh)       FRESH=1 ;;
         --graphical)   GRAPHICAL=1; YES=1 ;;
         --yes|-y)      YES=1 ;;
-        -h|--help)     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --trust-new-key|--trust-new-key=*) MOVE=1; NEW_KEY="${a#--trust-new-key}"; NEW_KEY="${NEW_KEY#=}" ;;
+        -h|--help)     sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -82,6 +86,16 @@ suggest_report() {   # the packs that fit this computer, and why. Lists only: We
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user, not root (it uses sudo when it needs to)." >&2; exit 1; }
 [ -n "${HOME:-}" ] && [ "$HOME" != / ] && [ -d "$HOME" ] || { echo "HOME is not set." >&2; exit 1; }
 
+# The hand move to a new release key (the block further down). Every refusal ends here.
+stay() { printf '\n  %s✗ %s%s\n' "$A" "$1" "$R" >&2; shift; [ $# = 0 ] || printf '    %s\n' "$@" >&2
+         printf '    Nothing was changed. The steps are in docs/INSTALL.md, "Moving a computer to the new release key".\n' >&2; exit 1; }
+if [ $MOVE = 1 ]; then
+    [ -n "$NEW_KEY" ] || stay "No fingerprint was given." "Compare the new key's fingerprint with the published one, then put it after --trust-new-key="
+    [[ "$NEW_KEY" =~ ^[0-9A-Fa-f]{40}$ ]] || stay "That is not a complete key fingerprint." "It must be 40 characters without spaces, using only 0 to 9 and A to F."
+    NEW_KEY="${NEW_KEY^^}"
+    unset PRIME_ALLOW_DOWNGRADE     # never together with a change of key
+fi
+
 # Never take Prime back in time. The clone made for the first install
 # (~/prime-linux) doesn't update itself, so running its install.sh again weeks
 # later used to put that old copy over everything prime-update had brought since,
@@ -98,12 +112,46 @@ if [ "$SRC" != "$PRIME_HOME" ] && [ -f "$PRIME_HOME/install.sh" ] && [ "${PRIME_
         [ "$(git -C "$SRC" log -1 --format=%ct "$src_c")" -lt "$(git -C "$PRIME_HOME" log -1 --format=%ct "$have_c")" ] && behind=1
     fi
     if [ $behind = 1 ]; then
+        [ $MOVE = 0 ] || stay "This release ($(git -C "$SRC" log -1 --format='%cs' "$src_c")) is older than the Prime on this computer ($(git -C "$PRIME_HOME" log -1 --format='%cs' "$have_c"))." "Prime never goes back to an older version."
         printf '\n  %s!%s %s is an older Prime Linux (%s) than the one installed (%s).\n' "$A" "$R" "${SRC/#$HOME/\~}" \
             "$(git -C "$SRC" log -1 --format='%cs' "$src_c")" "$(git -C "$PRIME_HOME" log -1 --format='%cs' "$have_c")"
         printf '    Using the installed one instead: the installer never takes Prime back to an older version.\n'
         printf '    (Newest version: prime-update. Really install the older one: PRIME_ALLOW_DOWNGRADE=1 bash %s/install.sh)\n' "${SRC/#$HOME/\~}"
         exec bash "$PRIME_HOME/install.sh" "$@"
     fi
+fi
+
+# The hand move: this computer trusts only a key nobody can sign with any more, so no
+# update can bring it the new one (docs/RELEASE.md, "If the key is lost or stolen").
+# The person compared the new key's fingerprint with the published one and typed it.
+# That fingerprint alone decides here: not the key file in the download, and no
+# PRIME_* setting. Then it is an ordinary Prime update: same channel, same update
+# address, and the new version's own updater does the rest, so settings stay.
+if [ $MOVE = 1 ]; then
+    CHANNEL="$(git -C "$PRIME_HOME" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+    case "$CHANNEL" in stable|stable-managed) ;; *) stay "There is no Prime on this computer that follows signed releases, so there is no key to change." "Install Prime the usual way instead." ;; esac
+    [ -e "$SRC/.git" ] || stay "This folder has no release signature to check." "Get the release with git, as the steps show."
+    from="$(git -C "$SRC" symbolic-ref --short -q HEAD || true)"
+    case "$from" in stable|stable-managed|"") ;; *) stay "This copy is on '$from', a development branch, not a release." ;; esac
+    [ -n "$(git -C "$SRC" tag --points-at HEAD --list 'v*')" ] || stay "This copy is not a tagged Prime release."
+    ring="$(mktemp -d)"; trap 'gpgconf --homedir "$ring" --kill all >/dev/null 2>&1 || true; rm -rf "$ring"' EXIT
+    gpg --homedir "$ring" --batch --quiet --import < "$SRC/layer/system/release/release-keys.asc" 2>/dev/null || true
+    [[ " $(gpg --homedir "$ring" --batch --list-keys --with-colons 2>/dev/null | awk -F: '$1 == "pub" {p=1} $1 == "fpr" && p {printf "%s ", $10; p=0}')" == *" $NEW_KEY "* ]] \
+        || stay "This release does not contain a key with the fingerprint you gave." "Check the fingerprint again. If it is right, don't use this download."
+    gpg --homedir "$ring" --batch --armor --export "$NEW_KEY" > "$ring/only.asc"
+    verdict="$(PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$ring/only.asc" bash "$SRC/layer/bin/prime-release-verify" "$SRC" HEAD 2>&1)" \
+        || stay "This release is not signed by the key with the fingerprint you gave." "Don't use this download."
+    [ -z "$(git -C "$PRIME_HOME" status --porcelain --untracked-files=no)" ] \
+        || stay "Prime's own files were changed on this computer." "Put those changes aside first (nothing is thrown away): prime-update --set-aside"
+    [ ! -e /var/lib/prime-linux/updates/recovery-trial ] || stay "Updates are paused until recovery is finished: Settings → Updates → Undo."
+    tag="${verdict#verified: }"; tag="${tag%% *}"
+    ok "$tag is signed by the key you checked: $NEW_KEY"
+    if [ $DRY = 1 ]; then info "A real run would install it on '$CHANNEL' and trust that release's key from then on. Nothing was changed."; exit 0; fi
+    git -C "$PRIME_HOME" fetch --quiet --no-tags "$SRC" "+refs/tags/$tag:refs/tags/$tag" \
+        && git -C "$PRIME_HOME" checkout --quiet -B "$CHANNEL" "$tag^{commit}" || stay "The release could not be copied into place."
+    ok "$tag is installed on '$CHANNEL'. This computer now trusts the new release key."
+    rm -rf "$ring"
+    exec env PRIME_UPDATE_PHASE2=1 "$PRIME_HOME/layer/bin/prime-update" --prime
 fi
 
 # Only a signed release installs, and it lands on a channel whose updates are
@@ -120,15 +168,16 @@ if [ "$SRC" = "$PRIME_HOME" ] && [ -f "$HOME/.config/prime/install.conf" ]; then
            info "To move to signed releases, install the newest one over it: docs/INSTALL.md" ;;
     esac
 else
-    # an installed copy on a signed channel decides with the key it already trusts
-    keys="$SRC/layer/system/release/release-keys.asc"
+    # an installed copy on a signed channel decides with the key it already trusts, and
+    # PRIME_RELEASE_KEYS can't replace that key: only the hand move above does
+    keys="${PRIME_RELEASE_KEYS:-$SRC/layer/system/release/release-keys.asc}"; trusted=0
     case "$(git -C "$PRIME_HOME" symbolic-ref --short -q HEAD 2>/dev/null || true)" in
-        stable|stable-managed) keys="$PRIME_HOME/layer/system/release/release-keys.asc" ;;
+        stable|stable-managed) keys="$PRIME_HOME/layer/system/release/release-keys.asc"; trusted=1 ;;
     esac
     signed=0; verdict="'$CHANNEL' is a development branch"
     case "$CHANNEL" in
         stable|stable-managed|"")
-            verdict="$(PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="${PRIME_RELEASE_KEYS:-$keys}" \
+            verdict="$(PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$keys" \
                 bash "$SRC/layer/bin/prime-release-verify" "$SRC" HEAD 2>&1)" && signed=1 ;;
     esac
     if [ $signed = 1 ]; then ok "Release $verdict"; CHANNEL="${CHANNEL:-stable}"
@@ -139,7 +188,9 @@ else
         elif [ $DRY = 1 ]; then warn "A real install would stop here."
         else
             echo "    Nothing was installed. Install the signed release instead: docs/INSTALL.md" >&2
-            echo "    (Testers: PRIME_ALLOW_DEVELOPMENT=1 bash ${SRC/#$HOME/\~}/install.sh)" >&2
+            if [ $trusted = 1 ] && [[ "$verdict" == *"this computer trusts" ]]; then
+                echo "    If Prime has announced a new release key, move this computer to it by hand, once: \"Moving a computer to the new release key\" in docs/INSTALL.md on Prime's GitHub page." >&2
+            else echo "    (Testers: PRIME_ALLOW_DEVELOPMENT=1 bash ${SRC/#$HOME/\~}/install.sh)" >&2; fi
             exit 1
         fi
     fi

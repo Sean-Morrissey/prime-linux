@@ -402,7 +402,8 @@ collection into an existing Core folder keeps the previous one in
 ## Moving a computer to the new release key
 
 The passphrase of Prime's previous release key was lost on December 22, 2026.
-Nobody can sign with that key any more, so nobody can fake a release with it. But
+Nobody can sign with that key while the passphrase stays lost. The locked key file
+still exists on the maintainer's computer, so newer releases no longer trust it. But
 a computer with v2026.12.3-rc.6 or earlier trusts only that key. It refuses every
 newer release ("Prime couldn't verify this release") and stays on the version it
 has. No update can change that, so each computer is moved by hand, once. Your
@@ -457,7 +458,7 @@ a computer trusts, run
 The installer checks everything again by itself, and changes nothing when:
 
 - the fingerprint is missing or incomplete, belongs to a key that isn't in the
-  release, or isn't the key that signed it;
+  release, or isn't that of the exact key that signed it (a subkey doesn't count);
 - the release is older than the Prime on the computer, is development code, or
   has no release tag;
 - Prime's own files were edited on this computer. `prime-update --set-aside` puts

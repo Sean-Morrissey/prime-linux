@@ -145,6 +145,12 @@ sunset/location scheduling.
 | D129 | Pasting the move steps a second time prints "fatal: destination path … already exists" (key-move VM, 2026-12-22) | It then works. This is the normal path after a mistyped fingerprint. Make the clone step safe to repeat.
 | D130 | "No restart needed" after the move, while the steps say to restart (key-move VM, 2026-12-22) | The move and the `prime-update` after it both print it. Make the two agree.
 | D131 | One restart in a virtual machine lost `~/.local/bin` from the session's service PATH (key-move VM, 2026-12-22) | Seen once, in a run that was not counted; a terminal then said "Unknown command: prime-update". Likely a startup race and not the move; evidence is kept outside the repo with the run's logs. Not reproduced.
+| D132 | `PRIME_ALLOW_DEVELOPMENT=1` replaces the trusted key of an installed stable computer (key review, 2026-12-23) | From a `stable` clone it installs over a copy on a signed channel with no fingerprint check. Refuse it there, and add a test. `PRIME_RELEASE_KEYS=…` in front of `prime-update` does the same, and `boot.sh` accepts both; decide what stays for tests only.
+| D133 | `check-beta.sh --lost-key` does not pin the candidate's key (key review, 2026-12-23) | It checks the candidate with whatever key file the candidate carries. Require exactly one key there, and take or print its fingerprint so the person compares it.
+| D134 | The documented check passes for an expired or revoked key (key review, 2026-12-23) | GnuPG still prints `VALIDSIG` then, so the `grep` matches. Using it needs the real key's secret. Look at the exit status or the `GOODSIG` line as well.
+| D135 | "Check the signed tag" relies on comparing by eye (key review, 2026-12-23) | In `docs/INSTALL.md` and the release notes' Verify block the person reads "Good signature" and compares the fingerprint, and `package-core.sh` then runs from that folder. Pin the fingerprint in the command, as the install steps do.
+| D136 | The changelog says "run one command" for the key move (key review, 2026-12-23) | The steps are a block of seven lines pasted together. Say "paste one block of commands".
+| D137 | The README doesn't say that its install commands stop for now (key review, 2026-12-23) | They check for the new key, and `stable` has no release signed with it yet. Only Known limitations and the rc.7 notes say so. Goes away when `stable` is promoted.
 
 ## Clean-up
 

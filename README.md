@@ -177,8 +177,8 @@ is the process, and it is on record in this repository.
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
 - **Signed releases.** From v2026.12.3-rc.7 on, each release tag is signed with
   Prime's new release key, fingerprint `0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5`.
-  The key before it can no longer be used: its passphrase was lost on December 22,
-  2026. A computer that already has Prime is
+  The passphrase of the key before it was lost on December 22, 2026, so releases no
+  longer use or trust that one. A computer that already has Prime is
   [moved to the new key by hand, once](docs/INSTALL.md#moving-a-computer-to-the-new-release-key).
   Computers on the stable channel check that signature before they accept an
   update to Prime.

@@ -18,8 +18,9 @@ key exists and v2026.12.3-rc.7 is signed with it. Check first that every line un
 ### What happened
 
 The passphrase of the key that signs Prime Linux releases was lost on December 22,
-2026. The key was not stolen, as far as we know. Nobody can sign with it any more,
-and that includes us, so nobody can use it to fake a release.
+2026. The key was not stolen, as far as we know. Nobody can sign with it while
+the passphrase stays lost, and that includes us. The locked key file still exists on
+the maintainer's computer, so new releases no longer trust that key.
 
 New releases, starting with v2026.12.3-rc.7, are signed with a new key.
 

@@ -260,8 +260,9 @@ itself is not signed.
 ## Signing
 
 **Signing history.** The previous key's passphrase was lost on December 22, 2026.
-Nobody can sign with that key (`9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`), which
-signed the releases up to v2026.12.3-rc.6. v2026.12.3-rc.7 and later are signed with
+Nobody can sign with that key (`9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`) while the
+passphrase stays lost. The locked key file still exists, so the key was removed from
+`release-keys.asc`. It signed the releases up to v2026.12.3-rc.6. v2026.12.3-rc.7 and later are signed with
 the new key (`0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5`). Each installed computer
 [moves to it by hand, once](INSTALL.md#moving-a-computer-to-the-new-release-key).
 
@@ -283,12 +284,15 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   computer is installed with decides every later update, and a new key can only
   arrive inside an update the old key signed, or when the person moves the computer
   by hand: `install.sh --trust-new-key=FINGERPRINT` accepts only a release signed by
-  the key whose fingerprint they typed. The install commands in the README,
+  exactly the key whose fingerprint they typed. A subkey of that key doesn't count,
+  so sign with the primary key. Two things a tester can do on purpose switch this
+  protection off: `PRIME_ALLOW_DEVELOPMENT=1` in front of `install.sh` or `boot.sh`,
+  and `PRIME_RELEASE_KEYS=…` in front of `prime-update` or `boot.sh`. The install commands in the README,
   `docs/INSTALL.md` and the user guide compare the tag's signature with the
   published fingerprint before `install.sh` runs. `install.sh` then checks the
   tag again: with the key already on the computer when Prime is installed there
   on a signed channel, otherwise with the key in the download itself.
-  `PRIME_RELEASE_KEYS` can't replace the key already on the computer there.
+  In `install.sh`, `PRIME_RELEASE_KEYS` can't replace the key already on the computer.
 - **Other channels.** `main`, `edge` and feature branches are for testers and
   follow the branch unsigned (`PRIME_REQUIRE_SIGNED=1` checks them too).
 - **Missing trust file.** Stable and explicitly signed updates stop if the
@@ -394,8 +398,8 @@ A planned change, with the old key safe:
 `gpg --import prime-release-secret.asc`. If someone else could have the old
 computer, treat the key as stolen.
 
-**Lost: no backup, or the passphrase is forgotten.** Nobody can sign with it, so
-nobody is in danger, but installed computers will refuse every later release and
+**Lost: no backup, or the passphrase is forgotten.** Nobody can sign with it while
+it stays lost, so nobody is in danger now, but installed computers will refuse every later release and
 stay on their last version. No update can fix that, and nobody should be told to
 switch checking off.
 

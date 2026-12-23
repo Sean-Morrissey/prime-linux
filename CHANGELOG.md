@@ -9,7 +9,7 @@ Release candidate, for testers. This one is about trust and recovery: Prime inst
 
 ### The release key has changed
 
-- **This release and later ones are signed with a new key.** The passphrase of the previous key was lost on December 22, 2026. Nobody can sign with that key any more, so nobody can fake a release with it.
+- **This release and later ones are signed with a new key.** The passphrase of the previous key was lost on December 22, 2026. Nobody can sign with that key while the passphrase stays lost. The locked key file still exists on the maintainer's computer, so this release no longer trusts it.
 - **Each computer that already has Prime must be moved to the new key by hand, once.** Computers on v2026.12.2, v2026.12.3-rc.6 or earlier trust only the previous key and refuse this release until then. You compare the new key's fingerprint with the published one and run one command. Your files and settings stay. The steps are in the install guide, under "Moving a computer to the new release key".
 - When an installed Prime refuses a release because of its key, the message now says where those steps are.
 - A setting in the terminal (`PRIME_RELEASE_KEYS`) can no longer replace the key an installed Prime trusts when you run the installer over it.

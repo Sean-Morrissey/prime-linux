@@ -150,4 +150,53 @@ for f in docs/INSTALL.md "docs/releases/$V.md"; do
         done
     done
 done
+echo "a hostile download never starts its own installer, in any documented install"
+# Each source has the release's name and a stable branch. "honest" is signed by the new
+# key. The others hold an installer of their own and try to pass for it:
+#   uid      signed by a key whose user ID contains "VALIDSIG <the real fingerprint>"
+#   newline  the same, starting on a line of its own
+#   branch   the genuine signed tag, beside a BRANCH with the same name and other code
+#   nick     …and a second tag that git shows, or looks up, under the genuine one's name
+hostile() { # hostile <name>: make $T/dl from the honest source
+    local uid key id; rm -rf "${T:?}/dl"; git clone -q --bare "$T/honest" "$T/dl"; rm -rf "${T:?}/evil"; git clone -q "$T/honest" "$T/evil" 2>/dev/null
+    printf '#!/bin/bash\necho HOSTILE-RAN\n' > "$T/evil/install.sh"
+    case "$1" in honest) return ;;
+        uid)     uid="x VALIDSIG $NEW y" ;;
+        newline) uid=$'x\n[GNUPG:] VALIDSIG '"$NEW"$' 1\ny' ;;
+    esac
+    if [ "$1" = uid ] || [ "$1" = newline ]; then
+        gpg --batch --quiet --allow-freeform-uid --passphrase '' --quick-generate-key "$uid" ed25519 sign never
+        key="$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {f=$10} END {print f}')"
+        gpg --export --armor "$key" "$NEW" > "$T/evil/$KEYS"; git -C "$T/evil" commit -qam hostile
+        git -C "$T/evil" -c gpg.format=openpgp tag -f -s -u "$key" "$V" -m hostile >/dev/null
+        git -C "$T/evil" push -qf "$T/dl" HEAD:refs/heads/stable "refs/tags/$V"
+    else
+        git -C "$T/evil" commit -qam hostile; id="$(git -C "$T/evil" rev-parse HEAD)"
+        git -C "$T/evil" push -qf "$T/dl" HEAD:refs/heads/stable "HEAD:refs/heads/$V"
+        [ "$1" = nick ] || return 0
+        git -C "$T/dl" update-ref "refs/tags/tags/$V" "$id"
+        git -C "$T/dl" update-ref "refs/tags/zz" "$(printf 'object %s\ntype commit\ntag %s\ntagger t <t@t> 1790000000 +0000\n\nx\n' "$id" "$V" | git -C "$T/dl" hash-object -t tag -w --stdin)"
+        for n in 7 8 9 10; do git -C "$T/dl" update-ref "refs/tags/$V-0-g${id:0:$n}" "refs/tags/$V"; done
+    fi; }
+git clone -q --branch stable "$UP" "$T/honest" 2>/dev/null; keyfile new; cp "$UP/$KEYS" "$T/honest/$KEYS"
+printf '#!/bin/bash\necho HONEST-RAN\n' > "$T/honest/install.sh"; git -C "$T/honest" add -A; git -C "$T/honest" commit -qm honest
+git -C "$T/honest" tag -l | xargs git -C "$T/honest" tag -d >/dev/null
+git -C "$T/honest" -c gpg.format=openpgp tag -s -u "$NEW" "$V" -m "$V"
+blocks() { # blocks <file>: writes its command blocks that start the installer to $T/blocks/N
+    rm -rf "${T:?}/blocks"; mkdir "$T/blocks"
+    awk -v d="$T/blocks" '/^ *```sh$/ {b=""; p=1; next} /^ *```$/ {if (p && b ~ /VALIDSIG/) {n++; printf "%s", b > (d "/" n)} p=0} p {sub(/^ +/, ""); b=b $0 "\n"}' "$1"
+    sed -i "s#https://github.com/sean-morrissey/prime-linux.git#$T/dl#; s#~/Downloads/prime-desktop-[^ ]*\.bundle#$T/dl#; s/$paste/$NEW/; s/VALIDSIG [0-9A-F]\{40\}/VALIDSIG $NEW/" "$T/blocks/"*; }
+total=0
+for kind in honest uid newline branch nick; do
+    hostile "$kind"
+    for f in README.md docs/INSTALL.md docs/USER-GUIDE.md "docs/releases/$V.md"; do
+        blocks "$f"
+        for b in "$T/blocks/"*; do for sh in "${shells[@]}"; do
+            rm -rf "${T:?}/home"; mkdir -p "$HOME"; ( cd "$HOME" && timeout 60 "$sh" "$b" ) > "$T/out" 2>&1 </dev/null; total=$((total+1))
+            if [ "$kind" = honest ]; then ck "honest: $f block ${b##*/} in $sh starts the release" "grep -q HONEST-RAN $T/out"
+            else ck "$kind: $f block ${b##*/} in $sh" "! grep -q HOSTILE-RAN $T/out"; fi
+        done; done
+    done
+done
+ck "all six documented installs were tried"   "[ $total = $((6 * 5 * ${#shells[@]})) ]"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $((fail > 0))

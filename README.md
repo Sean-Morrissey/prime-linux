@@ -72,7 +72,8 @@ git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/pr
 cd ~/prime-linux
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
+export V="$(git describe --tags --exact-match)"
+GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 If it prints no `VALIDSIG` line, the installer didn't start: don't install that
@@ -176,8 +177,8 @@ is the process, and it is on record in this repository.
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
 - **Signed releases.** From v2026.12.3-rc.7 on, each release tag is signed with
   Prime's new release key, fingerprint `0AE7 A676 C46F 21B8 7249  6E1C 16B2 F32C 7FC8 B7F5`.
-  The passphrase of the previous key was lost on December 22, 2026, so nobody can
-  sign with it. A computer that already has Prime is
+  The key before it can no longer be used: its passphrase was lost on December 22,
+  2026. A computer that already has Prime is
   [moved to the new key by hand, once](docs/INSTALL.md#moving-a-computer-to-the-new-release-key).
   Computers on the stable channel check that signature before they accept an
   update to Prime.

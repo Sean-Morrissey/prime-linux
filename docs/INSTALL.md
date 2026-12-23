@@ -268,11 +268,14 @@ git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/pr
 cd ~/prime-linux
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
+export V="$(git describe --tags --exact-match)"
+GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 A good release prints one line with `VALIDSIG`. If it doesn't, the installer
-didn't start: don't install that copy. To see what the installer would do
+didn't start: don't install that copy. The last line switches to exactly the tag it
+checked before it runs anything from the download, so run it whole. To see what
+the installer would do
 without changing anything, run `bash install.sh --dry-run` after the check.
 Sign out when it is done, choose **Prime** on the login screen and sign in. You
 can delete `~/prime-linux` afterwards.
@@ -298,11 +301,10 @@ A release candidate is not on the `stable` channel. After you have
 export V=v2026.12.3-rc.7
 git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.7.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
-git switch --quiet -c stable                      # follow the signed release channel
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same
@@ -428,7 +430,7 @@ git clone --quiet --branch "$V" https://github.com/sean-morrissey/prime-linux.gi
 cd ~/prime-linux-$V
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep -F "VALIDSIG $FPR " && bash install.sh --trust-new-key="$FPR"
+GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG $FPR " && git checkout --quiet "refs/tags/$V" && bash install.sh --trust-new-key="$FPR"
 ```
 
    The last line checks the release against your fingerprint. Only if that is right

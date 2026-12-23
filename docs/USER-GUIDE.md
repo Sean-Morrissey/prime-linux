@@ -56,7 +56,8 @@ install CachyOS first, the normal way.
    cd ~/prime-linux
    export K="$(mktemp -d)"
    GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-   GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5' && bash install.sh
+   export V="$(git describe --tags --exact-match)"
+   GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
    ```
 
 5. You should see a line with `VALIDSIG`, then the installer. If there is no such

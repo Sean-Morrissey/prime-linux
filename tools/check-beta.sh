@@ -27,7 +27,7 @@ if [ $# -gt 3 ]; then
     lost="${4#*=}"
     listed() { git_repo show "$1:$keys" | gpg --homedir "$tmp" --batch --show-keys --with-colons 2>/dev/null | awk -F: '$1 == "pub" {p=1} $1 == "fpr" && p {print $10; p=0}'; }
     [ "$(listed "$base")" = "$lost" ] || fail "That is not the one key the trusted stable release has."
-    ! listed "$target" | grep -qx "$lost" || fail "The candidate still trusts the lost key."
+    ! grep -qx "$lost" <<<"$(listed "$target")" || fail "The candidate still trusts the lost key."
     echo "WARNING: NOT checked with the previous stable's key ($lost), which was given as lost." >&2
     echo "WARNING: every computer that already has Prime will REFUSE $tag until it is moved by hand: docs/INSTALL.md, \"Moving a computer to the new release key\"." >&2
     revisions=("$target")

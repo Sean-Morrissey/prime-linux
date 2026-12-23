@@ -138,6 +138,8 @@ sunset/location scheduling.
 | D122 | USB rollback fails when fstab carries subvolid (P0 gate S9) | Add a `grep subvolid` stop check and the `mv /mnt/@broken /mnt/@` recovery line to `docs/RECOVERY.md`. |  |
 | D123 | P0 gate NICE items | Community note hides 'needs attention' in the window summary; leftover unconditional snapshot wording (`prime-system-update:1087`, `prime-update:339`, `INSTALL.md:221`, `prime-import:1062`); help filter over- and under-redaction cases and the About text; `boot.sh` verifies before its no-rewind check; upgrade block can leave `origin` on a temp folder; old-libadwaita `save_monitor` path. |  |
 | D124 | ~~`check-settings-devices.sh` fails inside the gate, passes alone (P0 gate, 2026-12-22)~~ **Done 2026-12-22** | Not a suite or product fault: the gate had been started in the background, which hands every suite an ignored interrupt signal, and the microphone test stops its stand-in recorder with that signal. `tools/run-gate.sh` now gives each suite the default signal. The real `pw-record` sets its own handler.
+| D125 | The dock can take 90 seconds to stop when restarted twice quickly (rc.7 upgrade VM, 2026-12-22) | Seen on rc.6 while switching on a second add-on straight after the first: `prime-dock.service` ignored the stop request until systemd killed it, and `prime-addon enable` waited. The unit is unchanged in rc.7 and sets no stop timeout; a short `TimeoutStopSec` would limit it. Not seen during any upgrade.
+| D126 | "Installed: yes, 0 system update(s)" after an update that only added a needed package (rc.7 upgrade VM, 2026-12-22) | From v2026.12.2 the last `prime-update` installed `inotify-tools` and the result row counted 0 updates. Count the packages the new version needed, or say so.
 
 ## Clean-up
 

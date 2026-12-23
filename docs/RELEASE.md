@@ -161,6 +161,7 @@ identity checks from **Signing** below done first:
 
 ```bash
 git status --porcelain                     # must print nothing
+export PRIME_RELEASE_UID='Prime Linux release key 2 <release@prime-linux.invalid>'   # the current key's name
 tools/release-sign.sh v2026.12.3-rc.7      # shows the commit, asks you to type a sentence and the passphrase, signs, verifies
 tools/release-sign.sh --verify v2026.12.3-rc.7
 out=$(mktemp -d)/v2026.12.3-rc.7
@@ -258,6 +259,12 @@ itself is not signed.
 
 ## Signing
 
+**Signing history.** The previous key's passphrase was lost on December 22, 2026.
+Nobody can sign with that key (`9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`), which
+signed the releases up to v2026.12.3-rc.6. v2026.12.3-rc.7 and later are signed with
+the new key (`KEY2FPR SPACED`). Each installed computer
+[moves to it by hand, once](INSTALL.md#moving-a-computer-to-the-new-release-key).
+
 Release tags are signed with GnuPG (`git tag -s`). GnuPG is already on every
 Arch/CachyOS machine — pacman itself uses it — so checking needs nothing extra
 (in particular, no SSH package: Prime never installs an SSH server).
@@ -274,11 +281,14 @@ Arch/CachyOS machine — pacman itself uses it — so checking needs nothing ext
   isn't signed by Prime's release key").
 - **Where trust starts.** At install time (trust on first use): the key file a
   computer is installed with decides every later update, and a new key can only
-  arrive inside an update the old key signed. The install commands in the README,
+  arrive inside an update the old key signed, or when the person moves the computer
+  by hand: `install.sh --trust-new-key=FINGERPRINT` accepts only a release signed by
+  the key whose fingerprint they typed. The install commands in the README,
   `docs/INSTALL.md` and the user guide compare the tag's signature with the
   published fingerprint before `install.sh` runs. `install.sh` then checks the
   tag again: with the key already on the computer when Prime is installed there
   on a signed channel, otherwise with the key in the download itself.
+  `PRIME_RELEASE_KEYS` can't replace the key already on the computer there.
 - **Other channels.** `main`, `edge` and feature branches are for testers and
   follow the branch unsigned (`PRIME_REQUIRE_SIGNED=1` checks them too).
 - **Missing trust file.** Stable and explicitly signed updates stop if the
@@ -295,7 +305,7 @@ Being told to sign isn't an exception: the agent hands over the commands instead
 
 That is the rule from now on. It wasn't always the practice: v2026.12.3-rc.6
 was signed by an AI agent, once, on Sean's one-off instruction. Its signature is
-valid, and it was made with the same release key.
+valid, and it was made with the release key of that time, the previous one.
 
 What enforces it:
 
@@ -328,9 +338,29 @@ cp ~/.gnupg/openpgp-revocs.d/"$FPR".rev "$USB/"     # the certificate that decla
 gpgconf --reload gpg-agent; sync
 ```
 
+Right after making a new key, the installed copy still lists the old one: use the
+fingerprint `--new-key` printed as `FPR` instead, and in the first rehearsal below
+the `release-keys.asc` in the release checkout as `PUB`.
+
 Make a second stick and keep it somewhere else. Keep the passphrase on paper,
 apart from both sticks: a backup without it is useless. Then do the first
 rehearsal below.
+
+### Test a new key, and record where it is kept
+
+Sean does this on the day the key is made, before anything is signed with it. It
+signs one word and throws the result away. Use the fingerprint `--new-key` printed:
+
+```bash
+gpgconf --reload gpg-agent                 # forget the passphrase typed a moment ago
+echo test | gpg --pinentry-mode ask --local-user FINGERPRINT --clearsign > /dev/null && echo "PASSPHRASE OK"
+```
+
+It must ask for the passphrase, and you type it from the paper, not from memory. If it
+doesn't ask, the key has no passphrase or something saved it: put that right first.
+Then write in the work log where both papers and both sticks are, and the date of
+the test. Never write the passphrase there. Nobody had written down where the
+previous key's passphrase was.
 
 ### Changing to a new key
 
@@ -342,7 +372,9 @@ A planned change, with the old key safe:
 
 1. Make the new key under its own name:
    `PRIME_RELEASE_UID='Prime Linux release key 2 <release@prime-linux.invalid>' tools/release-sign.sh --new-key`.
-   It is added to `release-keys.asc` beside the old one. Back it up.
+   It is added to `release-keys.asc` beside the old one. The next key gets the next
+   number. [Test it and record where it is kept](#test-a-new-key-and-record-where-it-is-kept),
+   and back it up.
 2. Release that, signed with the **old** key. Computers that install it trust both.
 3. Sign later releases with the new key (the same `PRIME_RELEASE_UID=…` in front
    of `tools/release-sign.sh`). A computer that missed step 2 refuses them, so for
@@ -350,8 +382,10 @@ A planned change, with the old key safe:
    old key, on the same commit. One trusted tag is enough.
 4. When the old key is no longer needed, remove it from `release-keys.asc`.
 5. With step 2, change the fingerprint everywhere it is printed: `README.md`,
-   `SECURITY.md`, `docs/INSTALL.md`, `layer/system/release/README.md` (find them
-   with `git grep -n '9E04 *CC6D'`). Rebuild the graphical setup archive, and give
+   `SECURITY.md`, `docs/INSTALL.md`, `docs/USER-GUIDE.md`,
+   `layer/system/release/README.md`, the release notes and newageorg.dev. Search for
+   the first eight characters, with and without the space in the middle. Lines about
+   earlier releases keep the old one and say so. Rebuild the graphical setup archive, and give
    GitHub the new public key.
 
 ### If the key is lost or stolen
@@ -365,11 +399,22 @@ nobody is in danger, but installed computers will refuse every later release and
 stay on their last version. No update can fix that, and nobody should be told to
 switch checking off.
 
-1. Stop releasing. Make a new key and replace the old one in `release-keys.asc`.
-2. Publish the new fingerprint in the README, in a GitHub security advisory, and
-   somewhere outside GitHub that people already know is yours.
-3. Each person compares the fingerprint, then installs again by hand from the new,
-   signed files ([Install](INSTALL.md)). Their files and settings stay.
+1. Stop releasing. Make a new key under a new name, so that it can't be confused
+   with the lost one (the next key gets the next number):
+   `PRIME_RELEASE_UID='Prime Linux release key 2 <release@prime-linux.invalid>' tools/release-sign.sh --new-key`.
+2. [Test it and record where it is kept](#test-a-new-key-and-record-where-it-is-kept),
+   and [back it up](#back-up-the-key).
+3. Replace the old key in `release-keys.asc`, so that only the new one is trusted:
+   `gpg --export --armor FINGERPRINT > layer/system/release/release-keys.asc`. Change
+   the printed fingerprints as for a planned change.
+4. Sign with the same `PRIME_RELEASE_UID=…` in front of `tools/release-sign.sh`:
+   without it the tool looks for the first key. `tools/check-beta.sh` refuses this one
+   release, because it also asks for the lost key's signature.
+5. Publish the new fingerprint in the README, in a GitHub security advisory, and
+   somewhere outside GitHub that people already know is yours (newageorg.dev).
+6. Each person compares the fingerprint, then moves their computer by hand, once:
+   [Moving a computer to the new release key](INSTALL.md#moving-a-computer-to-the-new-release-key).
+   Their files and settings stay. `tests/check-key-move.sh` tests those steps.
 
 **Stolen, or you aren't sure.** Someone could sign a fake release. To deliver it
 they would also need the GitHub repository.
@@ -379,7 +424,8 @@ they would also need the GitHub repository.
    and the release tags are where you left them.
 2. Publish a security advisory: what happened, since when, and to stop updating
    until the fix is announced.
-3. Make a new key on a clean computer. In `release-keys.asc`, **replace** the old
+3. Make a new key on a clean computer, under a new name as in step 1 for a lost key.
+   [Test it and record where it is kept](#test-a-new-key-and-record-where-it-is-kept). In `release-keys.asc`, **replace** the old
    key with the new one and change the printed fingerprints.
 4. Sign that one release with the old key, for the last time. Computers that
    install it stop trusting the stolen key. `tools/release-sign.sh` makes the tag
@@ -392,7 +438,7 @@ they would also need the GitHub repository.
    PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS=/tmp/old-keys.asc layer/bin/prime-release-verify . HEAD TAG
    ```
 5. Sign everything after it with the new key only. A computer that missed step 4
-   must be installed again by hand, as for a lost key. Don't use the second-tag
+   must be moved by hand, as for a lost key. Don't use the second-tag
    trick here: it would keep the stolen key alive.
 6. Publish the old key's revocation: delete the `:` GnuPG puts in front of
    `-----BEGIN` in a copy of `FPR.rev`, `gpg --import` that copy, export the public

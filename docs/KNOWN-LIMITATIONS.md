@@ -79,6 +79,17 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Updates, help and Ask Prime
 
+- **Computers on v2026.12.2, v2026.12.3-rc.6 or earlier refuse rc.7 and later until
+  you move them by hand, once.** They trust only Prime's previous release key. Its
+  passphrase was lost on December 22, 2026, so nobody can sign with it, and no
+  update can bring them the new key. They keep the Prime they have, and nothing
+  can tell them about newer versions except the message "Prime couldn't verify this
+  release". The steps are in
+  [Install](INSTALL.md#moving-a-computer-to-the-new-release-key). They were tested
+  with throwaway keys, not yet in a virtual machine or on a physical computer.
+- **The install commands in the guides stop until `stable` has a release signed
+  with the new key.** They check for the new key, and v2026.12.2, the current stable
+  release, is signed with the previous one. Nothing is installed when they stop.
 - **While you run a release candidate, Prime is "ahead of its update channel".**
   The candidate is newer than the version on the `stable` channel. rc.6 called
   that "already up to date", so you see those words until rc.7 is installed and

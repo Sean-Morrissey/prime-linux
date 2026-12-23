@@ -7,6 +7,13 @@ Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE
 
 Release candidate, for testers. This one is about trust and recovery: Prime installs only signed releases, says exactly what an update did, never overwrites a settings file it can't read, and gives the assistant fewer powers. It has no new apps or pages.
 
+### The release key has changed
+
+- **This release and later ones are signed with a new key.** The passphrase of the previous key was lost on December 22, 2026. Nobody can sign with that key any more, so nobody can fake a release with it.
+- **Each computer that already has Prime must be moved to the new key by hand, once.** Computers on v2026.12.2, v2026.12.3-rc.6 or earlier trust only the previous key and refuse this release until then. You compare the new key's fingerprint with the published one and run one command. Your files and settings stay. The steps are in the install guide, under "Moving a computer to the new release key".
+- When an installed Prime refuses a release because of its key, the message now says where those steps are.
+- A setting in the terminal (`PRIME_RELEASE_KEYS`) can no longer replace the key an installed Prime trusts when you run the installer over it.
+
 ### Installing and signing
 
 - **The installer accepts only signed Prime releases.** It refuses development code, untagged copies and extracted archives, and says how to get the signed release. Testers can still ask for development code on purpose.
@@ -37,10 +44,11 @@ Release candidate, for testers. This one is about trust and recovery: Prime inst
 
 ### Tests
 
-- The release gate has two new suites, for the install rules and for signing. It also gives the same result when it is started in the background.
+- The release gate has three new suites, for the install rules, for signing and for moving to a new release key. It also gives the same result when it is started in the background.
 
 ### Known limitations
 
+- **Computers on v2026.12.2, v2026.12.3-rc.6 or earlier refuse this release** until they are moved to the new release key by hand, once.
 - **On a computer that starts with GRUB and has a separate `/boot` partition, or with Limine without snapshots in its menu, Prime can't offer startup recovery.** Automatic updates wait whenever a new kernel is waiting. **Update everything** still installs, but ends as "needs attention". Back up your files, then update by hand.
 - The three permission levels for Ask Prime currently behave the same: Prime always asks before the assistant changes something.
 - The Get help filter works by recognising patterns and can miss something private. Read the report before you share it.

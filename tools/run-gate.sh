@@ -76,7 +76,9 @@ run_prime_suite() {
           timeout 2700 bash "$suite" >"$log" 2>&1 </dev/null
       then rc=0; else rc=$?; failed=1; fi ;;
     *)
-      if env -i PATH=/usr/bin:/bin HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox" \
+      # --default-signal: a gate started in the background (nohup, &) hands every suite an
+      # ignored Ctrl+C signal, and a suite that stops a stand-in program that way then fails
+      if env -i --default-signal=INT PATH=/usr/bin:/bin HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox" \
         USER=test LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 GDK_BACKEND=x11 \
         GSK_RENDERER=cairo GSETTINGS_BACKEND=memory \
         ${PRIME_AUTHOR_RE:+PRIME_AUTHOR_RE="$PRIME_AUTHOR_RE"} PRIME_AUTHOR_PATTERNS="$patterns" \

@@ -11,8 +11,8 @@ existing Linux software (Hyprland, Waybar, SwayNC, Kitty, Fish, Nemo) and adds
 its own interfaces only where new behaviour is needed.
 
 **Current release: v2026.12.2** (signed, public beta, MIT). **Release
-candidate: v2026.12.3-rc.6**, the first modular release. It is a beta: back up
-first, and keep your original desktop available on the login screen.
+candidate: v2026.12.3-rc.7**, for testers: the modular release with stricter
+signing and clearer update results. It is a beta: back up first, and keep your original desktop available on the login screen.
 
 ## Three ways to use Prime
 
@@ -48,7 +48,7 @@ and the release signature.
 **Prime Core** on your current desktop:
 
 ```sh
-tar -xzf prime-core-2026.12.3-rc.6.tar.gz
+tar -xzf prime-core-2026.12.3-rc.7.tar.gz
 cd prime-*/
 ./layer/bin/prime-core status
 ./layer/bin/prime-core open files ~/Documents
@@ -58,7 +58,7 @@ cd prime-*/
 **The official add-ons**, beside Core (keep `SHA256SUMS` next to the archive):
 
 ```sh
-./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.6.tar.gz
+./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.7.tar.gz
 ./layer/bin/prime-core addon status
 ./layer/bin/prime-core addon enable coding
 ```
@@ -130,7 +130,7 @@ rc.6. More, page by page, in the [Settings audit folder](docs/audits/phase2-sett
 | [Architecture](docs/ARCHITECTURE.md) | How the layers fit together, trust, and what runs in the background |
 | [Compatibility](docs/COMPATIBILITY.md) | Test results per distribution |
 | [Known limitations](docs/KNOWN-LIMITATIONS.md) | What isn't done or checked yet |
-| [Release notes for rc.6](docs/releases/v2026.12.3-rc.6.md) | What's new, upgrade steps and release files |
+| [Release notes for rc.7](docs/releases/v2026.12.3-rc.7.md) | What's new, upgrade steps and release files |
 | [Changelog](CHANGELOG.md) | Every release |
 
 ## Status and roadmap

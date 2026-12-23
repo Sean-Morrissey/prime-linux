@@ -51,7 +51,7 @@ Other non-zero codes come from the package manager itself.
 The official add-ons (Gaming, Coding, Creator, Student and Ask Prime) come in their own archive, `prime-addons-VERSION.tar.gz`, built from the same revision as the Core archive. [Add-ons](ADDONS.md) describes each one. Let Core check and install it:
 
 ```sh
-./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.6.tar.gz
+./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.7.tar.gz
 ./layer/bin/prime-core addon status
 ./layer/bin/prime-core addon info gaming
 ./layer/bin/prime-core run coding files

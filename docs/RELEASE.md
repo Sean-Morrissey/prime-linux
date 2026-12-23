@@ -116,8 +116,8 @@ fails when a `tests/check-*` file is in neither.
 ## Release artifacts
 
 ```bash
-tools/build-release.sh 2026.12.3-rc.6 /path/to/empty/folder
-tools/build-release.sh --from v2026.12.3-rc.5 2026.12.3-rc.6 /path/to/empty/folder
+tools/build-release.sh 2026.12.3-rc.7 /path/to/empty/folder
+tools/build-release.sh --from v2026.12.3-rc.6 2026.12.3-rc.7 /path/to/empty/folder
 ```
 
 Built from the committed `HEAD` only: a checkout with uncommitted or untracked
@@ -161,10 +161,10 @@ identity checks from **Signing** below done first:
 
 ```bash
 git status --porcelain                     # must print nothing
-tools/release-sign.sh v2026.12.3-rc.6      # shows the commit, asks you to type a sentence and the passphrase, signs, verifies
-tools/release-sign.sh --verify v2026.12.3-rc.6
-out=$(mktemp -d)/v2026.12.3-rc.6
-tools/build-release.sh --from v2026.12.3-rc.5 2026.12.3-rc.6 "$out"   # after signing: the bundle carries the tag
+tools/release-sign.sh v2026.12.3-rc.7      # shows the commit, asks you to type a sentence and the passphrase, signs, verifies
+tools/release-sign.sh --verify v2026.12.3-rc.7
+out=$(mktemp -d)/v2026.12.3-rc.7
+tools/build-release.sh --from v2026.12.3-rc.6 2026.12.3-rc.7 "$out"   # after signing: the bundle carries the tag
 fpr=$(gpg --show-keys --with-colons layer/system/release/release-keys.asc | awk -F: '/^fpr:/ {print $10; exit}')
 gpg --pinentry-mode ask --local-user "$fpr" --armor --detach-sign --output "$out/SHA256SUMS.asc" "$out/SHA256SUMS"
 gpgconf --reload gpg-agent                 # forget the passphrase again

@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# tests/check-key-move.sh — moving an installed computer to a new release key, by hand.
+# The old key can't sign any more, so no update can bring the new one. The person
+# compares the new fingerprint and runs `install.sh --trust-new-key=FINGERPRINT`:
+#   * it works on stable and stable-managed, keeps the channel, the update address and
+#     the person's files, and afterwards updates need the new key;
+#   * every doubt refuses and changes nothing; the normal ways in still refuse, and
+#     say where the steps are;
+#   * the commands in docs/INSTALL.md and the release notes do it, word for word.
+# Throwaway HOME, local repositories and disposable keys: old, new and evil.
+#   bash tests/check-key-move.sh
+set -u
+cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+T="$(mktemp -d)" && [ -n "$T" ] || exit 1
+trap 'gpgconf --homedir "$T/gpg" --kill all >/dev/null 2>&1; rm -rf "${T:?}"' EXIT
+fail=0
+ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; sed 's/^/          | /' "$T/out" 2>/dev/null | tail -12; fail=$((fail+1)); fi; }
+unset PRIME_ALLOW_DEVELOPMENT PRIME_ALLOW_DOWNGRADE PRIME_RELEASE_KEYS PRIME_REQUIRE_SIGNED PRIME_PANEL PRIME_UPDATE_PHASE2
+unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS
+export HOME="$T/home" GNUPGHOME="$T/gpg" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share"
+export XDG_RUNTIME_DIR="$T/run" PRIME_NO_PANEL=1 PRIME_NO_LIVE=1 PRIME_NO_GSETTINGS=1 GSETTINGS_BACKEND=memory
+mkdir -p "$HOME/.config/prime" "$T/bin"; mkdir -m 700 "$T/gpg" "$T/run"
+git config --global user.name t; git config --global user.email t@t; git config --global init.defaultBranch stable
+for who in old new evil; do gpg --batch --quiet --passphrase '' --quick-generate-key "$who <$who@test.invalid>" ed25519 sign never; done
+fpr() { gpg --list-keys --with-colons "$1@test.invalid" | awk -F: '/^fpr:/ {print $10; exit}'; }
+OLD="$(fpr old)"; NEW="$(fpr new)"; EVIL="$(fpr evil)"
+for c in systemctl notify-send; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; done
+# nothing here may install a package or become root
+for c in pacman sudo; do printf '#!/bin/sh\necho %s >> "%s/system"\nexit 1\n' "$c" "$T" > "$T/bin/$c"; done
+printf '#!/bin/bash\n[ "${1:-}" = -u ] && { echo 1000; exit; }; exec %s "$@"\n' "$(command -v id)" > "$T/bin/id"; chmod +x "$T/bin/"*
+export PATH="$T/bin:$PATH"
+
+# "GitHub": the real installer, updater and signature check; stand-ins for the rest
+UP="$T/up"; KEYS=layer/system/release/release-keys.asc; P="$HOME/.local/share/prime-linux"
+git init -q "$UP"; mkdir -p "$UP/layer/bin" "$UP/layer/system/release" "$UP/layer/addons/_lib"
+cp install.sh "$UP/"; cp layer/bin/prime-update layer/bin/prime-release-verify "$UP/layer/bin/"; cp layer/addons/_lib/detect.sh "$UP/layer/addons/_lib/"
+for c in prime-addon prime-theme; do printf '#!/bin/sh\nexit 0\n' > "$UP/layer/bin/$c"; done
+printf '#!/bin/sh\necho migrated >> "%s/migrated"\n' "$T" > "$UP/layer/bin/prime-migrate"; chmod +x "$UP/layer/bin/"*
+day=1
+keyfile() { local w k=(); for w in "$@"; do k+=("$(fpr "$w")"); done; gpg --export --armor "${k[@]}" > "$UP/$KEYS"; }
+commit() { echo "$1" > "$UP/file"; git -C "$UP" add -A; day=$((day+1))
+           GIT_AUTHOR_DATE="2026-10-$day 12:00" GIT_COMMITTER_DATE="2026-10-$day 12:00" git -C "$UP" commit -qm "$1"; }
+stag() { git -C "$UP" -c gpg.format=openpgp tag -s -u "$(fpr "$1")" "$2" -m "$2"; }
+keyfile old; commit v0; stag old v0; commit v1; stag old v1
+keyfile new; commit v2; stag new v2
+
+installed() { # installed <channel>: a computer on v1 that trusts the old key, with files of its own
+    rm -rf "${T:?}/home" "${T:?}/migrated" "${T:?}/system"; mkdir -p "$HOME/.config/prime"
+    git clone -q "$UP" "$P"; git -C "$P" checkout -q -B "$1" v1; git -C "$P" remote set-url origin "$UP"
+    git -C "$P" config "branch.$1.remote" origin; git -C "$P" config "branch.$1.merge" "refs/heads/$1"
+    echo mine > "$HOME/.config/prime/settings.json"; echo mine > "$HOME/letter"; touch "$HOME/.config/prime/install.conf"; }
+src() { rm -rf "${T:?}/src"; git clone -q "$@" "$UP" "$T/src" 2>/dev/null; }
+move() { env "${@:2}" bash "$T/src/install.sh" "$1" > "$T/out" 2>&1 </dev/null; }
+state() { git -C "$P" rev-parse HEAD; git -C "$P" symbolic-ref HEAD; git -C "$P" config -l --local; git -C "$P" for-each-ref
+          find "$HOME" -name .git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum; }
+# refuses <name> <words it must say> <fingerprint option> [VAR=…]: fails, says so, changes nothing
+refuses() { local rc before after; before="$(state)"; move "$3" "${@:4}"; rc=$?; after="$(state)"
+            ck "$1" "[ $rc = 1 ] && grep -qF -- \"$2\" $T/out && grep -q 'Nothing was changed' $T/out && [ \"\$before\" = \"\$after\" ] && [ ! -e $T/migrated ] && [ ! -e $T/system ]"; }
+at() { [ "$(git -C "$P" rev-parse HEAD)" = "$(git -C "$UP" rev-parse "$1^{commit}")" ]; }
+update() { "$P/layer/bin/prime-update" --prime > "$T/out" 2>&1 </dev/null; }
+trusts() { gpg --show-keys --with-colons "$P/$KEYS" | awk -F: '$1 == "fpr" {print $10}'; }
+
+echo "refused, and nothing changes"
+installed stable; src --branch v2
+refuses "no fingerprint"                      "No fingerprint was given"        --trust-new-key
+refuses "an empty fingerprint"                "No fingerprint was given"        --trust-new-key=
+refuses "a short fingerprint"                 "not a complete key fingerprint"  "--trust-new-key=${NEW:24}"
+refuses "a fingerprint with a wrong letter"   "not a complete key fingerprint"  "--trust-new-key=${NEW:0:39}G"
+refuses "a fingerprint that is too long"      "not a complete key fingerprint"  "--trust-new-key=${NEW}0"
+refuses "a key that isn't in the release's own key file" "does not contain a key" "--trust-new-key=$EVIL"
+refuses "…the old key's fingerprint"          "does not contain a key"          "--trust-new-key=$OLD"
+refuses "…also with every tester setting on"  "does not contain a key"          "--trust-new-key=$EVIL" PRIME_ALLOW_DEVELOPMENT=1 PRIME_RELEASE_KEYS="$T/src/$KEYS"
+echo "# edited" >> "$P/install.sh"
+refuses "Prime's own files were edited here"  "prime-update --set-aside"        "--trust-new-key=$NEW"
+git -C "$P" checkout -q -- install.sh
+git -C "$P" switch -qc main
+refuses "a computer on the test channel"      "no key to change"                "--trust-new-key=$NEW"
+git -C "$P" switch -q stable
+src --branch v0
+refuses "an older release"                    "is older than the Prime on this computer" "--trust-new-key=$OLD"
+refuses "…PRIME_ALLOW_DOWNGRADE=1 doesn't help" "is older than the Prime on this computer" "--trust-new-key=$OLD" PRIME_ALLOW_DOWNGRADE=1
+git -C "$UP" branch -q main v2; src --branch main
+refuses "a development branch, even at a signed commit" "a development branch, not a release" "--trust-new-key=$NEW"
+src --branch v2; rm -rf "${T:?}/src/.git"
+refuses "an extracted archive"                "no release signature to check"   "--trust-new-key=$NEW"
+git -C "$UP" switch -qc attack; commit untagged; src --branch attack; git -C "$T/src" checkout -q --detach
+refuses "an untagged commit"                  "not a tagged Prime release"      "--trust-new-key=$NEW"
+git -C "$UP" tag -a v3-unsigned -m unsigned; src --branch v3-unsigned
+refuses "an unsigned tag"                     "is not signed by the key"        "--trust-new-key=$NEW"
+keyfile new evil; commit forged; stag evil v3-evil; src --branch v3-evil
+refuses "a release signed by another key, with the right key in its file" "is not signed by the key" "--trust-new-key=$NEW"
+commit retagged; stag old v3-old; src --branch v3-old
+refuses "a release signed only by the old key" "is not signed by the key"       "--trust-new-key=$NEW"
+git -C "$UP" switch -q stable
+
+echo "the normal ways in still refuse, and say where the steps are"
+steps="grep -q 'Moving a computer to the new release key' $T/out"
+installed stable; src --branch v2
+before="$(state)"; bash "$T/src/install.sh" > "$T/out" 2>&1 </dev/null; after="$(state)"
+ck "a plain install over it"                  "grep -q 'Nothing was installed' $T/out && $steps && [ \"\$before\" = \"\$after\" ]"
+ck "…doesn't suggest the testers' way round the check" "! grep -q PRIME_ALLOW_DEVELOPMENT $T/out"
+PRIME_RELEASE_KEYS="$T/src/$KEYS" bash "$T/src/install.sh" > "$T/out" 2>&1 </dev/null; after="$(state)"
+ck "PRIME_RELEASE_KEYS can't replace the installed key" "grep -q 'Nothing was installed' $T/out && [ \"\$before\" = \"\$after\" ]"
+update; rc=$?
+ck "prime-update --prime"                     "[ $rc != 0 ] && grep -q \"couldn't verify this release\" $T/out && $steps && at v1"
+git -C "$UP" switch -qc loose v1; commit loose; git -C "$UP" switch -q stable
+git -C "$P" config branch.stable.merge refs/heads/loose
+update; ck "an untagged update doesn't mention a new key" "grep -q \"couldn't verify this release\" $T/out && ! $steps && at v1"
+
+echo "the move"
+publish() { git -C "$UP" branch -qf stable-managed stable; }     # both channels offer the same release
+for ch in stable stable-managed; do
+    git -C "$UP" reset -q --hard v2; publish; installed "$ch"; src --branch v2
+    move "--trust-new-key=$NEW" PRIME_ALLOW_DOWNGRADE=1; rc=$?
+    ck "$ch: the release is installed"        "[ $rc = 0 ] && at v2 && [ \"\$(git -C $P describe --exact-match)\" = v2 ]"
+    ck "$ch: only the new key is trusted"     "[ \"\$(trusts)\" = $NEW ]"
+    ck "$ch: the channel and update address stay" "[ \"\$(git -C $P symbolic-ref --short HEAD)\" = $ch ] && [ \"\$(git -C $P remote get-url origin)\" = $UP ] && [ \"\$(git -C $P config branch.$ch.merge)\" = refs/heads/$ch ]"
+    ck "$ch: files and settings stay, the upgrade steps ran, no system change" "[ \"\$(cat $HOME/letter $HOME/.config/prime/settings.json)\" = \$'mine\nmine' ] && [ -s $T/migrated ] && [ ! -e $T/system ]"
+    move "--trust-new-key=${NEW,,}"; rc=$?
+    ck "$ch: running it again is harmless (small letters work too)" "[ $rc = 0 ] && at v2"
+    commit "next-$ch"; stag new "v4-$ch"; publish
+    update; ck "$ch: the next release, signed by the new key, is accepted" "at v4-$ch"
+    commit "old-$ch"; stag old "v5-$ch"; publish
+    update; ck "$ch: one signed only by the old key is refused" "grep -q \"couldn't verify this release\" $T/out && at v4-$ch"
+    commit "unsigned-$ch"; git -C "$UP" tag "v6-$ch"; publish
+    update; ck "$ch: an unsigned one is refused" "grep -q \"couldn't verify this release\" $T/out && at v4-$ch"
+done
+git -C "$UP" reset -q --hard v2; publish
+installed stable; src; move "--trust-new-key=$NEW"
+ck "a download on the stable branch works too" "at v2"
+installed stable; src --branch v2; before="$(state)"; bash "$T/src/install.sh" --dry-run "--trust-new-key=$NEW" > "$T/out" 2>&1; after="$(state)"
+ck "a dry run checks everything and changes nothing" "grep -q 'v2 is signed by the key you checked' $T/out && [ \"\$before\" = \"\$after\" ]"
+
+echo "the documents, word for word"
+V="$(sed -n 's/^export V=\(v[0-9].*\)$/\1/p' docs/INSTALL.md | tail -1)"
+stag new "$V"; paste='PASTE THE FINGERPRINT HERE'
+spaced="$(sed -E 's/(.{4})/\1 /g; s/^(.{24}) /\1  /' <<<"$NEW")"
+shells=(bash); if command -v fish >/dev/null; then shells+=(fish); else echo "  SKIP  the documents in fish (not installed)"; fi
+follow() { # follow <file> <shell> <fingerprint>: its block with --trust-new-key, "GitHub" swapped for ours
+    awk '/^ *```sh$/ {b=""; p=1; next} /^ *```$/ {if (p && b ~ /--trust-new-key/) {printf "%s", b; exit} p=0} p {b=b $0 "\n"}' "$1" |
+        sed "s#https://github.com/sean-morrissey/prime-linux.git#$UP#; s/$paste/$3/" > "$T/block"
+    installed stable; ( cd "$HOME" && timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
+for f in docs/INSTALL.md "docs/releases/$V.md"; do
+    ck "$f leaves the fingerprint to the person"  "grep -q '$paste' $f"
+    for sh in "${shells[@]}"; do
+        follow "$f" "$sh" "$spaced"; ck "$f in $sh: the computer is moved" "[ -s $T/block ] && grep -q VALIDSIG $T/out && at $V && [ \"\$(trusts)\" = $NEW ]"
+        for wrong in "$paste" "" "$EVIL"; do
+            follow "$f" "$sh" "$wrong"; ck "$f in $sh: with '$wrong' it stops before the installer" "[ -s $T/block ] && at v1 && ! grep -qE 'VALIDSIG|✗' $T/out"
+        done
+    done
+done
+echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $((fail > 0))

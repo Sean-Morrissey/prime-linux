@@ -72,7 +72,7 @@ git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/pr
 cd ~/prime-linux
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG KEY2FPR40' && bash install.sh
 ```
 
 If it prints no `VALIDSIG` line, the installer didn't start: don't install that
@@ -174,8 +174,11 @@ is the process, and it is on record in this repository.
   are also installed and upgraded in real-boot virtual machines, and on
   physical computers before wider rollout. The record for v2026.12.2 is the
   [Phase 2 gate report](docs/audits/phase2-settings/gate-2026-12-20.md).
-- **Signed releases.** Each release tag is signed with the Prime
-  release key, fingerprint `9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
+- **Signed releases.** From v2026.12.3-rc.7 on, each release tag is signed with
+  Prime's new release key, fingerprint `KEY2FPR SPACED`.
+  The passphrase of the previous key was lost on December 22, 2026, so nobody can
+  sign with it. A computer that already has Prime is
+  [moved to the new key by hand, once](docs/INSTALL.md#moving-a-computer-to-the-new-release-key).
   Computers on the stable channel check that signature before they accept an
   update to Prime.
   v2026.12.3-rc.6 was signed by an AI agent, once, on the maintainer's

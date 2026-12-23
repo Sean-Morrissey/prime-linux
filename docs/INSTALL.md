@@ -34,12 +34,15 @@ has these files:
 
 A checksum only shows that a file arrived intact. The signature on
 `SHA256SUMS` shows that the checksums are the ones the Prime release key
-signed. Prime releases are signed with the Prime release key. Its fingerprint
-is:
+signed. From v2026.12.3-rc.7 on, Prime releases are signed with the new Prime
+release key. Its fingerprint is:
 
 ```text
-9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63
+KEY2FPR SPACED
 ```
+
+v2026.12.3-rc.6 and earlier were signed with the previous key,
+`9E04 CC6D CD67 F5DC 95FE  CB86 54BB D887 7226 7D63`.
 
 Put the files in one folder. Check the signature in a throwaway keyring, so no
 other key on your computer can vouch for it, then check each file against
@@ -265,7 +268,7 @@ git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/pr
 cd ~/prime-linux
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "$(git describe --tags --exact-match)" 2>&1 | grep 'VALIDSIG KEY2FPR40' && bash install.sh
 ```
 
 A good release prints one line with `VALIDSIG`. If it doesn't, the installer
@@ -299,7 +302,7 @@ git switch --quiet -c stable                      # follow the signed release ch
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
 export K="$(mktemp -d)"
 GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG 9E04CC6DCD67F5DC95FECB8654BBD88772267D63' && bash install.sh
+GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep 'VALIDSIG KEY2FPR40' && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same
@@ -317,10 +320,16 @@ installs a new Prime version only when it is a release tag signed by the key
 already on your computer. Anything else is refused and nothing changes.
 `prime-update --check` shows what is waiting without changing anything.
 
-A release candidate such as rc.7 is not on the `stable` channel. To move a
-computer on v2026.12.2, v2026.12.3-rc.5 or v2026.12.3-rc.6 to it, let the
-installed updater fetch it from the bundle, with the same signature check. The
-commands work in fish and in bash. Don't stop before the last one:
+**On v2026.12.3-rc.6 or earlier, start with
+[Moving a computer to the new release key](#moving-a-computer-to-the-new-release-key)
+instead.** Those versions trust only the previous key, so the commands below
+refuse rc.7 there. The move installs rc.7 itself.
+
+A release candidate is not on the `stable` channel. To install one on a computer
+that already trusts the new key, let the installed updater fetch it from the
+bundle, with the same signature check. The commands show the name of rc.7; put
+the version you downloaded in both places. They work in fish and in bash. Don't
+stop before the last one:
 
 ```sh
 export V=v2026.12.3-rc.7
@@ -384,6 +393,74 @@ the new Core archive into a new folder, install the new collection there, and
 remove the old folder with its own `remove-core`. Installing a newer
 collection into an existing Core folder keeps the previous one in
 `layer/.addons-previous/`.
+
+## Moving a computer to the new release key
+
+The passphrase of Prime's previous release key was lost on December 22, 2026.
+Nobody can sign with that key any more, so nobody can fake a release with it. But
+a computer with v2026.12.3-rc.6 or earlier trusts only that key. It refuses every
+newer release ("Prime couldn't verify this release") and stays on the version it
+has. No update can change that, so each computer is moved by hand, once. Your
+files, settings, add-ons and update channel stay.
+
+**The fingerprint check is what keeps you safe.** Whoever controls a download can
+put any key in it. So take the fingerprint from the published places, not from
+the files you downloaded.
+
+1. Back up your files. Check that a recent system snapshot exists (Settings →
+   Updates → System snapshots).
+2. Find the new key's fingerprint in these places. Type the addresses yourself:
+   - the README on [Prime's GitHub page](https://github.com/sean-morrissey/prime-linux)
+   - the notice about the key in its
+     [security advisories](https://github.com/sean-morrissey/prime-linux/security/advisories)
+   - newageorg.dev
+
+   They must all show the same 40 characters. If one is different or missing,
+   stop, and [report it](../SECURITY.md).
+3. Open a terminal and copy these commands into it, in fish or bash. Before you
+   press Enter, put the fingerprint in place of `PASTE THE FINGERPRINT HERE` and
+   keep the quotes. Spaces in it are fine.
+
+```sh
+export V=v2026.12.3-rc.7
+export FPR="$(echo 'PASTE THE FINGERPRINT HERE' | tr -d ' ')"
+git clone --quiet --branch "$V" https://github.com/sean-morrissey/prime-linux.git ~/prime-linux-$V
+cd ~/prime-linux-$V
+export K="$(mktemp -d)"
+GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
+GNUPGHOME="$K" git verify-tag --raw "$V" 2>&1 | grep -F "VALIDSIG $FPR " && bash install.sh --trust-new-key="$FPR"
+```
+
+   The last line checks the release against your fingerprint. Only if that is right
+   does it install the release over the copy you have, which is what makes the
+   computer trust the new key. You should see a line with `VALIDSIG`, then "This
+   computer now trusts the new release key". If there is no `VALIDSIG` line,
+   nothing was changed: check the fingerprint again, and don't use that copy if it
+   still fails.
+4. Update the system, which also brings the packages the new version needs, then
+   restart the computer:
+
+   ```sh
+   prime-update
+   ```
+
+If step 3 is interrupted, run its last line again in the same terminal. You can
+delete the `prime-linux-v…` folder in your home folder afterwards. To see which key
+a computer trusts, run
+`gpg --show-keys ~/.local/share/prime-linux/layer/system/release/release-keys.asc`.
+
+The installer checks everything again by itself, and changes nothing when:
+
+- the fingerprint is missing or incomplete, belongs to a key that isn't in the
+  release, or isn't the key that signed it;
+- the release is older than the Prime on the computer, is development code, or
+  has no release tag;
+- Prime's own files were edited on this computer. `prime-update --set-aside` puts
+  those edits aside first;
+- an update is waiting for you to finish a recovery.
+
+A computer on the test channel (`main`) has no release key to change.
+[Install the release](#install-the-release) over it instead.
 
 ## Remove Prime
 

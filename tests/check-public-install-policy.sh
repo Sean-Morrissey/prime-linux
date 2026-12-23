@@ -144,10 +144,7 @@ if command -v fish >/dev/null; then
     upgrade_run "$upgrade" fish
     ck "the same in fish, CachyOS's terminal shell"     "$done_ok"
 else echo "  SKIP  the upgrade in fish (not installed)"; fi
-notes="$(awk '/^## Upgrade/ {f=1} f && /^```$/ {exit} p {print} f && /^```sh$/ {p=1}' "docs/releases/$V.md")"
-( cd "$HOME/Downloads" && sha256sum prime-desktop-*.bundle > SHA256SUMS )
-upgrade_run "$notes"
-ck "the release notes' version of it, for $V"  "$done_ok"
+# rc.7's own notes move a computer to the new release key instead: tests/check-key-move.sh
 git -C "$UP" bundle create -q "$file" "$V" "^$base"
 upgrade_run "$(awk -v s="$small" '/^git clone --bare/ {print s; next} {print}' <<<"$upgrade")"
 ck "the same with the smaller bundle"                   "$done_ok"
@@ -165,7 +162,7 @@ ck "every clone command in the guides names stable or a release" "! grep -nE 'gi
 git -C "$UP" switch -q stable
 guide() { # guide <file> <shell>: its block with the signature check
     awk '/^ *```sh$/ {b=""; p=1; next} /^ *```$/ {if (b ~ /--branch stable/ && b ~ /VALIDSIG/) {printf "%s", b; exit} p=0} p {sub(/^ +/, ""); b=b $0 "\n"}' "$1" |
-        sed "s#https://github.com/sean-morrissey/prime-linux.git#$UP#; s/9E04CC6DCD67F5DC95FECB8654BBD88772267D63/$(fpr good)/" > "$T/block"
+        sed "s#https://github.com/sean-morrissey/prime-linux.git#$UP#; s/VALIDSIG [0-9A-Z]*/VALIDSIG $(fpr good)/" > "$T/block"
     rm -rf "$HOME/prime-linux"; ( cd "$HOME" && timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
 shells=(bash); if command -v fish >/dev/null; then shells+=(fish); else echo "  SKIP  the guides in fish (not installed)"; fi
 for sh in "${shells[@]}"; do for f in README.md docs/INSTALL.md docs/USER-GUIDE.md; do

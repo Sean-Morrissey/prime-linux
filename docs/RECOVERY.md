@@ -316,7 +316,8 @@ won't move them for you.
 
 If `prime-update` says it couldn't verify a release, nothing was installed.
 Try again later. A release that isn't signed by the key on your computer is
-always refused.
+always refused. Prime's release key changed with v2026.12.3-rc.7: a computer with an
+earlier version has to be [moved to the new key by hand, once](INSTALL.md#moving-a-computer-to-the-new-release-key).
 
 ## A failed or interrupted install
 

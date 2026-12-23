@@ -28,7 +28,7 @@ groups=(phase2-gate rc5-supplement rc7-supplement release-gate phase-a rc3 core 
 expected_count() {
   case $1 in
     phase2-gate) echo 42 ;; rc5-supplement) echo 14 ;; rc7-supplement) echo 3 ;; release-gate) echo 2 ;;
-    phase-a) echo 10 ;; rc3) echo 7 ;; core) echo 1 ;; rc6) echo 12 ;; rc6-backfill) echo 12 ;;
+    phase-a) echo 10 ;; rc3) echo 7 ;; core) echo 1 ;; rc6) echo 13 ;; rc6-backfill) echo 12 ;;
   esac
 }
 allow_dirty=0

@@ -71,8 +71,11 @@ throwaway keyring:
 ```sh
 export V=v2026.12.3-rc.7
 git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.7.bundle prime-check
-git -C prime-check verify-tag "$V"    # must say "Good signature"
+git -C prime-check verify-tag "refs/tags/$V" && git -C prime-check checkout --quiet "refs/tags/$V"    # must say "Good signature"
 ```
+
+The last line also switches `prime-check` to exactly the tag it checked. If it
+doesn't say `Good signature`, don't use anything in that folder.
 
 ### Optional: rebuild the archives from the tag
 

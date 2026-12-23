@@ -409,7 +409,9 @@ switch checking off.
    the printed fingerprints as for a planned change.
 4. Sign with the same `PRIME_RELEASE_UID=…` in front of `tools/release-sign.sh`:
    without it the tool looks for the first key. `tools/check-beta.sh` refuses this one
-   release, because it also asks for the lost key's signature.
+   release, because it also asks for the lost key's signature. For this release only,
+   put `--lost-key=` and the lost key's fingerprint at the end. It leaves out that one
+   check, says so, and keeps all the others. Never use it for a stolen key.
 5. Publish the new fingerprint in the README, in a GitHub security advisory, and
    somewhere outside GitHub that people already know is yours (newageorg.dev).
 6. Each person compares the fingerprint, then moves their computer by hand, once:

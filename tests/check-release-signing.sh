@@ -70,6 +70,18 @@ ck "after a good update the computer still trusts only the old key" \
    "diff <(pub good) $T/inst/$KEYS"
 git -C "$T/inst" update-ref refs/remotes/origin/stable "$base"
 ck "a candidate cannot approve its own replacement key" "! bash $beta $T/inst $base v5"
+# the lost-key form, for the first release after the only key was lost
+lost="--lost-key=$(fpr good)"
+ck "a lost key: its replacement passes only when the lost key is named" "bash $beta $T/inst $base v5 $lost"
+ck "…and it says that computers must be moved by hand" "[ \$(bash $beta $T/inst $base v5 $lost 2>&1 | grep -c 'moved by hand') = 2 ]"
+ck "…not with a key the stable release doesn't have" "! bash $beta $T/inst $base v5 --lost-key=$(fpr evil)"
+ck "…nor with a malformed one or anything else" "! bash $beta $T/inst $base v5 --lost-key= && ! bash $beta $T/inst $base v5 $lost more"
+ck "…not when the candidate still trusts the lost key" "! bash $beta $T/inst $base v2 $lost"
+git -C "$T/inst" tag -a v5-unsigned v5^{} -m unsigned
+ck "…the candidate's own key must still verify it" "! bash $beta $T/inst $base v5-unsigned $lost"
+git -C "$T/inst" update-ref refs/remotes/origin/stable "$(git -C "$T/up" rev-parse HEAD)"
+ck "…and it must still move stable forward" "! bash $beta $T/inst $(git -C "$T/up" rev-parse HEAD) v5 $lost"
+git -C "$T/inst" update-ref refs/remotes/origin/stable "$base"
 stag good v5-old; fetch
 ck "a new installation must also trust the signed release" "! bash $beta $T/inst $base v5-old"
 pub good > "$T/up/$KEYS"
@@ -92,6 +104,16 @@ printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\nnope\n' > "$T/inst/$KEYS"
 ck "a damaged key file refuses, never allows"            "! bash $V $T/inst \$(target)"
 # tools/release-sign.sh itself: tests/check-signing-governance.sh
 ck "the shipped key file contains a public key"         "grep -q 'BEGIN PGP PUBLIC KEY BLOCK' $REPO/$KEYS"
+current="$(gpg --show-keys --with-colons "$REPO/$KEYS" | awk -F: '$1 == "pub" {p=1} $1 == "fpr" && p {print $10; p=0}')"
+ck "it holds exactly one release key"                    "[ \$(wc -w <<<'$current') = 1 ]"
+ck "no stand-in for a fingerprint is left"               "! git -C $REPO grep -n 'KEY2F''PR'"
+# every full fingerprint in FILE, except in a paragraph (or right after one) about the previous key
+printed() { awk 'BEGIN {RS=""} {old = /[Pp]revious (release )?key/; if (!old && !was) print; was = old}' "$REPO/$1" |
+            grep -oE '([0-9A-F]{4} *){9}[0-9A-F]{4}' | tr -d ' ' | sort -u; }
+notes="$(cd "$REPO" && printf '%s\n' docs/releases/v*.md | sed 's/\.md$//; s/-rc/~rc/' | sort -V | tail -1 | sed 's/~rc/-rc/').md"
+for f in README.md SECURITY.md docs/INSTALL.md docs/USER-GUIDE.md layer/system/release/README.md "$notes"; do
+    ck "$f prints that key's fingerprint as the current one" "printed $f; [ \"\$(printed $f)\" = '$current' ]"
+done
 ck "nothing extra to install (no SSH server, no new package)" "! grep -qxE 'openssh|gnupg' $REPO/os/arch/packages.txt"
 ck "prime-update checks before it moves"                 "grep -q 'prime-release-verify' $REPO/layer/bin/prime-update && ! grep -q 'pull --ff-only' $REPO/layer/bin/prime-update"
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

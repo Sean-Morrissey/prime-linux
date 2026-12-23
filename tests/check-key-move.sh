@@ -43,7 +43,7 @@ commit() { echo "$1" > "$UP/file"; git -C "$UP" add -A; day=$((day+1))
            GIT_AUTHOR_DATE="2026-10-$day 12:00" GIT_COMMITTER_DATE="2026-10-$day 12:00" git -C "$UP" commit -qm "$1"; }
 stag() { git -C "$UP" -c gpg.format=openpgp tag -s -u "$(fpr "$1")" "$2" -m "$2"; }
 keyfile old; commit v0; stag old v0; commit v1; stag old v1
-keyfile new; commit v2; stag new v2
+keyfile new; echo new > "$UP/added"; commit v2; stag new v2
 
 installed() { # installed <channel>: a computer on v1 that trusts the old key, with files of its own
     rm -rf "${T:?}/home" "${T:?}/migrated" "${T:?}/system"; mkdir -p "$HOME/.config/prime"
@@ -92,6 +92,49 @@ keyfile new evil; commit forged; stag evil v3-evil; src --branch v3-evil
 refuses "a release signed by another key, with the right key in its file" "is not signed by the key" "--trust-new-key=$NEW"
 commit retagged; stag old v3-old; src --branch v3-old
 refuses "a release signed only by the old key" "is not signed by the key"       "--trust-new-key=$NEW"
+# Another key that carries the real key's PUBLIC part as an authentication subkey. Asking
+# GnuPG for the real fingerprint then finds both keys. Built from public material: the
+# only signature on the subkey is the evil key's own.
+gpg --export "$EVIL" > "$T/evil.pub"; gpg --export "$NEW" > "$T/new.pub"
+grip="$(gpg --list-keys --with-colons --with-keygrip "$EVIL" | awk -F: '/^grp:/ {print $10; exit}')"
+python3 - "$T/evil.pub" "$T/new.pub" "$grip" > "$T/graft.pub" <<'PY'
+import hashlib, re, subprocess, sys, time
+def first(path):                    # the body of the first packet: the public key
+    d = open(path, "rb").read()
+    assert d[0] == 0x98             # old format, public key, one length byte
+    return d[2:2 + d[1]]
+evil, new = first(sys.argv[1]), first(sys.argv[2])
+framed = lambda b: b"\x99" + len(b).to_bytes(2, "big") + b
+issuer = hashlib.sha1(framed(evil)).digest()[-8:]
+sub = lambda kind, b: bytes([len(b) + 1, kind]) + b
+hashed = sub(2, int(time.time()).to_bytes(4, "big")) + sub(27, b"\x20")     # made now; may only authenticate
+head = bytes([4, 0x18, 22, 8]) + len(hashed).to_bytes(2, "big") + hashed     # v4 subkey binding, EdDSA, SHA-256
+digest = hashlib.sha256(framed(evil) + framed(new) + head + b"\x04\xff" + len(head).to_bytes(4, "big")).digest()
+out = subprocess.run(["gpg-connect-agent"], capture_output=True, check=True,
+                     input=f"SIGKEY {sys.argv[3]}\nSETHASH 8 {digest.hex()}\nPKSIGN\n/bye\n".encode()).stdout
+raw = b"".join(re.findall(rb"^D (.*)$", out, re.M))
+raw = re.sub(rb"%([0-9A-F]{2})", lambda m: bytes([int(m[1], 16)]), raw)
+def mpi(name):
+    n = int.from_bytes(raw.split(b"(1:" + name + b"32:")[1][:32], "big")
+    return n.bit_length().to_bytes(2, "big") + n.to_bytes((n.bit_length() + 7) // 8, "big")
+sig = head + (10).to_bytes(2, "big") + sub(16, issuer) + digest[:2] + mpi(b"r") + mpi(b"s")
+sys.stdout.buffer.write(open(sys.argv[1], "rb").read() + bytes([0xB8, len(new)]) + new + bytes([0x88, len(sig)]) + sig)
+PY
+mkdir -m 700 "$T/graft"; gpg --homedir "$T/graft" --batch --quiet --import "$T/graft.pub" "$T/new.pub"
+gpg --homedir "$T/graft" --batch --armor --export > "$UP/$KEYS"; gpgconf --homedir "$T/graft" --kill all
+gpg --list-packets "$T/graft.pub" > "$T/packets" 2>/dev/null
+ck "(the attack key has the real key as a subkey, bound by the attack key alone)" \
+   "gpg --show-keys --with-colons $UP/$KEYS | awk -F: '\$1 == \"sub\" {s=1} \$1 == \"fpr\" && s {print \$10; s=0}' | grep -qx $NEW &&
+    [ \"\$(awk '/^:public sub key/ {s=1} s && /^:signature packet/ {print \$NF}' $T/packets)\" = ${EVIL:24} ]"
+commit graft; stag evil v3-graft; src --branch v3-graft
+refuses "a release signed by a key that carries the real one as a subkey" "is not signed by the key" "--trust-new-key=$NEW"
+# …and the other way round: a signing subkey of the real key is not the key that was compared
+mkdir -m 700 "$T/subkey"; gpg --export-secret-keys "$NEW" | gpg --homedir "$T/subkey" --batch --quiet --import
+gpg --homedir "$T/subkey" --batch --quiet --passphrase '' --quick-add-key "$NEW" ed25519 sign never
+gpg --homedir "$T/subkey" --armor --export > "$UP/$KEYS"; commit subkey
+GNUPGHOME="$T/subkey" git -C "$UP" -c gpg.format=openpgp tag -s -u "$NEW" v3-subkey -m v3-subkey; gpgconf --homedir "$T/subkey" --kill all
+src --branch v3-subkey
+refuses "a release signed by a subkey of the real key" "is not signed by the key" "--trust-new-key=$NEW"
 git -C "$UP" switch -q stable
 
 echo "the normal ways in still refuse, and say where the steps are"
@@ -127,6 +170,8 @@ for ch in stable stable-managed; do
     update; ck "$ch: an unsigned one is refused" "grep -q \"couldn't verify this release\" $T/out && at v4-$ch"
 done
 git -C "$UP" reset -q --hard v2; publish
+installed stable; src --branch v2; echo mine > "$P/added"; move "--trust-new-key=$NEW"; rc=$?
+ck "a copy that can't be switched stays, and isn't told that nothing changed" "[ $rc = 1 ] && at v1 && grep -q 'could not switch to it' $T/out && ! grep -q 'Nothing was changed' $T/out && [ \"\$(cat $P/added)\" = mine ]"
 installed stable; src; move "--trust-new-key=$NEW"
 ck "a download on the stable branch works too" "at v2"
 installed stable; src --branch v2; before="$(state)"; bash "$T/src/install.sh" --dry-run "--trust-new-key=$NEW" > "$T/out" 2>&1; after="$(state)"

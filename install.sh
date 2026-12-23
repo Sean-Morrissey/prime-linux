@@ -121,11 +121,12 @@ if [ "$SRC" != "$PRIME_HOME" ] && [ -f "$PRIME_HOME/install.sh" ] && [ "${PRIME_
     fi
 fi
 
-# The hand move: this computer trusts only a key nobody can sign with any more, so no
+# The hand move: this computer trusts only a key whose passphrase is lost, so no
 # update can bring it the new one (docs/RELEASE.md, "If the key is lost or stolen").
 # The person compared the new key's fingerprint with the published one and typed it.
-# That fingerprint alone decides here: not the key file in the download, and no
-# PRIME_* setting. Then it is an ordinary Prime update: same channel, same update
+# The key that made the signature must be exactly that one, and a primary key: not
+# another key in the download that carries it as a subkey, nor a subkey of it. No
+# PRIME_* setting changes that. Then it is an ordinary Prime update: same channel, same update
 # address, and the new version's own updater does the rest, so settings stay.
 if [ $MOVE = 1 ]; then
     CHANNEL="$(git -C "$PRIME_HOME" symbolic-ref --short -q HEAD 2>/dev/null || true)"
@@ -141,14 +142,18 @@ if [ $MOVE = 1 ]; then
     gpg --homedir "$ring" --batch --armor --export "$NEW_KEY" > "$ring/only.asc"
     verdict="$(PRIME_REQUIRE_SIGNED=1 PRIME_RELEASE_KEYS="$ring/only.asc" bash "$SRC/layer/bin/prime-release-verify" "$SRC" HEAD 2>&1)" \
         || stay "This release is not signed by the key with the fingerprint you gave." "Don't use this download."
+    tag="${verdict#verified: }"; tag="${tag%% *}"
+    # GnuPG's own record of the signature: VALIDSIG <key that signed> … <its primary key>
+    signer="$(GNUPGHOME="$ring" git -C "$SRC" -c gpg.format=openpgp verify-tag --raw "refs/tags/$tag" 2>&1 | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print $3, $NF}')" \
+        && [ "$signer" = "$NEW_KEY $NEW_KEY" ] || stay "This release is not signed by the key with the fingerprint you gave." "Don't use this download."
     [ -z "$(git -C "$PRIME_HOME" status --porcelain --untracked-files=no)" ] \
         || stay "Prime's own files were changed on this computer." "Put those changes aside first (nothing is thrown away): prime-update --set-aside"
     [ ! -e /var/lib/prime-linux/updates/recovery-trial ] || stay "Updates are paused until recovery is finished: Settings → Updates → Undo."
-    tag="${verdict#verified: }"; tag="${tag%% *}"
     ok "$tag is signed by the key you checked: $NEW_KEY"
     if [ $DRY = 1 ]; then info "A real run would install it on '$CHANNEL' and trust that release's key from then on. Nothing was changed."; exit 0; fi
-    git -C "$PRIME_HOME" fetch --quiet --no-tags "$SRC" "+refs/tags/$tag:refs/tags/$tag" \
-        && git -C "$PRIME_HOME" checkout --quiet -B "$CHANNEL" "$tag^{commit}" || stay "The release could not be copied into place."
+    git -C "$PRIME_HOME" fetch --quiet --no-tags "$SRC" "+refs/tags/$tag:refs/tags/$tag" || stay "The release could not be copied."
+    git -C "$PRIME_HOME" checkout --quiet -B "$CHANNEL" "refs/tags/$tag^{commit}" || {
+        printf '\n  %s✗ The release was copied to this computer, but Prime could not switch to it. Fix what git says above, then run the same command again.%s\n' "$A" "$R" >&2; exit 1; }
     ok "$tag is installed on '$CHANNEL'. This computer now trusts the new release key."
     rm -rf "$ring"
     exec env PRIME_UPDATE_PHASE2=1 "$PRIME_HOME/layer/bin/prime-update" --prime
@@ -169,7 +174,8 @@ if [ "$SRC" = "$PRIME_HOME" ] && [ -f "$HOME/.config/prime/install.conf" ]; then
     esac
 else
     # an installed copy on a signed channel decides with the key it already trusts, and
-    # PRIME_RELEASE_KEYS can't replace that key: only the hand move above does
+    # PRIME_RELEASE_KEYS can't replace that key: the hand move above does, or a tester
+    # who deliberately switches the whole check off (PRIME_ALLOW_DEVELOPMENT=1)
     keys="${PRIME_RELEASE_KEYS:-$SRC/layer/system/release/release-keys.asc}"; trusted=0
     case "$(git -C "$PRIME_HOME" symbolic-ref --short -q HEAD 2>/dev/null || true)" in
         stable|stable-managed) keys="$PRIME_HOME/layer/system/release/release-keys.asc"; trusted=1 ;;

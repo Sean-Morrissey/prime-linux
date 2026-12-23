@@ -128,7 +128,7 @@ rc6	tests/check-release-artifacts.sh	43
 rc6	tests/check-gate-registry.sh	16
 rc6	tests/check-signing-governance.sh	32
 rc6	tests/check-public-install-policy.sh	ALL PASSED
-rc6	tests/check-key-move.sh	120
+rc6	tests/check-key-move.sh	124
 rc6	tests/addons-in-container.sh	64
 rc6	tests/core-matrix-in-container.sh	172 (4 not tested: Alpine has no package adapter)
 rc6-backfill	tests/check-doctor-breakage.sh	25

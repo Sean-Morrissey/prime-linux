@@ -3,7 +3,7 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
-## v2026.12.3-rc.7 — 2026-12-22
+## v2026.12.3-rc.7 — 2026-12-23
 
 Release candidate, for testers. This one is about trust and recovery: Prime installs only signed releases, says exactly what an update did, never overwrites a settings file it can't read, and gives the assistant fewer powers. It has no new apps or pages.
 

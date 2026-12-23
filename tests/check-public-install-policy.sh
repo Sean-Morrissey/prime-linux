@@ -144,10 +144,10 @@ if command -v fish >/dev/null; then
     upgrade_run "$upgrade" fish
     ck "the same in fish, CachyOS's terminal shell"     "$done_ok"
 else echo "  SKIP  the upgrade in fish (not installed)"; fi
-notes="$(awk '/^### From v2026.12.3-rc.5/ {f=1} f && /^```$/ {exit} p {print} f && /^```sh$/ {p=1}' docs/releases/v2026.12.3-rc.6.md)"
+notes="$(awk '/^## Upgrade/ {f=1} f && /^```$/ {exit} p {print} f && /^```sh$/ {p=1}' "docs/releases/$V.md")"
 ( cd "$HOME/Downloads" && sha256sum prime-desktop-*.bundle > SHA256SUMS )
 upgrade_run "$notes"
-ck "the rc.6 release notes' version of it"              "$done_ok"
+ck "the release notes' version of it, for $V"  "$done_ok"
 git -C "$UP" bundle create -q "$file" "$V" "^$base"
 upgrade_run "$(awk -v s="$small" '/^git clone --bare/ {print s; next} {print}' <<<"$upgrade")"
 ck "the same with the smaller bundle"                   "$done_ok"

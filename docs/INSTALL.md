@@ -11,7 +11,7 @@ Prime comes in three parts. Install only the parts you want.
 What was tested on each distribution is in [Compatibility](COMPATIBILITY.md).
 What is not covered yet is in [Known limitations](KNOWN-LIMITATIONS.md).
 
-The examples use version `2026.12.3-rc.6`. Use the version you downloaded.
+The examples use version `2026.12.3-rc.7`. Use the version you downloaded.
 
 ## Release files
 
@@ -49,7 +49,7 @@ archive carry the same file):
 ```sh
 cd ~/Downloads
 export GNUPGHOME="$(mktemp -d)"
-tar -xzOf prime-desktop-2026.12.3-rc.6.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
+tar -xzOf prime-desktop-2026.12.3-rc.7.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
 gpg --fingerprint                            # compare with the fingerprint above
 gpg --verify SHA256SUMS.asc SHA256SUMS       # must say "Good signature"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -66,8 +66,8 @@ The desktop bundle also carries the signed release tag. Check it in the same
 throwaway keyring:
 
 ```sh
-export V=v2026.12.3-rc.6
-git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.6.bundle prime-check
+export V=v2026.12.3-rc.7
+git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.7.bundle prime-check
 git -C prime-check verify-tag "$V"    # must say "Good signature"
 ```
 
@@ -82,7 +82,7 @@ when nothing is wrong. Compare the uncompressed archives instead:
 ```sh
 out="$(mktemp -d)"
 bash prime-check/tools/package-core.sh "$out"
-for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.6.tar.gz prime-addons-2026.12.3-rc.6.tar.gz; do
+for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.7.tar.gz prime-addons-2026.12.3-rc.7.tar.gz; do
     printf '%s  %s\n' "$(gzip -dc "$f" | sha256sum | cut -d' ' -f1)" "${f##*/}"
 done
 ```
@@ -102,7 +102,7 @@ background, and doesn't change your desktop.
 
 ```sh
 mkdir -p ~/Apps && cd ~/Apps
-tar -xzf ~/Downloads/prime-core-2026.12.3-rc.6.tar.gz
+tar -xzf ~/Downloads/prime-core-2026.12.3-rc.7.tar.gz
 cd prime-*/
 ./layer/bin/prime-core status
 ```
@@ -162,7 +162,7 @@ Download `prime-addons-VERSION.tar.gz` from the same release, keep
 
 ```sh
 cd ~/Apps/prime-*/
-./layer/bin/prime-core addon install-collection ~/Downloads/prime-addons-2026.12.3-rc.6.tar.gz
+./layer/bin/prime-core addon install-collection ~/Downloads/prime-addons-2026.12.3-rc.7.tar.gz
 ./layer/bin/prime-core addon status
 ```
 
@@ -292,8 +292,8 @@ A release candidate is not on the `stable` channel. After you have
 [checked the downloads](#check-what-you-downloaded):
 
 ```sh
-export V=v2026.12.3-rc.6
-git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.6.bundle ~/prime-linux-$V
+export V=v2026.12.3-rc.7
+git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.7.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
 git switch --quiet -c stable                      # follow the signed release channel
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
@@ -317,15 +317,15 @@ installs a new Prime version only when it is a release tag signed by the key
 already on your computer. Anything else is refused and nothing changes.
 `prime-update --check` shows what is waiting without changing anything.
 
-A release candidate such as rc.6 is not on the `stable` channel. To move a
-computer on v2026.12.2 or v2026.12.3-rc.5 to it, let the installed updater
-fetch it from the bundle, with the same signature check. The commands work in
-fish and in bash. Don't stop before the last one:
+A release candidate such as rc.7 is not on the `stable` channel. To move a
+computer on v2026.12.2, v2026.12.3-rc.5 or v2026.12.3-rc.6 to it, let the
+installed updater fetch it from the bundle, with the same signature check. The
+commands work in fish and in bash. Don't stop before the last one:
 
 ```sh
-export V=v2026.12.3-rc.6
+export V=v2026.12.3-rc.7
 export P="$HOME/.local/share/prime-linux"
-export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.6.bundle"
+export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.7.bundle"
 git -C "$P" bundle verify "$BUNDLE"
 export S="$(mktemp -d)/prime-source.git"
 git clone --bare --quiet "$BUNDLE" "$S"
@@ -345,10 +345,11 @@ The two updates do different things:
    release". It installs no packages, so a part that needs a new one can't work
    yet.
 2. `prime-update` (the same as **Update everything**) then finds no newer Prime
-   to install (rc.6 says **already up to date**; later versions say this
-   computer is **ahead of its update channel**), updates the system and installs the packages the new
-   version adds. rc.6 adds `inotify-tools`, which the snapshot list in the GRUB
-   boot menu needs. If this step is interrupted, run it again.
+   to install and says this computer is **ahead of its update channel** (rc.6 and
+   earlier said **already up to date**). It updates the system and installs the
+   packages the new version adds. Since rc.6 that includes `inotify-tools`, which
+   the snapshot list in the GRUB boot menu needs. If this step is interrupted, run
+   it again.
 
 Restart the computer afterwards. On a computer that starts with GRUB, the
 snapshot list service may have failed before its package arrived, and it starts

@@ -1,6 +1,6 @@
 # Known limitations
 
-What Prime v2026.12.3-rc.6 does not do yet, and what has not been checked the
+What Prime v2026.12.3-rc.7 does not do yet, and what has not been checked the
 way it will be before a final release. Each item says what the evidence is.
 
 ## Where Prime runs
@@ -31,9 +31,30 @@ way it will be before a final release. Each item says what the evidence is.
   has starting a snapshot from Limine's or GRUB's menu. The
   [written steps](RECOVERY.md#the-desktop-wont-start), including the USB stick, are
   untested.
+- **Automatic updates wait on some computers whenever a new kernel is ready.**
+  The kernel is the core of the system. If a new one doesn't start, you need a
+  way to start the old one. Prime can't offer that on a computer that starts with
+  GRUB and keeps `/boot` on its own partition, or on one that starts with Limine
+  without snapshots in its menu. On those computers:
+  - While a new kernel is waiting, automatic updates install nothing at all,
+    security fixes included, and Prime tells you about once a day. Leaving out
+    only the kernel isn't safe on Arch or CachyOS.
+  - **Update everything** still installs, but each time it installs system updates
+    it ends as "needs attention" and says that startup recovery is unavailable.
+
+  What to do: back up your files, then run **Update everything** yourself. The
+  same can happen with other boot menus when Prime can't make or find a way back.
+  The hold message doesn't name your boot menu yet (backlog D116).
+- **"Startup recovery: available" is a check of the set-up, not a test.** Prime
+  doesn't try to start the older system. On Limine it only looks whether the
+  snapshot tool is installed, not whether it is switched on (backlog D117).
+- **The USB steps have a known gap.** Going back to a snapshot from the USB stick
+  can fail if `/etc/fstab` names the system by a number (`subvolid=`). The page
+  doesn't check for that yet (backlog D122).
 - **Limine and BIOS boot are covered by stubbed tests, not virtual machines.**
   For rc.6, GRUB and systemd-boot were tested in virtual machines (which snapshot
-  service is switched on, not starting a snapshot). Limine
+  service is switched on, not starting a snapshot). For rc.7, only systemd-boot
+  was used. Limine
   detection and legacy BIOS layouts are tested with stand-in firmware data and
   files.
 - **systemd-boot can't list snapshots.** Undo works only from a system that still
@@ -47,15 +68,37 @@ way it will be before a final release. Each item says what the evidence is.
 - **Welcome's narrow layout was verified on a virtual display** at 1× and 2×
   scale, including half-tiled sizes. Real fractional scaling (such as 1.25× or
   1.5×) on a physical screen was not tested.
-- **The desktop end-to-end suite did not fully pass in the virtual-machine
-  runs.** Two checks failed for test-harness reasons that also occur on rc.5:
-  the bar-strip visual check expects an opaque bar (Prime's bar is translucent),
-  and one Whiteboard journey was flaky once (backlog D106, D107). Removing Prime
-  left two failed timer units until this release's uninstall fix; that is
-  fixed, verified once in a virtual machine.
+- **The desktop end-to-end suite did not fully pass in rc.6's virtual-machine
+  runs, and has no recorded run for rc.7.** Two checks failed for test-harness
+  reasons that also occur on rc.5: the bar-strip visual check expects an opaque
+  bar (Prime's bar is translucent), and one Whiteboard journey was flaky once
+  (backlog D106, D107).
 - **Nemo's right-click actions and Open with were not verified in a live
   session.** The add-on toolkit's file-manager actions are checked as the files
   Core writes, not by right-clicking in a running Nemo.
+
+## Updates, help and Ask Prime
+
+- **While you run a release candidate, Prime is "ahead of its update channel".**
+  The candidate is newer than the version on the `stable` channel. rc.6 called
+  that "already up to date", so you see those words until rc.7 is installed and
+  the new ones afterwards. Nothing is wrong: system and app updates carry on, and
+  Prime waits for the next release on its channel.
+- **"Release … verified" on a first install checks less than it sounds.** With no
+  Prime on the computer yet, the installer checks the release against the key in
+  the same download. Compare the key's fingerprint with the published one first;
+  the [install commands](INSTALL.md#install-the-release) do that for you (backlog
+  D118).
+- **The three permission levels for Ask Prime currently behave the same.** Welcome
+  and Settings → AI Assistant offer Always ask, Everyday changes and Everything I
+  ask. Whichever you pick, Prime asks before every change the assistant wants to
+  make. Everyday requests that Prime knows without the assistant, such as "wifi
+  off", are done at once.
+- **With your yes, the assistant can switch off the automatic screen lock.** Read
+  the question before you allow it (backlog D121).
+- **Get help can miss something private.** It hides names, addresses, passwords
+  and keys by recognising patterns, and can miss one or hide too much. Read the
+  report before you share it.
 
 ## Add-ons
 
@@ -80,10 +123,10 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Checks on physical computers
 
-rc.6 has no recorded checks on physical computers yet. These are **pending the
+rc.7 has not been tested on a physical computer yet. These are **pending the
 owner**:
 
-| Check | rc.6 status | Recorded for earlier versions |
+| Check | rc.7 status | Recorded for earlier versions |
 | --- | --- | --- |
 | Login to the Prime session | Pending owner | rc.5 was upgraded on the maintainer's laptop and desktop; the session, bar, dock and title bars passed afterwards. A fresh physical login was outside that pilot. |
 | Bluetooth pairing | Pending owner | Pairing a Bluetooth device was outside the rc.5 pilot. rc.5 showed one Bluetooth control with the pairing applet running. |
@@ -91,6 +134,6 @@ owner**:
 | Audio | Pending owner | On 2026-12-12 an earlier version played an audible test chime, confirmed by the owner. |
 | Sleep and wake | Pending owner | On 2026-12-12 an earlier version recovered from a locked 38-second sleep, with the lock still in place after wake. |
 
-Until those checks are recorded, treat rc.6 on physical hardware as a release
+Until those checks are recorded, treat rc.7 on physical hardware as a release
 candidate: keep your previous desktop on the login screen and a recent
 snapshot.

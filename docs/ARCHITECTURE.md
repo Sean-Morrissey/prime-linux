@@ -7,7 +7,7 @@ It reuses existing Linux software (Hyprland, Waybar, SwayNC, Kitty, Fish,
 Nemo, Snapper, pacman, Flatpak) and adds its own interfaces only where new
 behaviour is needed.
 
-This page describes the code as it is in v2026.12.3-rc.6. The earlier design
+This page describes the code as it is in v2026.12.3-rc.7. The earlier design
 for an image-based Fedora edition is parked; its notes are in
 [BUILD-STATE-2026-09-27.md](BUILD-STATE-2026-09-27.md) and
 [PRIME-LAYER.md](PRIME-LAYER.md) describes how the CachyOS layer replaced it.

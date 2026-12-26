@@ -56,10 +56,43 @@ hook() {   # hook <dir> "bin/script arg…" — run a setup/teardown/check scrip
     "$1/${parts[0]}" "${parts[@]:1}"
 }
 
+# Keys an add-on binds that Prime's own shortcuts use too: "unbind = MODS, KEY"
+# lines. Hyprland runs every bind on a key, so without these one press did both
+# (two private windows, two choosers). The add-on is someone's choice; it wins.
+clashes() {   # clashes <addon hypr.conf>
+    python3 - "$LAYER/default/hypr/bindings.conf" "$1" <<'PY'
+import re, sys
+BIND = re.compile(r"^\s*bind[a-z]*\s*=\s*([^,]*),\s*([^,]+?)\s*,")
+def keys(path):
+    out, submap = {}, None
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        sm = re.match(r"^\s*submap\s*=\s*(\S+)", line)
+        if sm:
+            submap = None if sm.group(1) == "reset" else sm.group(1)
+            continue
+        m = BIND.match(line)
+        if m and submap is None:
+            mods = " ".join(sorted(m.group(1).upper().replace("_", " ").split()))
+            out.setdefault((mods, m.group(2).strip().lower()), (m.group(1).strip(), m.group(2).strip()))
+    return out
+prime = keys(sys.argv[1])
+for k, (mods, key) in keys(sys.argv[2]).items():
+    if k in prime:
+        print(f"unbind = {mods}, {key}")
+PY
+}
+
 relink() {
     { echo "# Written by prime-addon — the enabled add-ons' window-manager settings."
+      echo "# An add-on's shortcut on a key Prime also uses replaces Prime's (unbind first)."
       while read -r d; do
-          [ -f "$d/hypr.conf" ] && echo "source = $d/hypr.conf"
+          [ -f "$d/hypr.conf" ] || continue
+          clashes "$d/hypr.conf"
+          echo "source = $d/hypr.conf"
       done < <(enabled_addon_dirs)
     } > "$HOME/.config/hypr/addons.conf"
 }

@@ -33,7 +33,7 @@ case "$1 ${2:-}" in
   "eval "*) echo ok ;;
 esac
 EOF
-printf '#!/bin/sh\necho "waybar $*" >> "$CALLS"\necho "Waybar v$BAR_V"\n' > "$T/fake/waybar"
+printf '#!/bin/sh\necho "waybar $*" >> "$CALLS"\necho "[2026-12-20 23:11:43.690] [info] JOURNAL_STREAM does not point to stderr, logging to console"\necho "Waybar v$BAR_V"\n' > "$T/fake/waybar"
 chmod +x "$T/fake"/*; export PATH="$T/fake:$PATH"
 export CALLS="$T/calls"
 

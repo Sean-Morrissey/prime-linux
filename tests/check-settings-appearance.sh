@@ -179,7 +179,7 @@ def audit(win):
     labels = [html.unescape(c.get_child().get_last_child().get_label()) for c in wp.prime_children.values()]
     assert labels == ["Tide", "Aurora", "Dusk", "Dune", "Ember", "Graphite", "Emblem", "Add a picture…"], labels
     assert os.path.basename(chosen(wp)[0]) == "prime-tide.jpg" and "prime-tide.jpg" in wallpaper()
-    assert chosen(tiles("Window layout")) == ["free"] and chosen(tiles("Window style")) == ["standard"]
+    assert chosen(tiles("Window layout")) == ["tidy"] and chosen(tiles("Window style")) == ["standard"]
     fine = next(w for w in walk(page()) if isinstance(w, Adw.ExpanderRow))
     assert not fine.get_expanded()
     assert ["Inner window gaps", "Outer screen gaps", "Corner rounding", "Border thickness", "Blur strength"] == \
@@ -289,12 +289,14 @@ def audit(win):
     # ── windows ──────────────────────────────────────────────────────────
     free_rule = "windowrule = float on, match:class .*"
     theme = lambda: (home / ".config/prime/theme/hyprland.conf").read_text()
-    assert free_rule in theme()
+    assert free_rule not in theme()                       # side by side is the default
+    click(tiles("Window layout"), "free")
+    assert free_rule in theme() and G["managed_state"]()["settings"]["window_layout"] == "free"
     click(tiles("Window layout"), "tidy")
     assert free_rule not in theme() and G["managed_state"]()["settings"]["window_layout"] == "tidy"
     click(tiles("Window layout"), "free")
     assert free_rule in theme()
-    passed("Side by side drops the float-everything rule from the theme Hyprland sources; Free puts it back")
+    passed("Side by side (the default) has no float-everything rule; Free adds it, side by side drops it again")
     click(tiles("Window style"), "compact")
     settle(.5)
     assert (opt("general:gaps_in"), opt("decoration:rounding")) == ("3", "10"), block()

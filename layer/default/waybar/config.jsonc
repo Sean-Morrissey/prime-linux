@@ -56,9 +56,9 @@
     "tooltip": true
   },
   "custom/recording": {
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-record status",
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on file:$XDG_RUNTIME_DIR/prime-record.pid --every-shown 1 --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-record status",
     "return-type": "json",
-    "interval": 1,
+    "restart-interval": 5,
     "signal": 9,
     "escape": false,
     "tooltip": true,
@@ -75,9 +75,9 @@
     "on-click-right": "~/.local/share/prime-linux/layer/bin/prime-context bar.toggles"
   },
   "custom/keyboard": {
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-keyboard status",
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on hypr:activelayout,configreloaded --on file:~/.config/hypr/keyboard.conf --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-keyboard status",
     "return-type": "json",
-    "interval": 2,
+    "restart-interval": 5,
     "signal": 11,
     "tooltip": true,
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-keyboard next",
@@ -111,13 +111,13 @@
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-media prev",
     "on-click-right": "~/.local/share/prime-linux/layer/bin/prime-context bar.media",
     "on-click-middle": "~/.local/share/prime-linux/layer/bin/prime-media toggle",
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-media button prev",
-    "interval": 2,
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on mpris --every-shown 5 --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-media button prev",
+    "restart-interval": 5,
     "return-type": "json"
   },
   "custom/mediaPlay": {
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-media transport",
-    "interval": 1,
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on mpris --every-shown 5 --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-media transport",
+    "restart-interval": 5,
     "return-type": "json",
     "tooltip": true,
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-media toggle",
@@ -131,13 +131,13 @@
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-media next",
     "on-click-right": "~/.local/share/prime-linux/layer/bin/prime-context bar.media",
     "on-click-middle": "~/.local/share/prime-linux/layer/bin/prime-media toggle",
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-media button next",
-    "interval": 2,
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on mpris --every-shown 5 --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-media button next",
+    "restart-interval": 5,
     "return-type": "json"
   },
   "custom/media": {
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-media",
-    "interval": 1,
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on mpris --every-shown 5 --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-media",
+    "restart-interval": 5,
     "return-type": "json",
     "tooltip": true,
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-media toggle",
@@ -147,9 +147,9 @@
     "on-scroll-down": "~/.local/share/prime-linux/layer/bin/prime-media voldown"
   },
   "custom/audio": {
-    "exec": "~/.local/share/prime-linux/layer/bin/prime-audio-pill",
+    "exec": "~/.local/share/prime-linux/layer/bin/prime-bar-watch --on pulse --every 60 -- ~/.local/share/prime-linux/layer/bin/prime-audio-pill",
     "return-type": "json",
-    "interval": 1,
+    "restart-interval": 5,
     "signal": 8,
     "tooltip": true,
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-sound",
@@ -236,7 +236,7 @@
   "custom/gpu": {
     "exec": "~/.local/share/prime-linux/layer/bin/prime-gpu-monitor",
     "return-type": "json",
-    "interval": 2,
+    "interval": 5,
     "tooltip": true,
     "format": "󰢮 {}",
     "on-click": "~/.local/share/prime-linux/layer/bin/prime-activity",

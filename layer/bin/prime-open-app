@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+# prime:summary=open your music, notes, chat, email or calculator app
+"""Prime's app shortcuts — each opens your own app of that kind.
+
+  prime-open-app music        Super+M
+  prime-open-app notes        Super+N
+  prime-open-app chat         Super+Shift+D
+  prime-open-app mail         Super+Ctrl+M
+  prime-open-app calculator   Super+Ctrl+C
+  prime-open-app --which KIND print the app it would open (or nothing)
+
+Which app: the one chosen in Settings → Apps → Shortcut apps, else the best
+installed app of that kind (layer/lib/prime_apps.py). With none installed it says
+so, and Open goes to the App Store.
+"""
+import os
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(BIN), "lib"))
+import prime_apps  # noqa: E402
+
+
+def main(argv: list) -> int:
+    which = argv[:1] == ["--which"]
+    kind = (argv[1:2] if which else argv[:1]) or [""]
+    kind = kind[0]
+    if kind not in prime_apps.KINDS:
+        print("usage: prime-open-app music|notes|chat|mail|calculator", file=sys.stderr)
+        return 2
+    app = prime_apps.resolve(kind)
+    if which:
+        if app:
+            print(app)
+        return 0 if app else 1
+    if app:
+        subprocess.Popen(["gtk-launch", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return 0
+    label = prime_apps.KINDS[kind]["label"].lower()
+    a = "an" if label[0] in "aeiou" else "a"
+    subprocess.Popen([os.path.join(BIN, "prime-notify"), "-t", f"No {label} app yet",
+                      "-b", f"Get {a} {label} app from the App Store, then this shortcut opens it.",
+                      "-a", "gnome-software --mode=overview"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

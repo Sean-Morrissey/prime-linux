@@ -4,7 +4,7 @@ Spotlight ranks an exact filename ahead of partial recent matches. A bare wallpa
 
 On a computer running the local Prime Command Hub, run `prime-spotlight --rebuild-projects` to populate the optional workstation catalog. Run `prime-spotlight --provider-health` to inspect availability. The catalog contains project IDs and asset basenames from the existing local inventory. Results open the matching project through Prime Command. Typing a query never sends it across the network.
 
-For automatic refresh, enable the user timer `prime-studio-catalog.timer` only on a Hub host. It refreshes every 15 minutes. Failed refreshes preserve the last good data for at most 24 hours from its creation. Disable and stop the timer to stop refreshing. The private, rebuildable file lives at `$XDG_CACHE_HOME/prime/studio-v1.json`, normally under `~/.cache`. Removing this file after disabling refresh removes the saved names.
+For automatic refresh, a Hub host enables the user timer `prime-studio-catalog.timer`. It is not part of Prime itself (it needs the Hub's own `~/.local/bin/prime-command`): the Hub host's personal add-on provides it. It refreshes every 15 minutes. Failed refreshes preserve the last good data for at most 24 hours from its creation. Disable and stop the timer to stop refreshing. The private, rebuildable file lives at `$XDG_CACHE_HOME/prime/studio-v1.json`, normally under `~/.cache`. Removing this file after disabling refresh removes the saved names.
 
 In Settings → Appearance, Light appearance changes the Settings window independently. Existing accounts retain the dark default and their desktop accent when they switch back. The preference is stored in `~/.config/prime/settings-appearance`.
 

@@ -59,8 +59,9 @@ shoot() {   # shoot NAME CONFIG [HOME]
     HOME="${3:-$HOME}" hyprlock -c "$2" >"hl-$1.log" 2>&1 & local p=$!
     sleep 2.5; grim "shot-$1.png"; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; sleep .4
 }
-for n in override default h24 h12; do shoot "$n" "$n.conf"; done
+# minute-a before the first picture: every picture compared must show the same minute
 date +%H%M > minute-a
+for n in override default h24 h12; do shoot "$n" "$n.conf"; done
 cp theme-on.conf home/.config/prime/theme/hyprlock.conf;  shoot real-on  "$2/layer/default/hypr/hyprlock.conf" "$1/home"
 cp theme-off.conf home/.config/prime/theme/hyprlock.conf; shoot real-off "$2/layer/default/hypr/hyprlock.conf" "$1/home"
 date +%H%M > minute-b

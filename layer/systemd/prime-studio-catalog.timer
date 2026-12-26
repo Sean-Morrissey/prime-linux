@@ -1,9 +1,0 @@
-[Unit]
-Description=Refresh the local Prime Command catalog for Spotlight
-
-[Timer]
-OnStartupSec=2min
-OnUnitInactiveSec=15min
-
-[Install]
-WantedBy=timers.target

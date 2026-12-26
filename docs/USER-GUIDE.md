@@ -95,7 +95,7 @@ Everything in this guide is also in Settings or Prime Search, so you never *need
 
 ### Windows and workspaces
 - **Settings → Appearance → Window layout** lets you choose how new windows open.
-  **Free** opens floating windows. In **Tidy**, the first window fills the screen.
+  **Tidy** (the default): the first window fills the screen. **Free** opens floating windows instead.
   When you open another, the first stays on the left and the others share the right.
   **Super+Shift+V** switches one window between floating and tiled.
 - **Super+←** and **Super+→** move the current window left or right in the tiled

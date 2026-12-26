@@ -243,7 +243,7 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
     blur_size = int(settings.get("blur_size", raw["elevation"]["blur_size"]))
     blur_passes = int(raw["elevation"]["blur_passes"])
     cursor_size = int(settings.get("cursor_size", 32 if mode == "high-contrast" else 24))
-    window_layout = settings.get("window_layout", "free")
+    window_layout = settings.get("window_layout", "tidy")   # default: side by side (since v2026.12.3-rc.2)
 
     accent, on_accent = adapt_accent(
         raw_accent,

@@ -152,6 +152,10 @@ def check_generate_all() -> None:
 
         assert isinstance(resolved, dict) and resolved.get("schema") == 1
         theme_dir = home / ".config/prime/theme"
+        # a fresh account that never chose a layout gets Tidy (side by side), not floating windows
+        assert resolved.get("window_layout") == "tidy", resolved.get("window_layout")
+        assert "float on, match:class .*" not in (theme_dir / "hyprland.conf").read_text(encoding="utf-8"), \
+            "fresh account: every window floats"
         for fname in EXPECTED_THEME_FILES:
             p = theme_dir / fname
             assert p.is_file(), f"missing generated file: {fname}"

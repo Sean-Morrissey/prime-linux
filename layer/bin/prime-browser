@@ -2,17 +2,68 @@
 # prime:summary=whatever browser the user chose as default
 # Super+B — whatever browser the user chose as default (Settings → Default apps,
 # or `xdg-settings set default-web-browser firefox.desktop`).
+# Super+Ctrl+B — the same browser, in a private window (prime-browser --private).
+BIN="$(dirname "$(readlink -f "$0")")"
+APPDIRS=("${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+         "/usr/local/share/applications" "/usr/share/applications"
+         "/var/lib/flatpak/exports/share/applications"
+         "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications")
+FALLBACK=(firefox chromium google-chrome-stable brave zen-browser)
+
+# The private-window switch for a browser, from its desktop id and command names
+# (never their folders): Firefox and its family say --private-window, Chromium's
+# family --incognito, Edge --inprivate, Opera --private.
+private_flag() {
+    case "${1,,}" in
+        *firefox*|*librewolf*|*floorp*|*waterfox*|*zen*|*mullvad*|*tor-browser*) echo "--private-window" ;;
+        *msedge*|*microsoft-edge*|*com.microsoft.edge*) echo "--inprivate" ;;
+        *chrom*|*brave*|*vivaldi*|*helium*|*thorium*) echo "--incognito" ;;
+        *opera*) echo "--private" ;;
+        *) return 1 ;;
+    esac
+}
+
 d="$(xdg-settings get default-web-browser 2>/dev/null)"
-if [ -n "$d" ] && command -v gtk-launch >/dev/null 2>&1; then
-    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}/applications" \
-               "/usr/local/share/applications" "/usr/share/applications" \
-               "/var/lib/flatpak/exports/share/applications" \
-               "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications"; do
-        [ -f "$dir/$d" ] && exec gtk-launch "$d" "$@"
-    done
+file=""
+if [ -n "$d" ]; then
+    for dir in "${APPDIRS[@]}"; do [ -f "$dir/$d" ] && { file="$dir/$d"; break; }; done
 fi
-for b in firefox chromium google-chrome-stable brave zen-browser; do
+
+if [ "${1:-}" = "--private" ]; then
+    shift
+    if [ -n "$file" ]; then
+        # The desktop file's own command (field codes dropped), plus the switch.
+        exec_line="$(sed -n '/^\[Desktop Entry\]/,/^\[/{s/^Exec=//p}' "$file" | head -1)"
+        # Split like the desktop-file spec (quotes allowed), dropping field codes
+        # and Flatpak's @@ markers.
+        mapfile -d '' -t cmd < <(python3 -c '
+import shlex, sys
+try:
+    words = shlex.split(sys.argv[1])
+except ValueError:
+    words = []
+for w in words:
+    if w in ("@@", "@@u") or (len(w) == 2 and w[0] == "%"):
+        continue
+    sys.stdout.write(w + "\0")' "$exec_line" 2>/dev/null)
+        names="$d"; for w in "${cmd[@]}"; do names="$names ${w##*/}"; done
+        if [ "${#cmd[@]}" -gt 0 ] && flag="$(private_flag "$names")"; then
+            exec "${cmd[@]}" "$flag" "$@"
+        fi
+    fi
+    if [ -z "$file" ]; then
+        for b in "${FALLBACK[@]}"; do
+            command -v "$b" >/dev/null && flag="$(private_flag "$b")" && exec "$b" "$flag" "$@"
+        done
+    fi
+    "$BIN/prime-notify" -t "No private window for this browser" \
+        -b "Prime doesn't know how to ask ${d%.desktop} for one, so it opened a normal window." >/dev/null 2>&1 &
+fi
+
+if [ -n "$file" ] && command -v gtk-launch >/dev/null 2>&1; then
+    exec gtk-launch "$d" "$@"
+fi
+for b in "${FALLBACK[@]}"; do
     command -v "$b" >/dev/null && exec "$b" "$@"
 done
-BIN="$(dirname "$(readlink -f "$0")")"
 exec "$BIN/prime-notify" -t "No browser installed" -b "Get one from the App Store: Open goes to Settings → Apps." -a "$BIN/prime-system-settings --page apps"

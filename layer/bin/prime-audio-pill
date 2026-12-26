@@ -4,7 +4,7 @@
 # Clean monochrome readout (the CSS colours it); class drives the muted tint,
 # and a muted output also SAYS "Muted" — the tint is never the only signal.
 #
-#   click         the sound settings (pavucontrol)
+#   click         the sound panel (prime-sound)
 #   right-click   mute toggle
 #   scroll        ±5 %
 read -r vol_raw muted < <(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null \
@@ -28,7 +28,7 @@ desc=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null \
 
 tip="Sound: ${desc:-speakers} · ${vol}%"
 (( muted )) && tip="${tip} · muted"
-tip="${tip}"$'\n'"click for sound settings · scroll to change the volume"
+tip="${tip}"$'\n'"click for devices and volume · scroll to change it"
 text="${vol}%"; (( muted )) && text="Muted"
 out="$glyph $text"
 

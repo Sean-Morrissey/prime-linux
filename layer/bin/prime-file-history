@@ -6,13 +6,14 @@
 # the desktop backups cover settings only. File History keeps automatic snapshots
 # of the disk your home folder is on — hourly, daily, weekly, monthly — and lets
 # you open any of those moments in Files to copy a lost or overwritten file back.
-# Snapshots are read-only and cost almost no space until files change; the oldest
-# go first, and never more than a quarter of the disk is used for them.
+# Snapshots share unchanged data. Space use depends on file changes and disk
+# quota support. Cleanup follows the retention schedule, with no hard byte cap.
 #
 #   prime-file-history                   pick a moment, see your home folder as it was then
 #   prime-file-history list              the moments (number, time) — what the picker shows
 #   prime-file-history open <number>     open that moment in Files
 #   prime-file-history status [--tsv]    on / off / not possible on this disk
+#   prime-file-history retention [compact|extended]   show the schedule or change it as administrator
 #   prime-file-history setup --user NAME (administrator; the installer runs it) switch it
 #                                        on, or let one more account see its own snapshots
 #
@@ -31,6 +32,40 @@ possible() {   # /home is a btrfs subvolume of its own
 }
 configured() { [ -e "${PRIME_FH_CONFIGS:-/etc/snapper/configs}/$CONF" ]; }
 
+# Change only the four timeline counts, never manual copies, root snapshots
+# or a custom schedule. No immediate cleanup: snapper-cleanup.timer owns it.
+compact=(TIMELINE_LIMIT_HOURLY=4 TIMELINE_LIMIT_DAILY=3 TIMELINE_LIMIT_WEEKLY=2 TIMELINE_LIMIT_MONTHLY=1)
+extended=(TIMELINE_LIMIT_HOURLY=12 TIMELINE_LIMIT_DAILY=7 TIMELINE_LIMIT_WEEKLY=4 TIMELINE_LIMIT_MONTHLY=3)
+
+profile() {
+    local config name entry
+    configured || return 1
+    config="$(snapper -c "$CONF" --jsonout get-config)" || return 1
+    jq -e --arg home "$HOME_MNT" '.SUBVOLUME == $home and .TIMELINE_CREATE == "yes" and
+        .TIMELINE_CLEANUP == "yes" and (.TIMELINE_LIMIT_QUARTERLY // "0") == "0" and
+        (.TIMELINE_LIMIT_YEARLY // "0") == "0"' <<<"$config" >/dev/null || return 1
+    for name in compact extended; do
+        local -n limits="$name"
+        for entry in "${limits[@]}"; do
+            jq -e --arg k "${entry%%=*}" --arg v "${entry#*=}" '.[$k] == $v' <<<"$config" >/dev/null || continue 2
+        done
+        echo "$name"
+        return 0
+    done
+    echo custom
+}
+
+retention() {
+    if [ $# -eq 0 ]; then profile; return; fi
+    [ $# -eq 1 ] && [[ "$1" = compact || "$1" = extended ]] || return 2
+    [ "$(id -u)" = 0 ] || [ -n "${PRIME_FH_TESTING:-}" ] || return 4
+    local current
+    current="$(profile)" && [ "$current" != custom ] || { echo "Keep the existing Snapper settings" >&2; return 1; }
+    [ "$current" != "$1" ] || return 0
+    local -n next_limits="$1"
+    snapper -c "$CONF" set-config "${next_limits[@]}" && [ "$(profile)" = "$1" ]
+}
+
 setup() {
     local user=""
     while [ $# -gt 0 ]; do case "$1" in --user) user="${2:-}"; shift ;; esac; shift; done
@@ -42,12 +77,12 @@ setup() {
     fi
     if ! configured; then
         snapper --no-dbus -c "$CONF" create-config "$HOME_MNT" || { echo "  File History: couldn't be switched on"; return 1; }
-        # keep: 12 hourly, 7 daily, 4 weekly, 3 monthly — and never more than a quarter
-        # of the disk, never leaving less than a quarter free (snapper's cleanup enforces it)
         snapper --no-dbus -c "$CONF" set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes \
-            TIMELINE_MIN_AGE=3600 TIMELINE_LIMIT_HOURLY=12 TIMELINE_LIMIT_DAILY=7 \
-            TIMELINE_LIMIT_WEEKLY=4 TIMELINE_LIMIT_MONTHLY=3 TIMELINE_LIMIT_YEARLY=0 \
-            SPACE_LIMIT=0.25 FREE_LIMIT=0.25 NUMBER_CLEANUP=yes NUMBER_LIMIT=20 SYNC_ACL=yes
+            TIMELINE_MIN_AGE=3600 "${compact[@]}" TIMELINE_LIMIT_QUARTERLY=0 TIMELINE_LIMIT_YEARLY=0 \
+            SPACE_LIMIT=0.25 FREE_LIMIT=0.25 NUMBER_CLEANUP=yes NUMBER_LIMIT=20 SYNC_ACL=yes || {
+            echo "  File History: couldn't set the snapshot schedule" >&2
+            return 1
+        }
         echo "  File History: on — your files are kept hourly, daily, weekly and monthly"
     else
         echo "  File History: already on (its settings are kept as they are)"
@@ -127,6 +162,7 @@ case "${1:-}" in
     list)    list | while IFS=$'\t' read -r n when; do printf '%s\t%s\n' "$n" "$(pretty "$when")"; done ;;
     open)    open_n "${2:?which number?}" ;;
     status)  shift; status "$@" ;;
+    retention) shift; retention "$@" ;;
     setup)   shift; setup "$@" ;;
     -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) echo "unknown: $1 (try --help)" >&2; exit 2 ;;

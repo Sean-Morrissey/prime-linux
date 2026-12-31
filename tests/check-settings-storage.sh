@@ -131,6 +131,30 @@ def audit(win):
            "on a disk that can't keep it, one row says so and there's no dead Get a file back")
     capture(win, "storage-page")
 
+    # Both retention profiles use the root-owned helper. The dialog must
+    # explain the loss of older versions before an administrator is prompted.
+    actions = []
+    original_sh = scope["sh"]
+    def read_history(*args, **kw):
+        if args[0] == "prime-file-history":
+            return "ok\tOn" if args[1] == "status" else "extended"
+        return original_sh(*args, **kw)
+
+    with patch.dict(scope, {"sh": read_history, "act": lambda *args, **kw: (actions.append(args) or True, "")}):
+        show()
+        assert "12 hourly" in sub("Snapshots to keep")
+        button(row("Snapshots to keep"), "Keep fewer…").emit("clicked")
+        settle(.2)
+        dialog = next(w for w in walk(win) if isinstance(w, Adw.AlertDialog))
+        assert "4 hourly" in dialog.get_body() and "permanently remove" in dialog.get_body()
+        assert dialog.get_default_response() == "cancel" and not actions
+        button(dialog, "Keep fewer").emit("clicked")
+        wait(lambda: bool(actions))
+        assert actions == [("pkexec", "/usr/local/lib/prime-linux/prime-file-history", "retention", "compact")]
+        settle(.4)
+        passed("File History shows its schedule and asks before shortening it for all accounts")
+    show()
+
     # ── choosing a drive ─────────────────────────────────────────────────
     button(row("Backup drive")).emit("clicked")
     d = window_titled("Back up to")

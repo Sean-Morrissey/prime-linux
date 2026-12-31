@@ -42,7 +42,7 @@ ck "invalid dock positions are refused" 'run dock_position "\"somewhere\"" | jq 
 ck "undo restores only the previous size" 'xdg_run "$REPO/layer/bin/prime-settings" undo && dock_args | grep -q -- "-x -p right -i 44 "'
 dock_reset() {
     xdg_run "$REPO/layer/bin/prime-settings" run reset_settings '{"section":"dock"}' &&
-        dock_args | grep -q -- '-d -hd 0 -p bottom -i 44 -mb 8 '
+        dock_args | grep -q -- '-d -hd 0 -p bottom -i 44 -mb 0 '
 }
 ck "reset restores the default dock" dock_reset
 run mouse_speed '"-0.3"' >/dev/null

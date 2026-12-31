@@ -52,6 +52,7 @@ hl = setmetatable({
   plugin = { load = rec("plugin.load") },
   notification = { create = rec("notification.create") },
   get_loaded_plugins = function() return {} end,
+  timer = function() return {set_enabled=rec("timer.set_enabled")} end,
   define_submap = function(name, fn) print("define_submap(" .. name .. ")"); fn(); print("end_submap") end,
   on = function(ev, fn) print("on(" .. ev .. ")"); fn(); print("end_on") end,
 }, { __index = function(_, k) return rec(k) end })
@@ -63,6 +64,9 @@ HOME="$H" XDG_RUNTIME_DIR="$T/run" "$LUA" "$T/mock.lua" > "$T/out" 2>&1
 O="$T/out"
 
 echo "== Prime's .conf files read through prime.lua"
+ck "new windows keep focus by default" "grep -qF 'config({input.follow_mouse=0})' $O"
+ck "dock edges, grace period and window drops" '"$LUA" "$REPO/tests/desktop-interactions.lua" "$REPO/layer/default/hypr"'
+ck "workspace drops use the button and window at release" 'python3 -B "$REPO/tests/check-workspace-drop.py"'
 ck "every line is understood (no errors)"           "grep -qx 'errors=0' $O"
 ck "sections become dotted options"                 "grep -qF 'config({general.gaps_in=4})' $O"
 ck "nested sections close properly"                 "grep -qF 'config({decoration.blur.size=8})' $O && grep -qF 'config({dwindle.preserve_split=true})' $O"

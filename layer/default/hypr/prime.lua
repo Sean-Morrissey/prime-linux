@@ -905,6 +905,9 @@ function M.load_conf(path)
       try("window-dnd.lua", dofile, dnd)
     end
   end
+  if hl and hl.timer and hl.get_layers and hl.get_cursor_pos then
+    try("dock.lua", dofile, M.home .. "/.local/share/prime-linux/layer/default/hypr/dock.lua")
+  end
   M.report()
   return r
 end

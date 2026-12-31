@@ -3,6 +3,15 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## Unreleased
+
+### Desktop and File History
+
+- New windows keep keyboard focus by default. You can still turn on **Focus follows mouse** in Appearance.
+- On Hyprland 0.57, drag a window by its title bar onto a workspace number to move there. Super+Shift+number works from the keyboard.
+- The hidden dock meets the screen edge and closes after the pointer leaves.
+- New File History setups keep fewer snapshots. Existing users can choose **Keep fewer** in Storage & Backup. Prime skips consecutive identical desktop backups before updates and keeps five recent automatic copies.
+
 ## v2026.12.2 — 2026-12-20
 
 The Settings release. Everything you would look for in a computer's settings is now in one app, and each page was tested against the real thing it controls.

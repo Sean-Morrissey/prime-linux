@@ -54,7 +54,7 @@ ck "the dots stay in number order, not creation order" \
    "python3 -c \"import json; m=json.load(open('$T/057.json'))['ext/workspaces']; assert m['sort-by-name'] is True and m['sort-by-id'] is False\""
 ck "scrolling and right-click still go through prime-hypr" \
    "opt $T/057.json ext/workspaces on-scroll-up | grep -q prime-hypr && opt $T/057.json ext/workspaces on-click-right | grep -q prime-context"
-ck "the dots stay dots, not names" "[ \"\$(opt $T/057.json ext/workspaces format)\" = '{icon}' ]"
+ck "the buttons display workspace numbers" "[ \"\$(opt $T/057.json ext/workspaces format)\" = '{name}' ]"
 ck "the right-click menu is still bar.workspaces" \
    "HYPR_V=0.57.0 BAR_V=0.15.0 python3 $L/bin/prime-bar --keys --list | grep -q '^bar.workspaces'"
 

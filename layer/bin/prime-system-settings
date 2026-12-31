@@ -5617,6 +5617,29 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         else:
             info(g3, "Snapshots of your files", fh[1] if len(fh) > 1 else "—")
             opener(g3, "Get a file back", "Your files as they were an hour, a day or a week ago", ["prime-file-history"], "Open")
+            helper = "/usr/local/lib/prime-linux/prime-file-history"
+            current = sh("prime-file-history", "retention") if fh[0] == "ok" else ""
+            schedules = {"compact": "4 hourly, 3 daily, 2 weekly and 1 monthly",
+                         "extended": "12 hourly, 7 daily, 4 weekly and 3 monthly"}
+            if current in schedules:
+                target = "compact" if current == "extended" else "extended"
+                label = "Keep fewer" if target == "compact" else "Keep more"
+
+                def change_history():
+                    background(win, lambda: act("pkexec", helper, "retention", target, timeout=120),
+                               "File History schedule saved", "Couldn’t verify the new schedule")
+
+                def ask_history():
+                    message = f"Keep {schedules[target]} snapshots for all accounts on this computer."
+                    if target == "compact":
+                        message += " The next cleanup can permanently remove older versions of your files."
+                    else:
+                        message += " This can use more disk space. Removed versions cannot be recovered."
+                    confirm(win, "Change File History?", message, label, change_history)
+
+                buttons_row(g3, "Snapshots to keep", schedules[current], [(label + "…", ask_history, "")])
+            elif current == "custom":
+                info(g3, "Snapshots to keep", "Your custom Snapper schedule is in use")
         r = Adw.ActionRow(title="System snapshots", subtitle="Undo an update to the system — not your files. "
                                                              "They're on the Updates page")
         b = Gtk.Button(label="Show", valign=Gtk.Align.CENTER)

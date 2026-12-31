@@ -89,11 +89,19 @@ Everything in this guide is also in Settings or Prime Search, so you never *need
 ### Settings
 - Press **Super+I** to open Settings. Type a few words in the search box to find a setting.
 - Open **Dock** to choose when it appears, which edge it uses and the icon size.
+  When the dock is hidden, move the pointer to its edge, then onto the icons.
+  Moving away hides it again. On multiple displays, aim for the centre of the edge.
   If you see the compact sidebar, you can change when it appears.
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.
 - To undo a saved preference, open **About & Help** and select **Undo the last change made here**.
 
 ### Windows and workspaces
+- Open a terminal with **Super+T** or **Super+Enter** and start typing.
+  To let the pointer change the active window, turn on **Settings → Appearance → Focus follows mouse**.
+- Drag a window by its title bar and release on **1–5** in the top bar.
+  The window moves with you to that desktop. All the tabs in the window go together.
+  This needs the Prime title-bar integration on Hyprland 0.57 and numbered buttons.
+  If it is unavailable, **Super+Shift+number** moves the focused window.
 - **Settings → Appearance → Window layout** lets you choose how new windows open.
   **Free** opens floating windows. In **Tidy**, the first window fills the screen.
   When you open another, the first stays on the left and the others share the right.
@@ -172,6 +180,15 @@ choose *File transfer* on the phone.
   snapshot entry from before the update. Your desktop settings can also be put
   back separately in Settings → About & Help → **Restore desktop settings**.
 - **Lost or overwrote a file?** Settings → Storage → **Get a file back**: pick a moment (an hour, a day, a week ago) and your home folder opens as it was then — copy the file back. Prime keeps these automatically on CachyOS's standard disk layout.
+- **File History** in **Settings → Storage & Backup** offers **Keep fewer** for
+  the previous Prime schedule. New setups keep 4 hourly, 3 daily, 2 weekly and
+  1 monthly snapshot. **Keep more** restores the previous 12, 7, 4 and 3 limits.
+  This affects all accounts. After confirmation, scheduled cleanup can remove
+  older versions permanently. Space saved depends on how much data changed.
+  Custom schedules, external backups and system recovery snapshots stay as configured.
+- **Desktop settings** have a separate history of five recent pre-update copies
+  and ten Settings undo copies. Saving the same archive twice in a row before
+  updates uses one slot. Manual saves are kept separately.
 - **If the desktop misbehaves**: **Super+H** checks it and fixes what it can. Prime also checks by itself — at every login and once a day while you stay logged in — repairs what it safely can, and only tells you about something new: a disk getting full, a background service that stopped, or a desktop part that was updated (Undo an update goes back if it looks wrong).
   **Super+W** restarts the bar.
 - **Lock** with Super+L. **Power off / restart** with the ⏻ icon on the bar.

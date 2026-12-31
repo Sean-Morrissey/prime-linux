@@ -52,7 +52,7 @@ add-on fragments, with a stylesheet chain theme colours → default → add-ons 
 user's files and status colours (warning red, amber) never collide with the accent.
 
 Safety rails already in place: desktop settings saved before every pacman
-transaction (`prime-desktop-backup`, newest 20, restore from the menu); a quiet
+transaction (five recent automatic copies, ten separate Settings undo copies, restore from the menu); a quiet
 login check that repairs what it safely can (`prime-doctor --login`); the AI key
 stored `0600` and never in a config file; no kitty remote-control socket;
 nothing in the layer runs as root except the backup hook, which drops to each

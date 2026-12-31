@@ -65,7 +65,7 @@ local function start()
 end
 if hl.on then
   hl.on("layer.opened", start)
-  hl.on("window.opened", start)
+-- (no window.opened event in Hyprland 0.57; layer.opened is the trigger)
 else start() end
 if hl.on then
   hl.on("layer.opened", function() prime.dock_timer:set_enabled(true) end)

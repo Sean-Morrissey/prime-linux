@@ -3,7 +3,8 @@
 set -u
 P="$HOME/.local/share/prime-linux"; L="$P/layer"; fail=0
 S="${XDG_STATE_HOME:-$HOME/.local/state}/prime"
-ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+ck() { local out; if out=$(eval "$2" 2>&1); then echo "  PASS  $1"; else echo "  FAIL  $1"; [ -n "$out" ] && printf '%s
+' "$out" | head -n 50 | sed 's/^/        /'; fail=$((fail+1)); fi; }
 # Hyprland 0.57 reads hyprland.lua and no longer reads hyprland.conf at all (0.56 prefers
 # the .lua too when it's there), so check whichever file Hyprland itself would load.
 hypr_entry() { local d="${1:-$HOME/.config/hypr}"; if [ -f "$d/hyprland.lua" ]; then echo "$d/hyprland.lua"; else echo "$d/hyprland.conf"; fi; }

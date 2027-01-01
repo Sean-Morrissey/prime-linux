@@ -11,8 +11,9 @@ existing Linux software (Hyprland, Waybar, SwayNC, Kitty, Fish, Nemo) and adds
 its own interfaces only where new behaviour is needed.
 
 **Current release: v2026.12.2** (signed, public beta, MIT). **Release
-candidate: v2026.12.3-rc.7**, for testers: the modular release with stricter
-signing and clearer update results. It is a beta: back up first, and keep your original desktop available on the login screen.
+candidate: v2026.12.3-rc.8**. This candidate adds keyboard focus, workspace,
+dock and File History fixes to rc.7. Back up first and keep your previous
+desktop available on the login screen.
 
 ## Three ways to use Prime
 
@@ -48,7 +49,7 @@ and the release signature.
 **Prime Core** on your current desktop:
 
 ```sh
-tar -xzf prime-core-2026.12.3-rc.7.tar.gz
+tar -xzf prime-core-2026.12.3-rc.8.tar.gz
 cd prime-*/
 ./layer/bin/prime-core status
 ./layer/bin/prime-core open files ~/Documents
@@ -58,14 +59,15 @@ cd prime-*/
 **The official add-ons**, beside Core (keep `SHA256SUMS` next to the archive):
 
 ```sh
-./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.7.tar.gz
+./layer/bin/prime-core addon install-collection ../prime-addons-2026.12.3-rc.8.tar.gz
 ./layer/bin/prime-core addon status
 ./layer/bin/prime-core addon enable coding
 ```
 
-**The complete desktop** on CachyOS or Arch, from the newest signed release.
-The last line checks that the release tag is signed by the Prime release key,
-and starts the installer only if it is:
+**The complete desktop** on CachyOS or Arch. Testers should follow the
+[rc.8 install and upgrade instructions](docs/releases/v2026.12.3-rc.8.md).
+The stable install below requires the new release key. While `stable` still
+points to v2026.12.2, this check will stop before installation.
 
 ```sh
 git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
@@ -131,7 +133,7 @@ rc.6. More, page by page, in the [Settings audit folder](docs/audits/phase2-sett
 | [Architecture](docs/ARCHITECTURE.md) | How the layers fit together, trust, and what runs in the background |
 | [Compatibility](docs/COMPATIBILITY.md) | Test results per distribution |
 | [Known limitations](docs/KNOWN-LIMITATIONS.md) | What isn't done or checked yet |
-| [Release notes for rc.7](docs/releases/v2026.12.3-rc.7.md) | What's new, upgrade steps and release files |
+| [Release notes for rc.8](docs/releases/v2026.12.3-rc.8.md) | What's new, upgrade steps and release files |
 | [Changelog](CHANGELOG.md) | Every release |
 
 ## Status and roadmap

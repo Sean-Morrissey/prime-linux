@@ -48,8 +48,9 @@ install CachyOS first, the normal way.
    sudo pacman -Syu --needed git
    ```
 
-4. Copy this whole box the same way. It downloads the newest signed release and
-   starts the installer only if the release is really Prime's:
+4. For rc.8, follow the [candidate instructions](releases/v2026.12.3-rc.8.md).
+   The commands below are for stable releases signed with the new key.
+   While `stable` points to v2026.12.2, they will stop before installation.
 
    ```sh
    git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux

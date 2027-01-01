@@ -1,6 +1,6 @@
 # Known limitations
 
-What Prime v2026.12.3-rc.7 does not do yet, and what has not been checked the
+What Prime v2026.12.3-rc.8 does not do yet, and what has not been checked the
 way it will be before a final release. Each item says what the evidence is.
 
 ## Where Prime runs
@@ -135,10 +135,9 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Checks on physical computers
 
-rc.7 has not been tested on a physical computer yet. These are **pending the
-owner**:
+The following physical checks for rc.8 are pending.
 
-| Check | rc.7 status | Recorded for earlier versions |
+| Check | rc.8 status | Recorded for earlier versions |
 | --- | --- | --- |
 | Login to the Prime session | Pending owner | rc.5 was upgraded on the maintainer's laptop and desktop; the session, bar, dock and title bars passed afterwards. A fresh physical login was outside that pilot. |
 | Bluetooth pairing | Pending owner | Pairing a Bluetooth device was outside the rc.5 pilot. rc.5 showed one Bluetooth control with the pairing applet running. |
@@ -146,6 +145,5 @@ owner**:
 | Audio | Pending owner | On 2026-12-12 an earlier version played an audible test chime, confirmed by the owner. |
 | Sleep and wake | Pending owner | On 2026-12-12 an earlier version recovered from a locked 38-second sleep, with the lock still in place after wake. |
 
-Until those checks are recorded, treat rc.7 on physical hardware as a release
-candidate: keep your previous desktop on the login screen and a recent
-snapshot.
+Until those checks are recorded, keep a recent snapshot and your previous
+desktop available on the login screen when testing rc.8.

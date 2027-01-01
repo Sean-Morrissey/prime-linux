@@ -3,6 +3,17 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.8 — 2027-01-01
+
+This candidate builds on rc.7 and uses the same release key. Back up your files before testing. If you already use rc.7, follow the bundle upgrade steps in the install guide.
+
+### Desktop and File History
+
+- New windows keep keyboard focus by default. You can still turn on **Focus follows mouse** in Appearance.
+- On Hyprland 0.57, drag a window by its title bar onto a workspace number to move there. Super+Shift+number works from the keyboard.
+- The hidden dock meets the screen edge and closes after the pointer leaves.
+- New File History setups keep fewer snapshots. Existing schedules stay in place unless you choose **Keep fewer** in Storage & Backup. Scheduled cleanup can then permanently remove older versions for all accounts. Prime skips consecutive identical desktop backups before updates and keeps five recent automatic copies.
+
 ## v2026.12.3-rc.7 — 2026-12-23
 
 Release candidate, for testers. This one is about trust and recovery: Prime installs only signed releases, says exactly what an update did, never overwrites a settings file it can't read, and gives the assistant fewer powers. It has no new apps or pages.

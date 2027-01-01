@@ -16,7 +16,7 @@
 # The archive name format matches prime-desktop-backup, so "Restore desktop
 # settings" lists these copies too.
 set -u
-KEEP=20
+KEEP=5
 PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .config/kitty
        .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays .cache/nwg-dock-pinned)
 
@@ -31,11 +31,29 @@ tmp="$(mktemp "$dir/.tmp.XXXXXX.tar.gz")" || exit 0
 if tar --exclude=.config/hypr/wallpapers --exclude=.config/prime/ai.key \
        --exclude=.config/prime/capabilities.yaml --exclude=.config/prime/audit.jsonl \
        -czf "$tmp" -- "${have[@]}"; then
-    mv -f "$tmp" "$dir/$(date +%Y%m%d_%H%M%S)_before-update.tar.gz"
+    # Only the dated automatic archives belong to this hook. Sort by the
+    # timestamp in the name and leave manual copies and undo points alone.
+    shopt -s nullglob
+    files=()
+    for f in "$dir"/*_before-update.tar.gz; do
+        [[ ${f##*/} =~ ^[0-9]{8}_[0-9]{6}_before-update\.tar\.gz$ ]] && files+=("$f")
+    done
+    if (( ${#files[@]} )) && cmp -s -- "$tmp" "${files[-1]}"; then
+        rm -f "$tmp"
+    else
+        out="$dir/$(date +%Y%m%d_%H%M%S)_before-update.tar.gz"
+        if [ -e "$out" ] || ! mv -T "$tmp" "$out"; then
+            rm -f "$tmp"
+            exit 0
+        fi
+        files+=("$out")
+    fi
+    for ((i=0; i < ${#files[@]} - KEEP; i++)); do
+        rm -f -- "${files[i]}"
+    done
 else
     rm -f "$tmp"
-fi
-ls -1t "$dir"/*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r -d "\n" rm -f --'
+fi'
 
 while IFS=: read -r name _ uid _ _ home _; do
     case "$uid" in ''|*[!0-9]*) continue ;; esac

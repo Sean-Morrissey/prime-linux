@@ -5,7 +5,7 @@
 # System snapshots (snapper) cover /, not your home folder, so a bad bar or
 # window-manager setting can't be rolled back from the boot menu. This fills
 # that gap: every package update saves a copy first (pacman hook
-# /etc/pacman.d/hooks/zz-prime-desktop-backup.hook), keeping the newest 20.
+# /etc/pacman.d/hooks/zz-prime-desktop-backup.hook), keeping up to five recent copies.
 #
 #   prime-desktop-backup save [reason]   save a copy now
 #   prime-desktop-backup restore         pick a saved copy and put it back
@@ -14,7 +14,7 @@ set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 USER_HOME="$HOME"
 DIR="$USER_HOME/.config-backups/desktop"
-KEEP=20
+KEEP=10
 PATHS=(.config/hypr .config/waybar .config/prime .config/rofi .config/swaync .config/kitty
        .config/gtk-3.0 .config/gtk-4.0 .config/autostart .config/nwg-displays .cache/nwg-dock-pinned)
 
@@ -37,8 +37,17 @@ save() {
       rm -f "$tmp"
       return 1
   fi
-  # rotate: only this tool's own copies, newest $KEEP kept
-  ls -1t "$DIR"/*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r -d '\n' rm -f --
+  # Settings undo copies rotate independently of update and manual backups.
+  local copies=() i f
+  shopt -s nullglob
+  for f in "$DIR"/*.tar.gz; do
+      if [[ ${f##*/} =~ ^[0-9]{8}_[0-9]{6}_(prime-[a-zA-Z0-9._-]+|before-restore(-[0-9]+)?)\.tar\.gz$ ]]; then
+          copies+=("$f")
+      fi
+  done
+  for ((i=0; i < ${#copies[@]} - KEEP; i++)); do
+      [ "${copies[i]}" = "$out" ] || rm -f -- "${copies[i]}"
+  done
   echo "$out"
 }
 

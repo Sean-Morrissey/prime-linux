@@ -110,6 +110,7 @@ fails when a `tests/check-*` file is in neither.
 | `tests/check-second-account.sh` | A helper for the second account in `tests/install-in-container.sh` |
 | `tests/check-packs.sh` | Changes the account it runs in; runs only inside `tests/packs-in-container.sh` |
 | `tests/check-desktop-upgrade.sh` | Needs a disposable account and key; runs inside `tests/recovery-in-container.sh` |
+| `tests/check-workspace-drop.py` | Runs inside `tests/check-hypr-lua.sh` with the dock and window tests |
 | `tests/check-static.py` | Part of `tests/check-static.sh`, which runs it |
 | `tests/check-graphical-install.py` | A helper: `tests/check-release-signing.sh` builds the signed releases and calls it |
 

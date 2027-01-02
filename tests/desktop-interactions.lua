@@ -18,6 +18,8 @@ hl = {
   exec_cmd = function(cmd) commands[#commands+1] = cmd end,
   unbind = function() end,
   bind = function(key, cb, opts)
+    assert(opts and type(opts.description) == "string" and opts.description:find("%S"),
+      "Missing binding description for " .. key)
     if not opts.mouse then bindings[opts.release and "release" or key] = cb end
   end,
   dsp = {window={drag=function() return {} end}}

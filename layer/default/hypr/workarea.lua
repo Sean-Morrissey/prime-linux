@@ -44,7 +44,11 @@ local function after_release()
 end
 
 for _, key in ipairs({"mouse:272", "mouse:273"}) do
-  hl.bind(key, after_release, {release = true, non_consuming = true, ignore_mods = true, transparent = true})
+  hl.bind(key, after_release, {
+    release = true, non_consuming = true, ignore_mods = true, transparent = true,
+    description = key == "mouse:272" and "Keep window in view after moving it"
+      or "Keep window in view after resizing it",
+  })
 end
 hl.bind("SUPER + Home", function()
   for _, w in ipairs(hl.get_windows({floating = true})) do prime.keep_visible(w) end

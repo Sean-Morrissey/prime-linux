@@ -1,0 +1,16 @@
+#!/bin/sh
+# The only `sudo` hyprpm sees when Prime runs it (layer/lib/hyprpm.sh puts this folder
+# first on hyprpm's PATH). hyprpm calls plain `sudo` with no option for a graphical
+# password box. With no terminal each call is a failed password attempt, and three of
+# those lock the account on Arch (pam_faillock). So:
+#   -n always   sudo uses rights it already has or stops before asking: never an attempt
+#   -k ignored  hyprpm drops the password after every command, which would mean a new
+#               password box for each step of one build. prime-titlebars drops it at the end
+[ "$*" = -k ] && exit 0
+here="$(dirname "$(readlink -f "$0")")"
+IFS=:
+for d in $PATH; do
+    [ "$(readlink -f "$d")" != "$here" ] && [ -x "$d/sudo" ] && exec "$d/sudo" -n "$@"
+done
+echo "sudo is missing" >&2
+exit 127

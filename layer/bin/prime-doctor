@@ -166,8 +166,20 @@ if [ $in_session = 1 ]; then
                 fi
             fi
         else
-            hyprpm reload >>"$LOG" 2>&1
+            # shellcheck source=../lib/hyprpm.sh
+            . "$BIN/../lib/hyprpm.sh"
+            hyprpm_built && hyprpm_quiet reload >>"$LOG" 2>&1
             if hyprctl plugin list 2>/dev/null | grep -q hyprbars; then fixd "Window title bars were off — turned them on"
+            elif command -v hyprpm >/dev/null && ! hyprpm_can_build; then
+                # only the person can start it. On a first login Welcome offers it as it closes
+                if [ $QUIET = 1 ] && [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/prime/welcome-done" ]; then
+                    say note "Window title bars wait for Welcome to finish"
+                elif [ -n "${PRIME_PANEL:-}" ]; then
+                    bad "Window title bars need building for this version, which takes your password once"
+                    action "Set up title bars" "$BIN/prime-fix title-bars"
+                else
+                    bad "Window title bars need building for this version, which takes your password once — Set up title bars does it"
+                fi
             elif [ $QUIET = 1 ]; then
                 # the window manager was updated overnight: rebuild for the new version in the background
                 setsid -f "$BIN/prime-titlebars" --rebuild >>"$LOG" 2>&1 </dev/null

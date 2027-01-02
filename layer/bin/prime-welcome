@@ -382,6 +382,21 @@ def live():
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and not os.environ.get("PRIME_NO_LIVE")
 
 
+def offer_title_bars():
+    """Welcome is closing. The login left a note when building the title bars needs the
+    password: start it now, in a Prime window that says what it's for. If apps are still
+    installing in their own window, it waits for that one, so two never ask at once."""
+    need = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                        "prime", "titlebars-need-password")
+    if not (live() and os.path.exists(need)):
+        return
+    installing = str(PANEL[0].pid) if PANEL and PANEL[0].poll() is None else ""
+    subprocess.Popen(["bash", "-c", '[ -z "$1" ] || tail --pid="$1" -f /dev/null; [ ! -e "$2" ] || exec "$3" title-bars',
+                      "title-bars", installing, need, os.path.join(BIN, "prime-fix")],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+
+
 # ── the window ───────────────────────────────────────────────────────────────
 def gui(screenshots=None):
     import gi
@@ -957,6 +972,7 @@ def gui(screenshots=None):
                 if live():
                     subprocess.Popen(["notify-send", "-a", "Prime", "Set up later",
                                       "Any time: Settings (Super+I) → Users & Accounts → Set up my computer again"])
+            offer_title_bars()
             return False
 
     def render_all(win, outdir):

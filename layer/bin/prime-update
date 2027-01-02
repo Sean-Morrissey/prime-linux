@@ -450,8 +450,12 @@ systemctl --user daemon-reload 2>/dev/null
 rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-updates.json"{,.stale}
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     note "Checking window title bars. If they need rebuilding, this can take about a minute."
-    "$BIN/prime-titlebars" >/dev/null 2>&1 && ok "window title bars are ready" \
-        || warn "window title bars aren't ready yet (the next login retries)"
+    "$BIN/prime-titlebars" >/dev/null 2>&1; rc=$?
+    case $rc in
+        0) ok "window title bars are ready" ;;
+        3) warn "Window title bars need building, which takes your password once. Check and fix the desktop does it." ;;
+        *) warn "window title bars aren't ready yet (the next login retries)" ;;
+    esac
     hyprctl reload >/dev/null || warn "Could not reload the desktop."
     systemctl --user stop prime-bar@side 2>/dev/null     # the dock replaced the side bar
     systemctl --user daemon-reload 2>/dev/null

@@ -244,7 +244,10 @@ everything it does is recorded so `prime-uninstall` can put it back.
    service that adds snapshots to the boot menu is switched on only for the
    boot menu in use: `grub-btrfsd` on GRUB, `limine-snapper-sync` on Limine,
    neither on systemd-boot.
-7. **Window title bars**: the hyprbars plugin is built for your Hyprland.
+7. **Window title bars**: the hyprbars plugin is built for your Hyprland at your
+   first login. If `sudo` needs your password, Prime asks once as Welcome closes.
+   If you cancel, Check and fix keeps a **Set up title bars** button. After a
+   Hyprland update that needs a rebuild, the same button appears.
 
 Your previous desktop stays on the login screen. No pack is switched on;
 Welcome offers the suggested ones at your first login.

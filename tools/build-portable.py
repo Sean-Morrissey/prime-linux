@@ -43,9 +43,11 @@ def routes(distro):
                     raise
                 apps[app] = None
                 continue
-            apps[app] = dict(source="Flatpak" if not plan[-1].root else plan[-1].argv[0],
-                             commands=[shlex.join((["sudo"] if step.root else []) + step.argv)
-                                       for step in plan])
+            install = plan[-1]
+            apps[app] = dict(source="Flatpak" if not install.root else install.argv[0],
+                             setup=[shlex.join(step.argv) for step in plan[:-1]],
+                             prefix=shlex.join((["sudo"] if install.root else []) + install.argv[:-1]),
+                             package=shlex.quote(install.argv[-1]))
         routes[key] = {"label": label, "apps": apps}
     return routes
 

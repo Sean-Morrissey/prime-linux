@@ -34,7 +34,8 @@ if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]; then
 fi
 ck "build 1"                                   "bash '$REPO/tools/build-release.sh' ${dirty[*]} $V '$T/a'"
 ck "build 2 (with an incremental bundle too)"  "bash '$REPO/tools/build-release.sh' ${dirty[*]} --from \$(git -C '$REPO' describe --tags --abbrev=0 --match 'v*' HEAD^) $V '$T/b'"
-expected="prime-core-$V.pyz prime-planner-$V.html prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS-uncompressed SHA256SUMS"
+expected="prime-release-keys.asc prime-core-$V.pyz prime-planner-$V.html prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS-uncompressed SHA256SUMS"
+ck "standalone verification key matches the committed public key" "cmp '$T/a/prime-release-keys.asc' <(git -C '$REPO' show HEAD:layer/system/release/release-keys.asc)"
 ck "every artifact is there"                   "for f in $expected; do [ -s '$T/a/'\$f ] || { echo \"missing \$f\"; exit 1; }; done"
 for d in INSTALL.md RECOVERY.md; do
     if git -C "$REPO" cat-file -e "HEAD:docs/$d" 2>/dev/null; then
@@ -128,9 +129,11 @@ def run(*args, rc=0):
     return result.stdout
 assert "Preview an app request" in run()
 assert not json.loads(run("check", "--json"))["desktop_base"]
-assert run("plan","--flatpak","blender").splitlines()==targets["other"]["apps"]["blender"]["commands"]
+def commands(plan):
+    return plan["setup"] + [plan["prefix"]+" "+plan["package"]]
+assert run("plan","--flatpak","blender").splitlines()==commands(targets["other"]["apps"]["blender"])
 assert targets["ubuntu"]["apps"]["firefox"]["source"]=="Flatpak"
-assert targets["debian"]["apps"]["firefox"]["commands"]==["sudo apt-get install -- firefox-esr"]
+assert commands(targets["debian"]["apps"]["firefox"])==["sudo apt-get install -- firefox-esr"]
 for verb in ("install","addon","remove-core"):
     run(verb, rc=2)
 assert not list(home.iterdir())

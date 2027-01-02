@@ -14,6 +14,7 @@
 # SHA256SUMS afterwards (docs/RELEASE.md → Signing the artifacts).
 #
 #   prime-core-VERSION.pyz               Core preview without extraction
+#   prime-release-keys.asc              public verification key for portable users
 #   prime-planner-VERSION.html           offline app planner
 #   prime-core-VERSION.tar.gz            portable Core (tools/package-core.sh)
 #   prime-addons-VERSION.tar.gz          the official add-on collection (tools/package-core.sh)
@@ -117,6 +118,7 @@ fi
 archive "prime-linux-$version-source.tar.gz" "prime-linux-$version/" .
 
 # ── 6–7. the instructions that go beside the downloads ──────────────────────
+git show "$commit:layer/system/release/release-keys.asc" > "$stage/prime-release-keys.asc"
 for doc in INSTALL.md RECOVERY.md; do
     if git cat-file -e "$commit:docs/$doc" 2>/dev/null; then
         git show "$commit:docs/$doc" > "$stage/$doc"

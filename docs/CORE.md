@@ -4,6 +4,27 @@ Use Prime tools on your existing Linux desktop. Core translates common requests 
 
 [Install](INSTALL.md) explains how to download and check the release archives, and [Known limitations](KNOWN-LIMITATIONS.md) what hasn't been tested yet.
 
+## Try Prime without installing
+
+These options are in development. Use them when a release includes them. [Verify the download first](INSTALL.md#check-what-you-downloaded). Replace VERSION with the file's version.
+
+- Open **prime-planner-VERSION.html** in a modern browser with JavaScript enabled. Choose your system and apps. Copy the commands or save a plain text plan. The page runs offline without Python, external scripts or automatic host detection. It never runs a command. Missing routes block copying and saving until you change the selection.
+- Use **prime-core-VERSION.pyz** for a local check with Python 3.10 or newer. Run it directly from Downloads as your normal user. It needs no extraction, pip, background service or desktop changes.
+
+~~~sh
+python3 -I prime-core-VERSION.pyz
+python3 -I prime-core-VERSION.pyz check --json
+python3 -I prime-core-VERSION.pyz open files --preview
+python3 -I prime-core-VERSION.pyz plan blender libreoffice
+python3 -I prime-core-VERSION.pyz plan --flatpak krita
+~~~
+
+The check reports candidate file, terminal and display tools, whether a graphical display variable is present and which packages the catalogue maps. A tool on the search path does not guarantee a working window. No repository query occurs. Only an explicit **open** without **--preview** starts an application. The single file has no install, removal or add-on commands.
+
+**Any Linux with Flatpak** shows per-user Flathub commands. The first would add the remote if absent. Check your existing remotes and the source before using a plan. Availability depends on your machine, architecture and repositories. If there is no matching route, use your distribution's own software tools. Only the separate desktop installer can set up a full Prime desktop on Arch Linux or CachyOS.
+
+To remove a preview, delete its downloaded file. If you separately ran commands from a plan, your package manager or Flatpak owns those apps. The Core archive below includes the same check and planning commands along with add-on management.
+
 ## Try Core
 
 Extract the Core archive in an empty folder. Open the resulting `prime-…` folder and run these commands there.
@@ -26,7 +47,7 @@ Extract the Core archive in an empty folder. Open the resulting `prime-…` fold
 | Other distributions | Desktop actions work. Package requests explain what to do |
 | Files | Open a folder (your home folder by default) with xdg-open, gio or the desktop's file manager |
 | Terminal | xdg-terminal-exec, then the desktop's terminal (kitty on Hyprland, Ptyxis or Console on GNOME, Konsole on KDE, the Xfce terminal), then other installed emulators |
-| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE and Xfce. Elsewhere Core says it has none |
+| Displays | Prime Settings or nwg-displays on Hyprland, the desktop's display panel on GNOME, KDE, Xfce, Cinnamon, MATE and LXQt, or wdisplays and nwg-displays on Sway when available |
 | Music, notes, mail, chat, calculator | Reuse the app choices from Prime Settings, then local desktop entries, opened with gtk-launch or gio |
 
 These are adapter targets. The full Prime desktop installer, updates, recovery and pack setup still target CachyOS and Arch. The portable archives run in their own folder. Keep them outside the desktop's managed checkout. Core runs only when you call it and starts nothing in the background.
@@ -111,5 +132,7 @@ The Core archive contains `LICENSE`, `docs/CORE.md`, `docs/COMPATIBILITY.md`, `d
 This lists, then after you agree deletes, the extracted folder, and the menu entries and file actions this Core wrote for enabled add-ons (they would point at the deleted folder). It only acts on entries named in Core's records that sit in `~/.local/share/applications/prime-addon-…` or `~/.local/share/nemo/actions/prime-addon-…` and still carry Core's marker. Without a person to answer it removes nothing unless you pass `--yes`. It refuses if the folder holds files Core didn't ship, or if it is a source checkout or the Prime desktop's own copy (use `prime-uninstall` there). Personal add-ons stay unless you add `--personal-addons`, which moves each to `~/.local/share/prime/addon-backups/NAME--removed-DATE` rather than deleting it. Installed apps always stay; remove them with your package manager. Disable a personal menu entry on Prime Desktop before removing its add-on.
 
 ## Build
+
+The same build also creates the offline HTML planner and the single-file Python preview. Both use the committed Core catalogue. The preview contains plain Python modules, the catalogue and the licence. Distribution examples for the HTML file are generated without probing the build host.
 
 From the repository root run `bash tools/package-core.sh /path/to/output`. The two archives and checksums come from the committed revision. The same commit gives the same uncompressed `.tar` on any computer, and the same `.tar.gz` bytes with the same git and zlib (zlib and zlib-ng compress differently), so compare a rebuild with `gzip -dc FILE | sha256sum` ([Installing Prime](INSTALL.md)). Test the portable actions with `python3 tests/check-core.py` and `python3 tests/check-core-adapters.py`, and the add-on toolkit with `python3 tests/check-addon-kit.py`, each in an isolated home. `bash tests/addons-in-container.sh` runs the add-on lifecycle from the built archives in containers, and `tests/core-matrix-in-container.sh` runs the packaged archives in a container per distribution (both need Docker); `WRITE_DOCS=1` regenerates [Compatibility](COMPATIBILITY.md).

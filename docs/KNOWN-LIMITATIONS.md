@@ -5,6 +5,8 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Where Prime runs
 
+- **Preview downloads in development.** The browser planner gives commands for a system you select. The Python preview requires Python 3.10 or newer. Neither confirms that repositories have the selected packages. The new Cinnamon, MATE, LXQt, Sway, Niri and COSMIC tool choices and the extra image-based system identifiers have fixture coverage only. Native package installation on Alpine remains unsupported. An explicit Flatpak plan is available even without a native adapter.
+
 - **The complete desktop runs only on CachyOS and Arch Linux.** The installer
   needs pacman and stops on other distributions. Installer, session, update
   and recovery tests exist only for CachyOS and Arch.

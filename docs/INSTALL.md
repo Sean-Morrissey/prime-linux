@@ -30,6 +30,8 @@ has these files:
 | `SHA256SUMS` | The SHA-256 checksum of every file above |
 | `SHA256SUMS.asc` | The release key's signature on `SHA256SUMS` |
 
+Builds that offer the [portable preview](CORE.md#try-prime-without-installing) also include **prime-core-VERSION.pyz**, **prime-planner-VERSION.html** and a small copy of the public key named **prime-release-keys.asc**. Earlier releases use the archives.
+
 ## Check what you downloaded
 
 A checksum only shows that a file arrived intact. The signature on
@@ -57,6 +59,14 @@ gpg --fingerprint                            # compare with the fingerprint abov
 gpg --verify SHA256SUMS.asc SHA256SUMS       # must say "Good signature"
 sha256sum --check --ignore-missing SHA256SUMS
 ```
+
+For the portable files, when the release offers the separate public key, you can replace the tar extraction line above with
+
+~~~sh
+gpg --quiet --import prime-release-keys.asc
+~~~
+
+Use a fresh keyring as shown above. Compare the signer fingerprint with the release fingerprint obtained independently from a trusted Prime checkout or maintainer before opening any download. A key and checksum supplied by the same download site alone cannot establish trust. Confirm the exact file name you intend to open appears in the successful checks.
 
 The fingerprint must match the one above, `gpg --verify` must say
 `Good signature`, and each file you downloaded must say `OK`. If the signature

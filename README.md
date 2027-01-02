@@ -42,6 +42,8 @@ What isn't covered yet is in [Known limitations](docs/KNOWN-LIMITATIONS.md).
 
 ## Quick start
 
+**Try Prime without changing desktops.** This development branch adds two optional files for future releases. The [offline app planner and single-file Core preview](docs/CORE.md#try-prime-without-installing) let you compare app commands and check local tools. Earlier releases use the archives below.
+
 Downloads are on the [releases page](https://github.com/sean-morrissey/prime-linux/releases).
 Check them first; [Install](docs/INSTALL.md) shows how to check the checksums
 and the release signature.

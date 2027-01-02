@@ -128,6 +128,9 @@ and outside the checkout. Nothing is signed.
 
 | File | What it is |
 |---|---|
+| **prime-core-VERSION.pyz** | Single-file Core preview for Python 3.10 or newer with check, status, plan and open |
+| **prime-planner-VERSION.html** | Offline app planner generated from the same catalogue |
+| **prime-release-keys.asc** | Copy of the committed public verification material for portable users. Check the signer fingerprint independently |
 | `prime-core-VERSION.tar.gz` | Portable Core (`tools/package-core.sh`; the list is `CORE_ARCHIVE` in `layer/lib/prime_core_files.py`). Unpacks to `prime-<commit>/` |
 | `prime-addons-VERSION.tar.gz` | The official add-on collection (`ADDONS_ARCHIVE`), into the same `prime-<commit>/` folder; `prime-core addon install-collection` checks it against `SHA256SUMS` |
 | `prime-addon-toolkit-VERSION.tar.gz` | For add-on developers, beyond Core: the guides (`docs/ADDON-DEVELOPMENT.md`, `CORE.md`, `PACKS.md`, `COMPATIBILITY.md`, `CONTEXT-ACTIONS.md`), the manifest schema, the examples and the `layer/addons/_lib` shell helpers. Core itself holds the commands and templates |

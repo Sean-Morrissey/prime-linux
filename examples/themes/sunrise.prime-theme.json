@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Sunrise",
+  "wallpaper": "prime-dune.jpg",
+  "accent": "aa4e0a",
+  "adaptive": true,
+  "mode": "light",
+  "text": "default",
+  "density": "standard",
+  "layout": "workspaces"
+}

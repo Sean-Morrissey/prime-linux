@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Northern Lights",
+  "wallpaper": "prime-aurora.jpg",
+  "accent": "34d399",
+  "adaptive": true,
+  "mode": "dark",
+  "text": "default",
+  "density": "standard",
+  "layout": "workspaces"
+}

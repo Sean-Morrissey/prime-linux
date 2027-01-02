@@ -146,3 +146,4 @@ rc6-backfill	tests/check-welcome.py	11
 rc6-backfill	tests/check-setup-window.py	successful exit
 rc6-backfill	tests/check-text-size.py	successful exit
 desktop-foundation	tests/check-desktop-foundation.py	20
+desktop-foundation	tests/check-profiles.py	12

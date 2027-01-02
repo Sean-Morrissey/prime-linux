@@ -187,6 +187,110 @@ esac""")
         self.assertIn("#" + resolved["accent"], (self.out / "mark.svg").read_text())
         self.assertEqual(resolved["raw_accent"], st["accent"])
 
+    def gaming(self):
+        addons = self.layer / "addons"
+        (addons / "_lib").mkdir(parents=True)
+        shutil.copy2(LAYER / "addons/_lib/pack.sh", addons / "_lib")
+        tool = addons / "gaming/bin/prime-gaming"
+        tool.parent.mkdir(parents=True)
+        script = (LAYER / "addons/gaming/bin/prime-gaming").read_text()
+        path_override = 'PATH="/usr/local/bin:/usr/bin:/bin:$PATH"'
+        self.assertIn(path_override, script)
+        tool.write_text(script.replace(path_override, ":"))
+        tool.chmod(0o755)
+        self.stub("pkill", ":")
+        self.stub("prime-hypr", 'echo "$*" >> "$HOME/effects"')
+        self.stub("powerprofilesctl", """case "$1" in
+  get) cat "$HOME/power" ;;
+  set) test ! -e "$HOME/fail" || exit 1; echo "$2" > "$HOME/power" ;;
+esac""")
+        self.stub("swaync-client", """case "$1" in
+  -D) cat "$HOME/dnd" ;;
+  -dn) echo true > "$HOME/dnd" ;;
+  -df) echo false > "$HOME/dnd" ;;
+esac""")
+        self.power = self.home / "power"
+        self.dnd = self.home / "dnd"
+        self.dnd.write_text("false\n")
+        self.power.write_text("power-saver\n")
+        self.marker = self.home / ".local/state/prime/packs/gaming.perf-previous"
+
+        def perf(action, ok=True):
+            r = subprocess.run([tool, "perf", action], env=self.env, text=True,
+                               capture_output=True, timeout=5)
+            self.assertEqual(r.returncode == 0, ok, r.stderr)
+            return r.stdout.strip()
+        return perf
+
+    def test_gaming_restore(self):
+        perf = self.gaming()
+        self.state.write_text("REDUCE_MOTION=1\n")
+        perf("on")
+        perf("on")
+        self.assertEqual(self.dnd.read_text().strip(), "true")
+        self.assertEqual(self.power.read_text().strip(), "performance")
+        perf("off")
+        self.assertEqual(self.power.read_text().strip(), "power-saver")
+        self.assertEqual(self.dnd.read_text().strip(), "false")
+        self.assertNotIn("true", (self.home / "effects").read_text())
+        self.assertFalse(self.marker.exists())
+
+    def test_gaming_respects_manual_choices(self):
+        perf = self.gaming()
+        self.power.write_text("performance\n")
+        self.dnd.write_text("true\n")
+        self.assertEqual(json.loads(perf("bar"))["class"], "off")
+        perf("toggle")
+        self.assertEqual(perf("status"), "performance")
+        self.state.write_text("MODE=high-contrast\n")
+        perf("toggle")
+        self.assertEqual(self.power.read_text().strip(), "performance")
+        self.assertEqual(self.dnd.read_text().strip(), "true")
+        self.assertEqual((self.home / "effects").read_text().splitlines()[-2:],
+                         ["keyword animations:enabled true", "keyword decoration:blur:enabled false"])
+        perf("on")
+        self.power.write_text("balanced\n")
+        perf("off")
+        self.assertEqual(self.power.read_text().strip(), "balanced")
+
+    def test_gaming_failure_recovery(self):
+        perf = self.gaming()
+        fail = self.home / "fail"
+        fail.touch()
+        perf("on", ok=False)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.dnd.read_text().strip(), "false")
+        fail.unlink()
+        perf("on")
+        fail.touch()
+        perf("off", ok=False)
+        self.assertTrue(self.marker.exists())
+        fail.unlink()
+        perf("off")
+        self.assertEqual(self.power.read_text().strip(), "power-saver")
+        self.assertEqual(self.dnd.read_text().strip(), "false")
+
+    def test_legacy_gaming_state(self):
+        perf = self.gaming()
+        self.marker.parent.mkdir(parents=True)
+        self.marker.write_text("balanced\n")
+        legacy = self.marker.with_name("gaming.perf-dnd-previous")
+        legacy.write_text("false\n")
+        self.power.write_text("performance\n")
+        self.dnd.write_text("true\n")
+        perf("off")
+        self.assertEqual(self.power.read_text().strip(), "balanced")
+        self.assertEqual(self.dnd.read_text().strip(), "false")
+        self.assertFalse(legacy.exists())
+
+    def test_gaming_no_state_link(self):
+        perf = self.gaming()
+        self.marker.parent.mkdir(parents=True)
+        self.marker.symlink_to(self.home / "dnd")
+        perf("on", ok=False)
+        self.assertEqual(self.dnd.read_text().strip(), "false")
+        self.assertEqual(self.power.read_text().strip(), "power-saver")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

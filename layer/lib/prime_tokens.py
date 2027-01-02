@@ -1067,6 +1067,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--studio-state", action="store_true", help="Print the saved choices and undo status")
     ap.add_argument("--state-fields", action="store_true", help="NUL-separated fields for prime-theme")
     ap.add_argument("--resolved", action="store_true", help="Print resolved tokens JSON")
+    ap.add_argument("--effects", action="store_true", help="Print saved animation and blur switches")
     ap.add_argument("--check-contrast", action="store_true", help="Verify WCAG contrast matrix")
     ap.add_argument("--home", default=None, help="Override HOME directory")
     ap.add_argument("--layer", default=None, help="Override layer directory")
@@ -1083,6 +1084,10 @@ def main(argv: list[str]) -> int:
         return 0
     if args.resolved:
         print(json.dumps(load_tokens(home=args.home, layer=args.layer), indent=2))
+        return 0
+    if args.effects:
+        t = load_tokens(home=args.home, layer=args.layer)
+        print(str(t["anim_enabled"]).lower(), str(t["blur_enabled"]).lower())
         return 0
     ap.print_help()
     return 2

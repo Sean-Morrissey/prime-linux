@@ -139,7 +139,8 @@ def saved(name):
 def current(settings):
     choices = prime_tokens.theme_choices(HOME, LAYER)
     wall = Path(choices["wallpaper"]).resolve()
-    density = settings.get("look") or choices["density"] or "standard"
+    # Match the compiler when a direct Studio edit follows a Settings preset.
+    density = choices["density"] or settings.get("look") or "standard"
     if density in ("rounded", "airy"):
         density = "standard" if density == "rounded" else "spacious"
     return validate(dict(name="Current", version=1, wallpaper=wall.name if wall.parent == WALLS else str(wall),
@@ -206,7 +207,11 @@ def install(api, snapshot):
     result = api.run(args, timeout=45)
     if result.returncode:
         raise ValueError(result.stderr.strip() or "Could not apply the theme.")
-    if before["geometry"] != p.get("geometry", {}) or not (CFG / "theme/resolved.json").is_file():
+    same_theme = all(before[k] == p[k] for k in ("wallpaper", "accent", "mode", "density", "text", "adaptive"))
+    # Studio generated the new assets with the saved geometry unless the theme
+    # was unchanged. Only geometry-only updates need a separate generation.
+    if ((same_theme and before["geometry"] != p.get("geometry", {}))
+            or not (CFG / "theme/resolved.json").is_file()):
         if api.run([theme, "--apply"], timeout=45).returncode:
             raise ValueError("Could not generate the appearance.")
     if api.live():
@@ -214,8 +219,7 @@ def install(api, snapshot):
             raise ValueError("The window manager did not reload.")
         # The Studio already reloads Waybar for theme changes. A layout alone
         # doesn't trigger Studio's reload, so explicitly refresh in that case.
-        if (all(before[k] == p[k] for k in ("wallpaper", "accent", "mode", "density", "text", "adaptive"))
-                and api.run([str(LAYER / "bin/prime-bar"), "reload"], timeout=15).returncode):
+        if same_theme and api.run([str(LAYER / "bin/prime-bar"), "reload"], timeout=15).returncode:
             raise ValueError("The bar did not reload.")
     actual = current(api.load_state()["settings"])
     if actual != dict(p, name="Current", geometry=p.get("geometry", {})):

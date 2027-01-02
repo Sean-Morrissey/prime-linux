@@ -103,6 +103,26 @@ class Profiles(unittest.TestCase):
         self.profile("remove", "Work")
         self.profile("apply", "Work", ok=False)
 
+    def test_restore_manual_style_after_preset(self):
+        self.profile("apply", "Dusk")
+        self.theme("--set-density", "sharp")
+        self.assertEqual(self.current()["density"], "sharp")
+        self.profile("preview", "Daylight", stdin="cancel\n")
+        self.assertEqual(self.current()["density"], "sharp")
+        compiled = self.cfg / "theme/resolved.json"
+        self.assertEqual(json.loads(compiled.read_text())["density"], "sharp")
+        self.profile("apply", "Prime")
+        self.profile("undo")
+        self.assertEqual(json.loads(compiled.read_text())["density"], "sharp")
+
+    def test_profile_geometry(self):
+        path = self.home / "layout.json"
+        for name, mode, rounding in (("First", "light", 9), ("Second", "light", 3)):
+            path.write_text(json.dumps(dict(self.current(), name=name, mode=mode, geometry={"rounding": rounding})))
+            self.profile("import", path)
+            self.profile("apply", name)
+            self.assertEqual(json.loads((self.cfg / "theme/resolved.json").read_text())["rounding"], rounding)
+
     def test_preview(self):
         start = self.current()
         for response in ("", "cancel\n"):

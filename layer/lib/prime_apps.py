@@ -17,7 +17,9 @@ from __future__ import annotations
 import configparser
 import json
 import os
+import stat
 import subprocess
+import tempfile
 
 KINDS = {
     "music": {"label": "Music", "keys": "Super+M", "cats": {"Music"},
@@ -42,15 +44,53 @@ KINDS = {
 
 
 def _data_dirs() -> list[str]:
-    home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    rest = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    dirs = [home] + [d for d in rest.split(":") if d]
+    home = _xdg("XDG_DATA_HOME", "~/.local/share")
+    rest = [p for p in os.getenv("XDG_DATA_DIRS", "").split(":") if os.path.isabs(p)]
+    dirs = [home] + (rest or ["/usr/local/share", "/usr/share"])
     dirs += ["/var/lib/flatpak/exports/share", os.path.join(home, "flatpak/exports/share")]
     return list(dict.fromkeys(dirs))
 
 
+def _xdg(name, default):
+    path = os.getenv(name, "")
+    return path if os.path.isabs(path) else os.path.expanduser(default)
+
+
 def _config_home() -> str:
-    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return _xdg("XDG_CONFIG_HOME", "~/.config")
+
+
+def _read(path, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError("Expected a regular file")
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("File too large")
+    return data.decode("utf-8")
+
+
+def _valid_id(name):
+    return (name.endswith(".desktop") and name.isprintable() and "/" not in name
+            and not name.startswith("-"))
+
+
+def _entry(folder, name):
+    """None means absent. An unusable override must still mask the system copy."""
+    path = os.path.join(folder, "applications", name)
+    try:
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.read_string(_read(path, 1024 * 1024))
+        e = cp["Desktop Entry"]
+        if (e.get("Hidden", "").lower() == "true" or e.get("NoDisplay", "").lower() == "true"
+                or e.get("Type", "Application") != "Application"):
+            return {}
+        return {"name": e.get("Name", name[:-8]),
+                "cats": {c for c in e.get("Categories", "").split(";") if c}}
+    except FileNotFoundError:
+        return None
+    except (configparser.Error, KeyError, OSError, ValueError):
+        return {}
 
 
 def installed() -> dict[str, dict]:
@@ -64,18 +104,12 @@ def installed() -> dict[str, dict]:
         except OSError:
             continue
         for fn in names:
-            if not fn.endswith(".desktop") or fn in apps:
+            if not _valid_id(fn) or fn in apps:
                 continue
-            cp = configparser.ConfigParser(interpolation=None, strict=False)
-            try:
-                cp.read(os.path.join(folder, fn), encoding="utf-8")
-                e = cp["Desktop Entry"]
-            except (configparser.Error, KeyError, UnicodeDecodeError, OSError):
-                continue
-            hidden = e.get("NoDisplay", "false").lower() == "true" or e.get("Hidden", "false").lower() == "true"
-            apps[fn] = {"name": e.get("Name", fn[:-8]), "hidden": hidden or e.get("Type", "Application") != "Application",
-                        "cats": {c for c in e.get("Categories", "").split(";") if c}}
-    return {k: v for k, v in apps.items() if not v["hidden"]}
+            candidate = _entry(d, fn)
+            if candidate is not None:
+                apps[fn] = candidate
+    return {k: v for k, v in apps.items() if v}
 
 
 def choices(kind: str, apps: dict | None = None) -> list[str]:
@@ -89,10 +123,9 @@ def choices(kind: str, apps: dict | None = None) -> list[str]:
 
 def chosen() -> dict[str, str]:
     try:
-        with open(os.path.join(_config_home(), "prime/shortcut-apps.json"), encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(_read(os.path.join(_config_home(), "prime/shortcut-apps.json"), 65536))
         return {k: v for k, v in data.items() if k in KINDS and isinstance(v, str)} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
@@ -105,11 +138,15 @@ def choose(kind: str, app_id: str) -> None:
         data.pop(kind, None)
     path = os.path.join(_config_home(), "prime/shortcut-apps.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-        f.write("\n")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def _mime_default(mime: str) -> str:
@@ -123,14 +160,29 @@ def _mime_default(mime: str) -> str:
 def resolve(kind: str, apps: dict | None = None, use_choice: bool = True) -> str:
     """The desktop id the shortcut opens, or "" when nothing fits is installed.
     use_choice=False: what Automatic would pick."""
-    apps = installed() if apps is None else apps
+    def visible(name):
+        if apps is not None:
+            return name in apps
+        if _valid_id(name):
+            for folder in _data_dirs():
+                candidate = _entry(folder, name)
+                if candidate is not None:
+                    return bool(candidate)
+        return False
+
     pick = chosen().get(kind, "") if use_choice else ""
-    if pick in apps:
+    if visible(pick):
         return pick
     mime = KINDS[kind].get("mime")
     if mime:
         d = _mime_default(mime)
-        if d in apps:
+        if visible(d):
             return d
+    # Typical shortcut presses need only one desktop entry. Scan every category
+    # only when no configured or known app is available.
+    if apps is None:
+        for preferred in KINDS[kind]["prefer"]:
+            if visible(preferred + ".desktop"):
+                return preferred + ".desktop"
     found = choices(kind, apps)
     return found[0] if found else ""

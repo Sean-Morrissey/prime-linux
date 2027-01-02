@@ -122,7 +122,7 @@ rc3	tests/check-retired-commands.sh	22
 core	tests/check-core.py	4
 rc6	tests/check-grub-watcher.sh	66
 rc6	tests/check-e2e-lib.sh	30
-rc6	tests/check-core-adapters.py	27
+rc6	tests/check-core-adapters.py	34
 rc6	tests/check-addon-kit.py	95
 rc6	tests/check-welcome-narrow.sh	578
 rc6	tests/check-identity-metadata.py	19

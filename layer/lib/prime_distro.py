@@ -24,6 +24,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
+import zipimport
 
 CATALOGUE = Path(__file__).resolve().with_name("prime_catalogue.json")
 
@@ -52,7 +54,7 @@ class Release:
     version: str = ""
     variant: str = ""
     family: str | None = None
-    immutable: str | None = None    # "rpm-ostree" or "transactional-update"
+    immutable: str | None = None    # rpm-ostree, transactional-update or image
     rhel_like: bool = False
 
 
@@ -102,7 +104,7 @@ OSTREE_VARIANTS = {"silverblue", "kinoite", "sericea", "onyx", "cosmic-atomic", 
 TRANSACTIONAL_IDS = {"opensuse-microos", "opensuse-aeon", "opensuse-kalpa", "sl-micro"}
 
 
-def detect(data=None):
+def detect(data=None, *, probe=True):
     data = os_release() if data is None else data
     rel = Release(id=(data.get("ID") or "unknown").lower(), like=(data.get("ID_LIKE") or "").lower().split(),
                   name=data.get("PRETTY_NAME") or data.get("NAME") or "Unknown Linux",
@@ -112,16 +114,23 @@ def detect(data=None):
             rel.family = FAMILY_OF[token]
             break
     rel.rhel_like = rel.family == "fedora" and rel.id != "fedora" and bool(RHEL & {rel.id, *rel.like})
-    if rel.variant in OSTREE_VARIANTS or (_root() / "run/ostree-booted").exists():
+    if rel.variant in OSTREE_VARIANTS or (probe and (_root() / "run/ostree-booted").exists()):
         rel.immutable = "rpm-ostree"
     elif rel.id in TRANSACTIONAL_IDS or "microos" in rel.like:
         rel.immutable = "transactional-update"
+    elif rel.id in {"steamos", "bazzite", "bluefin", "aurora", "secureblue", "blendos"}:
+        # Never infer writable pacman/dnf from ID_LIKE on these image-based hosts.
+        rel.immutable = "image"
     return rel
 
 
 # ── catalogue ────────────────────────────────────────────────────────────────
 
+@lru_cache(maxsize=1)
 def catalogue():
+    loader = getattr(__spec__, "loader", None)
+    if isinstance(loader, zipimport.zipimporter):
+        return json.loads(loader.get_data("prime_catalogue.json"))["apps"]
     with CATALOGUE.open(encoding="utf-8") as stream:
         return json.load(stream)["apps"]
 
@@ -156,7 +165,8 @@ class Adapter:
 
     def _run(self, argv):
         try:
-            return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+            return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  errors="replace", timeout=300, env={**os.environ, "LC_ALL": "C"})
         except (OSError, subprocess.SubprocessError):
             return None
 
@@ -261,13 +271,18 @@ def flatpak_steps(ids, yes=False):
             Step(["flatpak", "install", "--user", *flag, "flathub", *ids], False, [])]
 
 
-def plan_install(rel, apps, yes=False):
+def plan_install(rel, apps, yes=False, *, flatpak_only=False):
     entries = catalogue()
     unknown = [app for app in apps if app not in entries]
     if unknown:
         raise CoreError(f"{', '.join(unknown)} is not in Core's app list. Known apps: "
                         f"{', '.join(sorted(entries))}.", UNKNOWN_APP)
-    if rel.family is None:
+    if flatpak_only:
+        missing = [app for app in apps if not entries[app].get("flatpak")]
+        if missing:
+            raise CoreError(f"No Flatpak in the catalogue for {', '.join(missing)}.", UNAVAILABLE)
+        return flatpak_steps(list(dict.fromkeys(entries[app]["flatpak"] for app in apps)), yes)
+    if rel.family is None and not rel.immutable:
         raise CoreError(f"No package adapter for {rel.name} ({rel.id}). Install apps with this "
                         "system's own software tool. Desktop actions (prime-core open) still work.",
                         NO_ADAPTER)
@@ -284,6 +299,9 @@ def plan_install(rel, apps, yes=False):
                       else entry.get("note") or f"{rel.name}'s main repositories have no {app} package")
             notes.append(f"{app}: {reason}, so Core uses the Flatpak {entry['flatpak']}.")
         elif rel.immutable:
+            if rel.immutable == "image":
+                raise CoreError(f"{rel.name} is image-based and {app} has no Flatpak in Core. "
+                                "Use your distribution's software tools.", IMMUTABLE)
             how = ("rpm-ostree install" if rel.immutable == "rpm-ostree"
                    else "sudo transactional-update pkg install")
             raise CoreError(f"{rel.name} is an image-based system and {app} has no Flatpak. Core does "
@@ -314,7 +332,8 @@ def run_install(rel, apps, yes=False, interactive=None):
     steps = plan_install(rel, apps, yes)
     for step in steps:
         if not shutil.which(step.argv[0]):
-            hint = (" Install it first with prime-core install flatpak." if step.argv[0] == "flatpak"
+            hint = (" Use the software tools supplied with this image to set up Flatpak." if rel.immutable else
+                    " Install it first with prime-core install flatpak." if step.argv[0] == "flatpak"
                     else " Check the detected distribution with prime-core status.")
             raise CoreError(f"{step.argv[0]} is not installed.{hint}", MISSING)
     interactive = sys.stdin.isatty() if interactive is None else interactive
@@ -364,12 +383,12 @@ def describe(rel):
             "available": bool(tool and shutil.which(tool.manager)),
             "immutable": rel.immutable, "flatpak": bool(shutil.which("flatpak"))}
     notes = []
-    if not tool:
-        notes.append("No package adapter: package requests explain what to do; desktop actions work.")
+    if rel.immutable:
+        notes.append("Image-based system. Core plans user Flatpaks only and preserves the system image.")
+    elif not tool:
+        notes.append("No package adapter. Try plan --flatpak for applications listed on Flathub.")
     elif not info["available"]:
         notes.append(f"{tool.manager} is missing.")
-    if rel.immutable:
-        notes.append("Image-based system: Core installs apps as Flatpaks and does not change the system image.")
     if rel.rhel_like:
         notes.append("RHEL-compatible: many desktop apps need EPEL or a Flatpak.")
     info["notes"] = notes

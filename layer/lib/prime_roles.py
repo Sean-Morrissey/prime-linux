@@ -15,13 +15,21 @@ from prime_distro import CoreError, MISSING
 
 ROLES = ["files", "terminal", "display", *prime_apps.KINDS]
 
-DESKTOPS = {"hyprland": "Hyprland", "gnome": "GNOME", "kde": "KDE Plasma", "xfce": "Xfce"}
+DESKTOPS = {"hyprland": "Hyprland", "gnome": "GNOME", "kde": "KDE Plasma", "xfce": "Xfce",
+            "cinnamon": "Cinnamon", "mate": "MATE", "lxqt": "LXQt", "sway": "Sway",
+            "niri": "Niri", "cosmic": "COSMIC"}
 
 TERMINALS = {
     "hyprland": ["kitty", "foot", "alacritty"],
     "gnome": ["ptyxis", "kgx", "gnome-terminal"],
     "kde": ["konsole"],
     "xfce": ["xfce4-terminal"],
+    "cinnamon": ["gnome-terminal", "xterm"],
+    "mate": ["mate-terminal"],
+    "lxqt": ["qterminal"],
+    "sway": ["foot", "alacritty"],
+    "niri": ["alacritty", "foot"],
+    "cosmic": ["cosmic-term"],
 }
 GENERIC_TERMINALS = ["xdg-terminal-exec", "x-terminal-emulator", "kitty", "konsole", "gnome-terminal",
                      "kgx", "ptyxis", "xfce4-terminal", "alacritty", "foot", "xterm"]
@@ -30,17 +38,26 @@ FILE_MANAGERS = {
     "gnome": ["nautilus"],
     "kde": ["dolphin"],
     "xfce": ["thunar"],
+    "cinnamon": ["nemo"],
+    "mate": ["caja"],
+    "lxqt": ["pcmanfm-qt"],
+    "cosmic": ["cosmic-files"],
 }
 
 
 def desktop(env=None):
-    """hyprland, gnome, kde, xfce or other."""
+    """Choose a desktop adapter, preferring specific sessions over compatibility tokens."""
     env = os.environ if env is None else env
     names = ":".join(env.get(key, "") for key in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
                                                   "DESKTOP_SESSION")).lower().replace(";", ":")
     tokens = {token for token in names.split(":") if token}
     if env.get("HYPRLAND_INSTANCE_SIGNATURE") or "hyprland" in tokens or "prime" in tokens:
         return "hyprland"
+    if tokens & {"cinnamon", "x-cinnamon"}:
+        return "cinnamon"
+    for key in ("mate", "lxqt", "sway", "niri", "cosmic"):
+        if key in tokens:
+            return key
     for key in ("kde", "gnome", "xfce"):
         if key in tokens or any(token.startswith(key) for token in tokens):
             return key
@@ -69,6 +86,14 @@ def choices(role, path=None, env=None):
             return [["gnome-control-center", "display"]]
         if which == "xfce":
             return [["xfce4-display-settings"]]
+        if which == "cinnamon":
+            return [["cinnamon-settings", "display"]]
+        if which == "mate":
+            return [["mate-display-properties"]]
+        if which == "lxqt":
+            return [["lxqt-config-monitor"]]
+        if which == "sway":
+            return [["wdisplays"], ["nwg-displays"]]
         if which == "hyprland":
             settings = Path.home() / ".local/share/prime-linux/layer/bin/prime-system-settings"
             return [["prime-system-settings", "--page", "display"],

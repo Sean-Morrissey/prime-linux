@@ -16,7 +16,7 @@ ck "title-bar cache writable by this account without elevation" '[ -w "/var/cach
 ck "installed copy exists"                 "[ -x $L/bin/prime-menu ]"
 ck "hyprland.conf seeded and sources Prime" "grep -q prime-linux ~/.config/hypr/hyprland.conf"
 ck "hardware/monitors/addons/keyboard files exist" "[ -f ~/.config/hypr/hardware.conf ] && [ -f ~/.config/hypr/monitors.conf ] && [ -f ~/.config/hypr/addons.conf ] && [ -f ~/.config/hypr/keyboard.conf ]"
-ck "keyboard.conf has a layout"             "grep -qE 'kb_layout = [a-z]+' ~/.config/hypr/keyboard.conf"
+ck "keyboard.conf has a layout"             "grep -qE 'kb_layout = [a-z]+(,[a-z]+)*$' ~/.config/hypr/keyboard.conf"
 ck "theme files generated"                  "[ -f ~/.config/prime/theme/colors.css ] && [ -f ~/.config/prime/theme/hyprland.conf ] && [ -f ~/.config/prime/theme/hyprpaper.conf ]"
 ck "text sizes generated from one setting"  "grep -q prime-font-body ~/.config/prime/theme/fonts.rasi && grep -q prime_font_clock ~/.config/prime/theme/hyprlock.conf"
 ck "emblem generated in the accent"         "grep -q 60a5fa ~/.config/prime/theme/mark.svg && [ -s ~/.config/prime/theme/mark.png ]"

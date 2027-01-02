@@ -31,6 +31,9 @@ docker exec -i "$NAME" bash -c 'cat > /usr/local/bin/systemctl && chmod 755 /usr
 case " $* " in *" is-active "*" ufw.service "*) ufw status 2>/dev/null | head -1 | grep -q "^Status: active"; exit $? ;; esac
 exec /usr/bin/systemctl "$@"
 SHIM
+# what plain Arch says when nobody chose a desktop keyboard layout: this text must not
+# reach Hyprland's settings (check-install.sh reads the layout)
+docker exec "$NAME" bash -c 'printf "#!/bin/sh\necho \"   X11 Layout: (unset)\"\n" > /usr/local/bin/localectl && chmod 755 /usr/local/bin/localectl'
 # hand the checkout over as a git repo, exactly like boot.sh would clone it
 git -C "$REPO" bundle create /tmp/prime-$$.bundle HEAD >/dev/null 2>&1
 docker cp /tmp/prime-$$.bundle "$NAME":/tmp/prime.bundle; rm -f /tmp/prime-$$.bundle

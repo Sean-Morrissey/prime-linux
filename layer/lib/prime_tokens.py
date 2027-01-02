@@ -261,31 +261,35 @@ def _cursor_theme(home: Path) -> str:
     return themes.pop() if len(themes) == 1 else fallback
 
 
-def wallpaper_accent(wall: Path, cache: Path, *, store: bool = False) -> str | None:
+def wallpaper_sample(wall: Path, cache: Path, *, store: bool = False) -> tuple[str | None, str | None]:
     """Sample a bounded raster thumbnail. Cache one result, including neutral images."""
     try:
         st = wall.stat()
         if not stat.S_ISREG(st.st_mode) or st.st_size > 64 * 1024 * 1024:
-            return None
-        key = [1, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+            return None, None
+        key = [2, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
         if cache.is_file() and cache.stat().st_size < 1024:
             try:
                 data = json.loads(cache.read_bytes())
                 if isinstance(data, dict) and data.get("key") == key:
                     value = data.get("color")
                     if value is None or (isinstance(value, str) and re.fullmatch("[0-9a-f]{6}", value)):
-                        return value
+                        bg = data.get("background")
+                        if isinstance(bg, str) and re.fullmatch("[0-9a-f]{6}", bg):
+                            return value, bg
             except (OSError, ValueError, RecursionError):
                 pass
         from PIL import Image
         with Image.open(wall, formats=("JPEG", "PNG", "WEBP")) as source:
             if source.width * source.height > 40_000_000:
-                return None
+                return None, None
             source.draft("RGB", (96, 96))
             source.thumbnail((96, 96))
             image = source.convert("RGB").quantize(16).convert("RGB")
         best, color = 0.0, None
-        for count, rgb in image.getcolors() or []:
+        colors = image.getcolors() or []
+        background = _rgb_to_hex(*max(colors)[1])
+        for count, rgb in colors:
             hue, sat, val = colorsys.rgb_to_hsv(*(v / 255 for v in rgb))
             if sat < .15 or val < .12:
                 continue
@@ -295,15 +299,42 @@ def wallpaper_accent(wall: Path, cache: Path, *, store: bool = False) -> str | N
                 color = _rgb_to_hex(*(round(255 * v) for v in
                                       colorsys.hsv_to_rgb(hue, max(sat, .45), max(val, .85))))
     except (ImportError, OSError, ValueError, SyntaxError):
-        return None
+        return None, None
     except Image.DecompressionBombError:
-        return None
+        return None, None
     if store:
         try:
-            _atomic_write(cache, json.dumps(dict(key=key, color=color)), mode=0o600)
+            _atomic_write(cache, json.dumps(dict(key=key, color=color, background=background)), mode=0o600)
         except OSError:
             pass
-    return color
+    return color, background
+
+
+def wallpaper_accent(wall: Path, cache: Path, *, store: bool = False) -> str | None:
+    return wallpaper_sample(wall, cache, store=store)[0]
+
+
+def outline_color(accent, surface, wallpaper=None, high_contrast=False):
+    """Prefer a vivid nearby hue with a visible edge on both sides of a window."""
+    hue, _, sat = colorsys.rgb_to_hls(*(x / 255 for x in _hex_to_rgb(accent)))
+    if sat < .025:
+        hue = 215 / 360  # a neutral accent has no meaningful hue
+    backdrop = wallpaper or surface
+    target = .74 if _rel_lum(backdrop) < .22 else .50
+    best = None
+    for turn in (0, -12, 12, -24, 24):
+        for light in (.74, .68, .60, .54, .50, .46, .40, .34, .28, .80, .86, .92, .20, .10, .97):
+            rgb = colorsys.hls_to_rgb((hue + turn / 360) % 1, light, .96)
+            candidate = _rgb_to_hex(*(round(255 * v) for v in rgb))
+            outer = contrast_ratio(candidate, backdrop)
+            inner = contrast_ratio(candidate, surface)
+            # For a mid-tone photo the two contrast goals can conflict. Keep
+            # accessibility mode legible against the UI and otherwise balance them.
+            score = (min(7, inner) if high_contrast else 0, min(3, outer, inner),
+                     min(3, outer), -abs(turn), -abs(light - target))
+            if best is None or score > best[0]:
+                best = score, candidate
+    return best[1]
 
 
 def tint_surfaces(palette: dict, accent: str, light: bool) -> None:
@@ -351,9 +382,10 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None,
     if mode not in raw["modes"]:
         mode = "dark"
     palette = dict(raw["modes"][mode])
+    swatch, background = wallpaper_sample(Path(wall), home_p / ".cache/prime/palette.json", store=cache_palette)
     sample = None
     if choices["adaptive"] and mode != "high-contrast":
-        sample = wallpaper_accent(Path(wall), home_p / ".cache/prime/palette.json", store=cache_palette)
+        sample = swatch
         if sample:
             raw_accent = sample
             tint_surfaces(palette, sample, mode == "light")
@@ -390,6 +422,8 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None,
         prefer_dark_fg=(mode == "dark"),
     )
 
+    outline = outline_color(raw_accent, palette["surface_1"], background, mode == "high-contrast")
+    palette["focus"] = "#" + outline
     r, g, b = _hex_to_rgb(accent)
     bar_bg = hex_to_rgba_css(palette["surface_1"], float(palette["glass_bar_alpha"]))
     dock_bg = hex_to_rgba_css(palette["surface_2"], float(palette["glass_dock_alpha"]))
@@ -404,6 +438,7 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None,
         "adaptive": choices["adaptive"],
         "wallpaper_accent": sample,
         "accent": accent,
+        "outline": outline,
         "accent_rgb": [r, g, b],
         "on_accent": on_accent,
         "text_size": text_size,
@@ -724,7 +759,7 @@ def _render_hyprland_conf(t: dict[str, Any]) -> str:
     lines = [
         f"# written by prime_tokens.py ({t['mode']} · {t['density']})",
         f"$accent = rgb({a})",
-        f"$accent_border = rgba({a}{'ff' if t['mode'] == 'high-contrast' else '66'})",   # high contrast: solid
+        f"$accent_border = rgba({t['outline']}ff)",
         f"$inactive_border = {hex_to_hypr_rgba('#ffffff' if t['mode'] != 'light' else '#191e22', 0.28 if t['mode'] == 'high-contrast' else 0.10)}",
         f"$bar_bg = {hex_to_hypr_rgba(p['surface_0'], 0.95)}",
         f"$bar_fg = rgb({p['ink_1'].lstrip('#')})",
@@ -841,7 +876,7 @@ active_tab_foreground   {t['on_accent']}
 inactive_tab_foreground {p['ink_2']}
 inactive_tab_background {p['surface_2']}
 tab_bar_background      {p['surface_0']}
-active_border_color     #{t['accent']}
+active_border_color     #{t['outline']}
 inactive_border_color   {p['surface_2']}
 {ansi}
 font_size               {t['fonts']['kitty_pt']}

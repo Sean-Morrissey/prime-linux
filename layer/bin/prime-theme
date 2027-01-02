@@ -92,7 +92,8 @@ generate() {
   local a
   a="$(python3 "$LAYER/lib/prime_tokens.py" --generate --desktop-assets)" || return 1
   [[ "$a" =~ ^[0-9a-f]{6}$ ]] || return 1
-  ACTIVE_ACCENT="$a"
+  ACTIVE_BORDER="$(sed -n 's/^\$accent_border = //p' "$OUT/hyprland.conf")"
+  [[ "$ACTIVE_BORDER" =~ ^rgba\([0-9a-f]{8}\)$ ]] || return 1
 
   # the system font + appearance mode: GTK apps, the bar, notifications and Spotlight all size from it
   { live || [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; } && [ -z "${PRIME_NO_GSETTINGS:-}" ] && {
@@ -140,10 +141,9 @@ PY
 # ── push the new look into the running session ───────────────────────────────
 reload_live() {
   live || return 0
-  local alpha=66; [ "$MODE" = high-contrast ] && alpha=ff     # as prime_tokens writes it
   local option
   for option in general:col.active_border group:col.border_active group:groupbar:col.active; do
-    "$BIN/prime-hypr" keyword "$option" "rgba(${ACTIVE_ACCENT}${alpha})" >/dev/null 2>&1
+    "$BIN/prime-hypr" keyword "$option" "$ACTIVE_BORDER" >/dev/null 2>&1
   done
   swaync-client -rs >/dev/null 2>&1
   pkill -USR1 -x kitty 2>/dev/null
@@ -173,7 +173,8 @@ write_wall() {
   IFS= read -r -d '' WALL < <(readlink -fz -- "$1") || return 1
   [[ "$WALL" != *[[:cntrl:]]* ]] || { echo "Choose an image with a simpler file name." >&2; return 1; }
   save && generate && apply_wall || return 1
-  if [ "$ADAPTIVE" = 1 ]; then reload_live 9>&-; fi
+  # The focused outline depends on the backdrop even with a manual accent.
+  reload_live 9>&-
 }
 write_text() { local t="${1,,}" n
                for n in "${TEXT_NAMES[@]}"; do [ "$n" = "$t" ] && { TEXT="$t"; save && generate && reload_live 9>&-; return $?; }; done

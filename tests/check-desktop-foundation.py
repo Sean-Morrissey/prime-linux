@@ -71,6 +71,19 @@ class Desktop(unittest.TestCase):
                 self.assertGreaterEqual(tokens.contrast_ratio(t["accent"], t["palette"]["surface_1"]),
                                         t["palette"]["accent_min_contrast"])
                 self.assertGreaterEqual(tokens.contrast_ratio(t["accent"], t["on_accent"]), 4.5)
+                self.assertEqual(t["palette"]["focus"], "#" + t["outline"])
+                self.assertIn("rgba(" + t["outline"] + "ff)", tokens._render_hyprland_conf(t))
+
+    def test_focus_outline(self):
+        for bg in ("111111", "fafafa", "60a5fa", "9955dd", "555555"):
+            edge = tokens.outline_color("60a5fa", "101014", bg)
+            self.assertNotEqual(edge, bg)
+            self.assertGreaterEqual(tokens.contrast_ratio(edge, bg), 2)
+        edge = tokens.outline_color("5e5c64", "0c0c10", "3c3c43")
+        self.assertGreaterEqual(tokens.contrast_ratio(edge, "3c3c43"), 3)
+        self.assertGreaterEqual(max(tokens._hex_to_rgb(edge)), 230)
+        edge = tokens.outline_color("6f1790", "000000", "ff99ee", True)
+        self.assertGreaterEqual(tokens.contrast_ratio(edge, "000000"), 7)
 
     def test_noop_and_repair(self):
         self.theme("--apply")

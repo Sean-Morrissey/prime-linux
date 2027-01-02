@@ -48,7 +48,7 @@ install CachyOS first, the normal way.
    sudo pacman -Syu --needed git
    ```
 
-4. For rc.8, follow the [candidate instructions](releases/v2026.12.3-rc.8.md).
+4. For rc.9, follow the [candidate instructions](releases/v2026.12.3-rc.9.md).
    The commands below are for stable releases signed with the new key.
    While `stable` points to v2026.12.2, they will stop before installation.
 

@@ -11,7 +11,7 @@ Prime comes in three parts. Install only the parts you want.
 What was tested on each distribution is in [Compatibility](COMPATIBILITY.md).
 What is not covered yet is in [Known limitations](KNOWN-LIMITATIONS.md).
 
-The examples use version `2026.12.3-rc.8`. Use the version you downloaded.
+The examples use version `2026.12.3-rc.9`. Use the version you downloaded.
 
 ## Release files
 
@@ -52,7 +52,7 @@ archive carry the same file):
 ```sh
 cd ~/Downloads
 export GNUPGHOME="$(mktemp -d)"
-tar -xzOf prime-desktop-2026.12.3-rc.8.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
+tar -xzOf prime-desktop-2026.12.3-rc.9.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
 gpg --fingerprint                            # compare with the fingerprint above
 gpg --verify SHA256SUMS.asc SHA256SUMS       # must say "Good signature"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -69,8 +69,8 @@ The desktop bundle also carries the signed release tag. Check it in the same
 throwaway keyring:
 
 ```sh
-export V=v2026.12.3-rc.8
-git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.8.bundle prime-check
+export V=v2026.12.3-rc.9
+git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.9.bundle prime-check
 git -C prime-check verify-tag "refs/tags/$V" && git -C prime-check checkout --quiet "refs/tags/$V"    # must say "Good signature"
 ```
 
@@ -88,7 +88,7 @@ when nothing is wrong. Compare the uncompressed archives instead:
 ```sh
 out="$(mktemp -d)"
 bash prime-check/tools/package-core.sh "$out"
-for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.8.tar.gz prime-addons-2026.12.3-rc.8.tar.gz; do
+for f in "$out"/prime-*.tar.gz prime-core-2026.12.3-rc.9.tar.gz prime-addons-2026.12.3-rc.9.tar.gz; do
     printf '%s  %s\n' "$(gzip -dc "$f" | sha256sum | cut -d' ' -f1)" "${f##*/}"
 done
 ```
@@ -108,7 +108,7 @@ background, and doesn't change your desktop.
 
 ```sh
 mkdir -p ~/Apps && cd ~/Apps
-tar -xzf ~/Downloads/prime-core-2026.12.3-rc.8.tar.gz
+tar -xzf ~/Downloads/prime-core-2026.12.3-rc.9.tar.gz
 cd prime-*/
 ./layer/bin/prime-core status
 ```
@@ -168,7 +168,7 @@ Download `prime-addons-VERSION.tar.gz` from the same release, keep
 
 ```sh
 cd ~/Apps/prime-*/
-./layer/bin/prime-core addon install-collection ~/Downloads/prime-addons-2026.12.3-rc.8.tar.gz
+./layer/bin/prime-core addon install-collection ~/Downloads/prime-addons-2026.12.3-rc.9.tar.gz
 ./layer/bin/prime-core addon status
 ```
 
@@ -263,7 +263,7 @@ Welcome offers the suggested ones at your first login.
 
 ### Install the release
 
-For rc.8, use [the candidate bundle](#a-release-candidate-from-its-bundle).
+For rc.9, use [the candidate bundle](#a-release-candidate-from-its-bundle).
 The stable instructions below will stop at the signature check while
 `stable` still points to v2026.12.2, which used the older key.
 
@@ -308,8 +308,8 @@ A release candidate is not on the `stable` channel. After you have
 [checked the downloads](#check-what-you-downloaded):
 
 ```sh
-export V=v2026.12.3-rc.8
-git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.8.bundle ~/prime-linux-$V
+export V=v2026.12.3-rc.9
+git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.9.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
 export K="$(mktemp -d)"
@@ -335,8 +335,8 @@ already on your computer. Anything else is refused and nothing changes.
 **On v2026.12.3-rc.6 or earlier, start with
 [Moving a computer to the new release key](#moving-a-computer-to-the-new-release-key)
 instead.** Those versions trust only the previous key, so the commands below
-refuse rc.8 there. The move installs rc.8 itself. If you use rc.7, you already
-trust the key that rc.8 uses.
+refuse rc.9 there. The move installs rc.9 itself. If you use rc.7 or rc.8, you already
+trust the key that rc.9 uses.
 
 A release candidate is not on the `stable` channel. To install one on a computer
 that already trusts the new key, let the installed updater fetch it from the
@@ -344,9 +344,9 @@ bundle, with the same signature check. Use the downloaded version in both places
 stop before the last one:
 
 ```sh
-export V=v2026.12.3-rc.8
+export V=v2026.12.3-rc.9
 export P="$HOME/.local/share/prime-linux"
-export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.8.bundle"
+export BUNDLE="$HOME/Downloads/prime-desktop-2026.12.3-rc.9.bundle"
 git -C "$P" bundle verify "$BUNDLE"
 export S="$(mktemp -d)/prime-source.git"
 git clone --bare --quiet "$BUNDLE" "$S"
@@ -435,7 +435,7 @@ the files you downloaded.
    keep the quotes. Spaces in it are fine.
 
 ```sh
-export V=v2026.12.3-rc.8
+export V=v2026.12.3-rc.9
 export FPR="$(echo 'PASTE THE FINGERPRINT HERE' | tr -d ' ')"
 git clone --quiet --branch "$V" https://github.com/sean-morrissey/prime-linux.git ~/prime-linux-$V
 cd ~/prime-linux-$V

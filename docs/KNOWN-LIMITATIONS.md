@@ -1,6 +1,6 @@
 # Known limitations
 
-What Prime v2026.12.3-rc.8 does not do yet, and what has not been checked the
+What Prime v2026.12.3-rc.9 does not do yet, and what has not been checked the
 way it will be before a final release. Each item says what the evidence is.
 
 ## Where Prime runs
@@ -73,6 +73,20 @@ way it will be before a final release. Each item says what the evidence is.
   reasons that also occur on rc.5: the bar-strip visual check expects an opaque
   bar (Prime's bar is translucent), and one Whiteboard journey was flaky once
   (backlog D106, D107).
+- **Building the window title bars takes one to two minutes on a slow computer.**
+  The plugin collection they come from is compiled on your computer. On a
+  two-core laptop it took 1 minute 52 seconds after Welcome closed. You can use
+  the desktop meanwhile (backlog D138).
+- **After a Hyprland update, title bars can be missing until you press a button.**
+  This is for computers where `sudo` asks for a password. Open **Check and fix**
+  and choose **Set up title bars** (backlog D139).
+- **Cancelling a Prime password box counts as one failed attempt.** On Arch, three
+  quick cancels can still lock your account for ten minutes. Every password box
+  then refuses the right password. Wait ten minutes and try again (backlog D140).
+- **Accounts without administrator rights are offered the title-bar build but
+  can't complete it** (backlog D141).
+- **Keyboard variants, such as Dvorak, are not carried over when Prime is
+  installed.** Only the layout is, such as US or German (backlog D142).
 - **Nemo's right-click actions and Open with were not verified in a live
   session.** The add-on toolkit's file-manager actions are checked as the files
   Core writes, not by right-clicking in a running Nemo.
@@ -135,9 +149,12 @@ way it will be before a final release. Each item says what the evidence is.
 
 ## Checks on physical computers
 
-The following physical checks for rc.8 are pending.
+The following physical checks for rc.9 are pending. Its fixes were tried before
+release, from an unsigned test copy, on one laptop with plain Arch: the keyboard
+layout was repaired, two logins made no failed password attempt, and the title
+bars appeared after one password.
 
-| Check | rc.8 status | Recorded for earlier versions |
+| Check | rc.9 status | Recorded for earlier versions |
 | --- | --- | --- |
 | Login to the Prime session | Pending owner | rc.5 was upgraded on the maintainer's laptop and desktop; the session, bar, dock and title bars passed afterwards. A fresh physical login was outside that pilot. |
 | Bluetooth pairing | Pending owner | Pairing a Bluetooth device was outside the rc.5 pilot. rc.5 showed one Bluetooth control with the pairing applet running. |
@@ -146,4 +163,4 @@ The following physical checks for rc.8 are pending.
 | Sleep and wake | Pending owner | On 2026-12-12 an earlier version recovered from a locked 38-second sleep, with the lock still in place after wake. |
 
 Until those checks are recorded, keep a recent snapshot and your previous
-desktop available on the login screen when testing rc.8.
+desktop available on the login screen when testing rc.9.

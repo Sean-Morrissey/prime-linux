@@ -3,6 +3,24 @@
 What changed in each release, in the words a person using Prime would use.
 Versions are calendar-based (`YEAR.MONTH.N`); see [docs/RELEASE.md](docs/RELEASE.md).
 
+## v2026.12.3-rc.9 — 2027-01-02
+
+This candidate fixes the first login on Arch Linux and uses the same release key as rc.8. Back up your files before testing. If you already use rc.7 or rc.8, follow the bundle upgrade steps in the install guide.
+
+### First login, where your computer asks for a password
+
+- **Signing in no longer locks your account.** On Arch, rc.8 tried to build the window title bars without your password, at login and again every ten minutes. Three failed tries locked the account for ten minutes, and every password box refused the right password. Prime no longer makes those tries.
+- **Title bars now ask you first.** When Welcome closes, a window explains what Prime is building and asks for your password once. If you cancel, **Check and fix** keeps a **Set up title bars** button.
+- **A new install on plain Arch starts with a real keyboard layout.** rc.8 could write "(unset)" as the layout, and Hyprland showed an error at every login. Updating repairs computers that have it.
+
+### Known limitations
+
+- Building the title bars takes one to two minutes on a slow computer.
+- After a Hyprland update on a computer where `sudo` asks for a password, title bars are missing until you choose **Set up title bars**.
+- Cancelling a Prime password box counts as one failed attempt. On Arch, three quick cancels can still lock your account for ten minutes.
+- Accounts without administrator rights are offered the title-bar build but can't complete it.
+- Keyboard variants, such as Dvorak, are not carried over when Prime is installed.
+
 ## v2026.12.3-rc.8 — 2027-01-01
 
 This candidate builds on rc.7 and uses the same release key. Back up your files before testing. If you already use rc.7, follow the bundle upgrade steps in the install guide.

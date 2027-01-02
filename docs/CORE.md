@@ -43,7 +43,7 @@ Extract the Core archive in an empty folder. Open the resulting `prime-…` fold
 | --- | --- |
 | Applications | pacman on Arch, CachyOS and other Arch derivatives; apt-get on Debian, Ubuntu and their derivatives; dnf on Fedora (RHEL-compatible systems often need EPEL or a Flatpak); zypper on openSUSE Leap and Tumbleweed. Core reads `ID` and `ID_LIKE` from os-release; package names come from the distribution's own entry, then each `ID_LIKE` in order, then the family, so Linux Mint and Pop!_OS get Ubuntu's names. |
 | Apps without a native package | The Flatpak from Flathub, installed for your account. Install Flatpak first with `prime-core install flatpak` |
-| Image-based systems | Fedora Silverblue, Kinoite and openSUSE MicroOS get Flatpaks. Core does not change the system image |
+| Image-based systems | Core plans per-user Flatpaks on recognised images, including Fedora Silverblue and Kinoite, openSUSE MicroOS, SteamOS, Bazzite, Bluefin and systems with ABRoot configuration. Check the detected route on derivatives. Use `plan --flatpak` if the base must stay untouched. |
 | Other distributions | Desktop actions work. Package requests explain what to do |
 | Files | Open a folder (your home folder by default) with xdg-open, gio or the desktop's file manager |
 | Terminal | xdg-terminal-exec, then the desktop's terminal (kitty on Hyprland, Ptyxis or Console on GNOME, Konsole on KDE, the Xfce terminal), then other installed emulators |

@@ -262,15 +262,35 @@ class Planning(Base):
         self.assertFalse(any(c.startswith(("zypper", "sudo")) for c in self.calls()))
 
     def test_image_derivatives_do_not_use_host_packages(self):
-        self.tools("pacman", "dnf", "sudo", "flatpak")
+        self.tools("pacman", "dnf", "apt-get", "sudo", "flatpak")
         for distro, base in (("steamos", "arch"), ("bazzite", "fedora"), ("bluefin", "fedora"),
-                             ("aurora", "fedora"), ("blendos", "arch")):
+                             ("aurora", "fedora"), ("blendos", "arch"), ("secureblue", "fedora"),
+                             ("vanilla", "debian"), ("child", '"arch steamos"')):
             (self.root / "etc/os-release").write_text(f"ID={distro}\nID_LIKE={base}\n")
             info = json.loads(self.cli("check", "--json")[0])
             self.assertFalse(info["desktop_base"])
             self.assertEqual(info["native_apps"], [])
             self.assertIn("flatpak install --user", self.cli("plan", "blender")[0])
             self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
+        self.assertFalse(self.calls())
+
+    def test_image_markers_take_priority_over_native_managers(self):
+        self.tools("dnf", "apt-get", "sudo", "flatpak")
+        release = self.root / "etc/os-release"
+        for text in ("ID=fedora\nVARIANT_ID=example-atomic", 'ID=child\nID_LIKE="fedora ostree"'):
+            release.write_text(text + "\n")
+            self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
+        (self.root / "run").mkdir()
+        (self.root / "run/ostree-booted").touch()
+        release.write_text("ID=bluefin\nID_LIKE=fedora\n")
+        _, err = self.cli("plan", "git", code=prime_distro.IMMUTABLE)
+        self.assertNotIn("rpm-ostree install", err)
+        (self.root / "run/ostree-booted").unlink()
+        (self.root / "etc/abroot").mkdir()
+        self.release("debian")
+        self.assertEqual(json.loads(self.cli("check", "--json")[0])["native_apps"], [])
+        self.assertIn("flatpak install --user", self.cli("plan", "blender")[0])
+        self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
         self.assertFalse(self.calls())
 
     def test_explicit_flatpak_plan(self):

@@ -7,7 +7,7 @@ A request goes through three steps:
   run_install(release, …)  checks privileges and repositories, then runs the Steps
 
 Each adapter only builds argument lists for the distribution's own tool. Nothing
-runs in the background and nothing is cached.
+runs in the background. The catalogue is read once per process.
 
 Test hooks: PRIME_OS_ROOT=/dir reads /dir/etc/os-release, /dir/run/ostree-booted,
 /dir/var/lib/... instead of the real files. Without it, platform.freedesktop_os_release()
@@ -102,6 +102,7 @@ RHEL = {"rhel", "centos", "rocky", "almalinux"}
 OSTREE_VARIANTS = {"silverblue", "kinoite", "sericea", "onyx", "cosmic-atomic", "sway-atomic",
                    "budgie-atomic", "lxqt-atomic", "xfce-atomic", "coreos", "iot"}
 TRANSACTIONAL_IDS = {"opensuse-microos", "opensuse-aeon", "opensuse-kalpa", "sl-micro"}
+IMAGE_IDS = {"steamos", "bazzite", "bluefin", "aurora", "secureblue", "blendos", "vanilla", "vanillaos"}
 
 
 def detect(data=None, *, probe=True):
@@ -114,13 +115,16 @@ def detect(data=None, *, probe=True):
             rel.family = FAMILY_OF[token]
             break
     rel.rhel_like = rel.family == "fedora" and rel.id != "fedora" and bool(RHEL & {rel.id, *rel.like})
-    if rel.variant in OSTREE_VARIANTS or (probe and (_root() / "run/ostree-booted").exists()):
-        rel.immutable = "rpm-ostree"
+    # An inherited package family does not imply a writable host. Keep image
+    # derivatives on their own software tools even when they also boot OSTree.
+    if IMAGE_IDS.intersection([rel.id, *rel.like]) or (probe and (_root() / "etc/abroot").is_dir()):
+        rel.immutable = "image"
     elif rel.id in TRANSACTIONAL_IDS or "microos" in rel.like:
         rel.immutable = "transactional-update"
-    elif rel.id in {"steamos", "bazzite", "bluefin", "aurora", "secureblue", "blendos"}:
-        # Never infer writable pacman/dnf from ID_LIKE on these image-based hosts.
-        rel.immutable = "image"
+    elif (rel.variant in OSTREE_VARIANTS or "ostree" in rel.like
+          or (rel.family == "fedora" and (rel.variant == "atomic" or rel.variant.endswith("-atomic")))
+          or (probe and (_root() / "run/ostree-booted").exists())):
+        rel.immutable = "rpm-ostree"
     return rel
 
 

@@ -90,9 +90,9 @@ def show_check(info):
     for note in info["notes"]:
         print(note)
     if info["native_apps"]:
-        print(f"Native catalogue · {len(info['native_apps'])} entries for {info['manager']}")
+        print(f"System packages · {len(info['native_apps'])} apps listed for {info['manager']}")
     available = "found" if info["flatpak"] else "missing"
-    print(f"Flatpak · {available} · {len(info['flatpak_apps'])} catalogue entries")
+    print(f"Flathub · {len(info['flatpak_apps'])} apps listed · local installer {available}")
     print("Repository availability and graphical launches have not been checked.")
     if info["desktop_base"]:
         print("This distribution is a Prime Desktop target. Check its separate install requirements.")

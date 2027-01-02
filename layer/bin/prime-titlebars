@@ -103,7 +103,7 @@ stamp_healthy() {
 if [ "${1:-}" = --ask ] && [ -z "${PRIME_TITLEBARS_PTY:-}" ]; then
     loaded && { rm -f "$HYPRPM_NEED"; echo "@ok The window title bars are already on."; exit 0; }
     echo "@step Building the window title bars for this version of the desktop"
-    echo "@note This takes about a minute and needs the internet. Prime asks for your password once."
+    echo "@note This can take a couple of minutes and needs the internet. Prime asks for your password once."
     export PRIME_TITLEBARS_PTY=1 SUDO_ASKPASS="$BIN/prime-askpass"
     export PRIME_ASKPASS_REASON="Prime builds the window title bars for this version of the desktop. Enter your password once to continue."
     SHELL=/bin/bash script -qefc "$(printf '%q --ask' "$BIN/prime-titlebars")" /dev/null </dev/null >>"$LOG" 2>&1

@@ -141,7 +141,10 @@ PY
 reload_live() {
   live || return 0
   local alpha=66; [ "$MODE" = high-contrast ] && alpha=ff     # as prime_tokens writes it
-  "$BIN/prime-hypr" keyword general:col.active_border "rgba(${ACTIVE_ACCENT}${alpha})" >/dev/null 2>&1
+  local option
+  for option in general:col.active_border group:col.border_active group:groupbar:col.active; do
+    "$BIN/prime-hypr" keyword "$option" "rgba(${ACTIVE_ACCENT}${alpha})" >/dev/null 2>&1
+  done
   swaync-client -rs >/dev/null 2>&1
   pkill -USR1 -x kitty 2>/dev/null
   if ! "$BIN/prime-bar" reload >/dev/null 2>&1; then

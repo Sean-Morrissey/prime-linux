@@ -71,6 +71,8 @@ ck "every line is understood (no errors)"           "grep -qx 'errors=0' $O"
 ck "sections become dotted options"                 "grep -qF 'config({general.gaps_in=4})' $O"
 ck "nested sections close properly"                 "grep -qF 'config({decoration.blur.size=8})' $O && grep -qF 'config({dwindle.preserve_split=true})' $O"
 ck "\$variables are filled in (theme accent)"       "grep -qF 'general.col.active_border=\"rgba(d4d4d866)\"' $O"
+ck "group outlines use the theme"       "grep -qF 'group.col.border_active=\"rgba(d4d4d866)\"' $O"
+ck "selected tabs use the theme"       "grep -qF 'group.groupbar.col.active=\"rgba(d4d4d866)\"' $O"
 ck "hyphenated keys are renamed (tap-to-click)"     "grep -qF 'input.touchpad.tap_to_click=true' $O"
 ck "bindd → bind with description"                  "grep -qF 'bind(\"SUPER + Q\",{args={},dsp=\"window.close\"},{description=\"Close window\"})' $O"
 ck "Super+Space routes once to the deployed Spotlight" \

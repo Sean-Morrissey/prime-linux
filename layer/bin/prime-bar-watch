@@ -17,6 +17,7 @@ Sources (repeat --on for several):
 
 --every N         also run every N seconds regardless (a safety net)
 --every-shown N   run every N seconds while the item is showing something (a timer)
+--media PART      share one prime-media snapshot across prev, transport, next and title
 
 A source that can't start (tool missing, no Hyprland) falls back to running every
 2 seconds, so the item stays correct, just less cheaply. Stops when the bar does.
@@ -190,10 +191,18 @@ class Source:
 def main(argv: list[str]) -> int:
     specs: list[str] = []
     every = every_shown = 0.0
+    media = None
     i = 0
     while i < len(argv) and argv[i] != "--":
         a = argv[i]
-        if a in ("--on", "--every", "--every-shown") and i + 1 < len(argv):
+        if a == "--media" and i + 1 < len(argv):
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "../lib"))
+            from prime_media_stream import MediaStream, PARTS
+            if argv[i + 1] not in PARTS:
+                return 2
+            media = MediaStream(argv[i + 1])
+            i += 2
+        elif a in ("--on", "--every", "--every-shown") and i + 1 < len(argv):
             v = argv[i + 1]
             if a == "--on":
                 specs.append(v)
@@ -223,6 +232,8 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)          # the bar went away: stop quietly
 
     sel = selectors.DefaultSelector()
+    if media:
+        media.join(sel)
     sources = [Source(s) for s in specs]
     streams = [s for s in sources if s.kind != "file"]
     files = [s for s in sources if s.kind == "file"]
@@ -260,6 +271,9 @@ def main(argv: list[str]) -> int:
         last_run = time.monotonic()     # a slow command must not schedule itself immediately
         if failed:                      # e.g. hyprctl not answering yet at login: try again soon
             pending, due = True, time.monotonic() + FAIL_RETRY
+        if media:
+            shown = media.publish(sel, out.strip())
+            return
         line = out.strip().splitlines()[-1] if out.strip() else ""
         if line != last_out:
             sys.stdout.write(line + "\n"); sys.stdout.flush()
@@ -293,6 +307,9 @@ def main(argv: list[str]) -> int:
             timeout = min(min(waits), 86400) if waits else None
             check_files = len(watched) < len(files)
             for key, _ in sel.select(timeout):
+                if media and key.data is media:
+                    media.ready(sel, key.fileobj)
+                    continue
                 s: Source = key.data
                 if s.kind == "file":
                     check, alive = s.file_events(key.fd)
@@ -323,6 +340,8 @@ def main(argv: list[str]) -> int:
                                 (every_shown and shown and now - last_run >= every_shown)):
                 pending, due = True, now
     finally:
+        if media:
+            media.close()
         for fd in watched:
             os.close(fd)
         sel.close()

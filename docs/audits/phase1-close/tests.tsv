@@ -64,7 +64,7 @@ phase2-gate	tests/check-no-rewind.sh	10
 phase2-gate	tests/check-settings-app.sh	36
 phase2-gate	tests/check-static.sh	40
 phase2-gate	tests/check-syntax.sh	262 files checked
-phase2-gate	tests/check-titlebars.sh	30
+phase2-gate	tests/check-titlebars.sh	29
 phase2-gate	tests/check-update-aur-panel.sh	7
 phase2-gate	tests/check-update-private.sh	4
 phase2-gate	tests/check-update-rewritten.sh	4
@@ -98,7 +98,7 @@ phase2-gate	tests/check-settings-devices.sh	14
 rc7-supplement	tests/check-ssh.sh	23
 rc7-supplement	tests/check-system-files.sh	4
 rc7-supplement	tests/check-login-theme.py	8
-rc9-supplement	tests/check-keyboard-layout.sh	22
+rc9-supplement	tests/check-keyboard-layout.sh	21
 rc9-supplement	tests/lockout-in-container.sh	12
 release-gate	tests/check-portable.sh	ALL PASSED
 release-gate	tests/install-in-container.sh	exit 0

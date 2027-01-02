@@ -71,7 +71,8 @@ class Desktop(unittest.TestCase):
                 self.assertGreaterEqual(tokens.contrast_ratio(t["accent"], t["palette"]["surface_1"]),
                                         t["palette"]["accent_min_contrast"])
                 self.assertGreaterEqual(tokens.contrast_ratio(t["accent"], t["on_accent"]), 4.5)
-                self.assertEqual(t["palette"]["focus"], "#" + t["outline"])
+                if mode != "high-contrast":
+                    self.assertEqual(t["palette"]["focus"], "#" + t["outline"])
                 self.assertIn("rgba(" + t["outline"] + "ff)", tokens._render_hyprland_conf(t))
 
     def test_focus_outline(self):
@@ -81,7 +82,10 @@ class Desktop(unittest.TestCase):
             self.assertGreaterEqual(tokens.contrast_ratio(edge, bg), 2)
         edge = tokens.outline_color("5e5c64", "0c0c10", "3c3c43")
         self.assertGreaterEqual(tokens.contrast_ratio(edge, "3c3c43"), 3)
-        self.assertGreaterEqual(max(tokens._hex_to_rgb(edge)), 230)
+        self.assertEqual(edge, "ffffff")
+        for gray in ("888888", "7b7882", "000000", "fafafa"):
+            self.assertEqual(tokens.outline_color(gray, "0c0c10", "3c3c43"), "ffffff")
+            self.assertEqual(tokens.outline_color(gray, "ffffff", "ededed"), "202124")
         edge = tokens.outline_color("6f1790", "000000", "ff99ee", True)
         self.assertGreaterEqual(tokens.contrast_ratio(edge, "000000"), 7)
 

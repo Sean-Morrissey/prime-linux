@@ -317,9 +317,13 @@ def wallpaper_accent(wall: Path, cache: Path, *, store: bool = False) -> str | N
 def outline_color(accent, surface, wallpaper=None, high_contrast=False):
     """Prefer a vivid nearby hue with a visible edge on both sides of a window."""
     hue, _, sat = colorsys.rgb_to_hls(*(x / 255 for x in _hex_to_rgb(accent)))
-    if sat < .025:
-        hue = 215 / 360  # a neutral accent has no meaningful hue
     backdrop = wallpaper or surface
+    channels = _hex_to_rgb(accent)
+    if sat < .15 or max(channels) - min(channels) <= 24:
+        # Near-gray RGB has an unstable hue. Stay neutral, including with a
+        # colourful wallpaper. Bright backdrops need a dark outside edge.
+        against = surface if high_contrast else backdrop
+        return "ffffff" if contrast_ratio("ffffff", against) >= 3 else "202124"
     target = .74 if _rel_lum(backdrop) < .22 else .50
     best = None
     for turn in (0, -12, 12, -24, 24):
@@ -423,7 +427,8 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None,
     )
 
     outline = outline_color(raw_accent, palette["surface_1"], background, mode == "high-contrast")
-    palette["focus"] = "#" + outline
+    if mode != "high-contrast":
+        palette["focus"] = "#" + outline
     r, g, b = _hex_to_rgb(accent)
     bar_bg = hex_to_rgba_css(palette["surface_1"], float(palette["glass_bar_alpha"]))
     dock_bg = hex_to_rgba_css(palette["surface_2"], float(palette["glass_dock_alpha"]))

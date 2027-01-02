@@ -8,7 +8,7 @@
 CONF="$HOME/.config/hypr/hyprland.conf"
 KB="$HOME/.config/hypr/keyboard.conf"
 if [ ! -f "$KB" ]; then
-    layout="$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p' | tr -d ' ')"
+    layout="$("${PRIME_LAYER:?}/bin/prime-keyboard" detect)"
     mkdir -p "$(dirname "$KB")"
     printf '# Keyboard layouts — written by Settings → Keyboard layout (prime-keyboard).\n# Switch between them with Super+Ctrl+Space. You can edit this file too.\ninput {\n    kb_layout = %s\n}\n' "${layout:-us}" > "$KB"
 fi

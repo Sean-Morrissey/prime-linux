@@ -144,7 +144,7 @@ service and leaves no process behind.
 | --- | --- |
 | The bar (Waybar), dock, notifications (SwayNC), volume and brightness pop-ups, clipboard history, low-battery warning | For the whole session; they mostly update when something changes rather than by polling |
 | Check and fix (`prime-doctor --login`, `prime-checkup.timer`) | At login, then once a day |
-| Title-bar plugin check (`prime-hyprpm-watch.timer`) | Every 10 minutes; does nothing unless Hyprland's version changed |
+| Title-bar plugin check (`prime-hyprpm-watch.timer`) | Every 10 minutes; does nothing unless Hyprland's version changed or the title bars aren't loaded. Never asks for a password |
 | Text-size sync (`prime-text-sync.path`) | Only when the text size setting file changes |
 | Timetable reminders, automatic backups, night light, quiet hours | Only once you use the feature; their timers are off otherwise |
 

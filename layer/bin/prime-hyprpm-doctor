@@ -20,6 +20,9 @@
 # one `hyprctl version` (~0.02 s) unless the compositor actually changed, so the
 # timer never re-loads the plugin (which would flash every title bar) for nothing.
 # prime-titlebars still does the first-login setup; this keeps it working after.
+#
+# A rebuild needs administrator rights. Where sudo needs a password, nothing here asks
+# for it or tries: the health check offers the rebuild instead (prime-fix title-bars).
 set -u
 
 BIN="$(dirname "$(readlink -f "$0")")"
@@ -30,6 +33,8 @@ TRY_STAMP="$STATE_DIR/hyprpm-last-try"
 LOCK="${XDG_RUNTIME_DIR:-$HOME/.cache}/prime-hyprpm.lock"
 LOG="$STATE_DIR/hyprpm.log"
 mkdir -p "$STATE_DIR"
+# shellcheck source=../lib/hyprpm.sh
+. "$BIN/../lib/hyprpm.sh"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 
@@ -39,7 +44,7 @@ plain()  { sed 's/\x1b\[[0-9;]*m//g'; }
 commit() { hyprctl version 2>/dev/null | grep -oE 'commit [0-9a-f]+' | awk '{print $2}' | head -1; }
 abi()    {
     local a
-    a="$(hyprctl version 2>/dev/null | sed -n 's/^Version ABI string: *//p' | head -1)"
+    a="$(hyprpm_abi)"
     [ -n "$a" ] && printf '%s\n' "$a" || commit
 }
 bars_loaded() { hyprctl plugin list 2>/dev/null | grep -qi hyprbars; }
@@ -49,7 +54,7 @@ for arg in "$@"; do
     case "$arg" in
         --check) CHECK_ONLY=1 ;;
         --if-version-changed) GATE=1 ;;
-        -h|--help) sed -n '3,22p' "$0"; exit 0 ;;
+        -h|--help) sed -n '3,25p' "$0"; exit 0 ;;
     esac
 done
 
@@ -76,6 +81,10 @@ if [ "$GATE" = 1 ]; then
         && bars_loaded; then
         exit 0
     fi
+    # already left for the person to start with their password: nothing to do until then
+    if [ -e "$HYPRPM_NEED" ] && [ "$(cat "$HYPRPM_NEED")" = "$(hyprpm_abi)" ] && ! bars_loaded; then
+        exit 0
+    fi
     # if a rebuild for this exact ABI just failed, wait 30 min before retrying
     if [ -r "$TRY_STAMP" ]; then
         read -r last_try last_abi <"$TRY_STAMP" || true
@@ -96,11 +105,18 @@ if [ "$CHECK_ONLY" = 0 ]; then
     fi
 fi
 
-out="$(hyprpm reload 2>&1)"
+if hyprpm_built; then out="$(hyprpm_quiet reload 2>&1)"; else out="nothing built for this Hyprland yet"; fi
 log "reload: $(printf '%s' "$out" | plain | tr '\n' ' ' | cut -c1-200)"
 
 if printf '%s' "$out" | grep -qi "headers are not up-to-date" || ! bars_loaded; then
     if [ "$CHECK_ONLY" = 1 ]; then echo "needs rebuild"; exit 10; fi
+    if ! hyprpm_can_build; then
+        log "title bars need building, and that needs the password: left for the person to start"
+        hyprpm_need_password
+        [ "$GATE" = 1 ] && exit 0
+        echo "needs your password: run prime-fix title-bars"
+        exit 3
+    fi
     CUR_ABI="$(abi)"
     printf '%s %s\n' "$(date +%s)" "$CUR_ABI" >"$TRY_STAMP"
     log "hyprbars not loaded — delegating rebuild to prime-titlebars --rebuild"
@@ -119,7 +135,7 @@ CUR_ABI="$(abi)"
 if [ -n "$CUR" ] && [ "$CHECK_ONLY" = 0 ] && bars_loaded; then
     printf '%s\n' "$CUR" >"$STAMP"
     [ -n "$CUR_ABI" ] && printf '%s\n' "$CUR_ABI" >"$ABI_STAMP"
-    rm -f "$TRY_STAMP"
+    rm -f "$TRY_STAMP" "$HYPRPM_NEED"
     log "stamped hyprland commit $CUR ($CUR_ABI)"
 fi
 echo ok

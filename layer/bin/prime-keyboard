@@ -6,19 +6,46 @@
 #   prime-keyboard next       switch to the next layout (Super+Ctrl+Space)
 #   prime-keyboard status     JSON for the bar (shows only with 2+ layouts)
 #   prime-keyboard current    the layouts in use, e.g. "us,de"
+#   prime-keyboard detect     the layout this computer was set up with (installer)
 #
 # Your choice is saved in ~/.config/hypr/keyboard.conf (yours; Prime never
 # overwrites it) and applied straight away.
 set -u
 BIN="$(dirname "$(readlink -f "$0")")"
 CONF="$HOME/.config/hypr/keyboard.conf"
-LST=/usr/share/X11/xkb/rules/base.lst
+LST="${PRIME_XKB_LST:-/usr/share/X11/xkb/rules/base.lst}"
 note() { notify-send -a Prime -t 3000 -h string:x-canonical-private-synchronous:prime-keyboard "$1" "${2:-}" >/dev/null 2>&1 || true; }
 
 current() {
     local l=""
     [ -f "$CONF" ] && l="$(sed -nE 's/^\s*kb_layout\s*=\s*([^#]*).*/\1/p' "$CONF" | tail -1 | tr -d ' ')"
-    printf '%s\n' "${l:-us}"
+    can_be_layout "$l" || l=us          # "(unset)", "n/a": what localectl says for none
+    printf '%s\n' "$l"
+}
+can_be_layout() { [[ "$1" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; }
+# known "us,de" — every one of them is a keyboard layout this computer has
+known() {
+    local c; local -a all
+    can_be_layout "$1" || return 1
+    [ -r "$LST" ] || return 0
+    IFS=, read -r -a all <<<"$1"
+    for c in "${all[@]}"; do
+        awk -v c="$c" '/^! layout/{f=1;next} /^!/{f=0} f && $1==c {ok=1; exit} END {exit !ok}' "$LST" || return 1
+    done
+}
+# The desktop layout the system was set up with. Plain Arch sets none (localectl prints
+# "(unset)"): then the text console's keymap, when it stands for a layout, else us.
+detect() {
+    local l km map="${PRIME_KBD_MAP:-/usr/share/systemd/kbd-model-map}"
+    l="$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p' | tr -d ' ')"
+    known "$l" && { printf '%s\n' "$l"; return; }
+    km="$(sed -n 's/^[[:space:]]*KEYMAP=//p' "${PRIME_VCONSOLE:-/etc/vconsole.conf}" 2>/dev/null | tail -1 | tr -d "\"' \t")"
+    if [ -n "$km" ]; then
+        l="$(awk -v k="$km" '$1==k {print $2; exit}' "$map" 2>/dev/null)"
+        [ -n "$l" ] && known "$l" && { printf '%s\n' "$l"; return; }
+        [ -r "$LST" ] && known "$km" && { printf '%s\n' "$km"; return; }
+    fi
+    echo us
 }
 
 write_conf() {   # write_conf "us,de"
@@ -47,6 +74,7 @@ describe() { awk -v c="$1" '/^! layout/{f=1;next} /^!/{f=0} f && $1==c {$1=""; s
 
 case "${1:-}" in
     current) current ;;
+    detect) detect ;;
     next)
         hyprctl switchxkblayout all next >/dev/null 2>&1 || true
         km="$(hyprctl -j devices 2>/dev/null | jq -r '[.keyboards[] | select(.main)][0].active_keymap // empty' 2>/dev/null || true)"
@@ -83,5 +111,5 @@ case "${1:-}" in
             *)    new="$cur,$code"; write_conf "$new"
                   note "Added $(describe "$code")" "Switch layouts with Super+Ctrl+Space" ;;
         esac ;;
-    *) sed -n '2,11p' "$0"; exit 2 ;;
+    *) sed -n '2,13p' "$0"; exit 2 ;;
 esac

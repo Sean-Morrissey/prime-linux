@@ -434,9 +434,9 @@ else
     # the terminal greeting (fastfetch): P.R.I.M.E — only when there's no config of yours
     create "$HOME/.config/fastfetch/config.jsonc" "$(cat "$SRC/layer/seed/fastfetch/config.jsonc")"
     # the keyboard layout chosen when CachyOS was installed, so typing works from the first login
-    layout="$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p' | tr -d ' ' || true)"
-    create "$HOME/.config/hypr/keyboard.conf" "$(printf '# Keyboard layouts — written by Settings → Keyboard layout (prime-keyboard).\n# Switch between them with Super+Ctrl+Space. You can edit this file too.\ninput {\n    kb_layout = %s\n}\n' "${layout:-us}")"
-    info "Keyboard: ${layout:-us}"
+    layout="$("$SRC/layer/bin/prime-keyboard" detect)" || layout=us
+    create "$HOME/.config/hypr/keyboard.conf" "$(printf '# Keyboard layouts — written by Settings → Keyboard layout (prime-keyboard).\n# Switch between them with Super+Ctrl+Space. You can edit this file too.\ninput {\n    kb_layout = %s\n}' "$layout")"$'\n'
+    info "Keyboard: $layout"
 
     # hardware.conf: what this machine's GPU needs for video decode
     gpu="$(lspci -nn 2>/dev/null | grep -iE 'vga|3d|display' || true)"
@@ -657,7 +657,7 @@ elif [ $online = 0 ]; then warn "Skipped (no internet) — done at your first lo
 else
     mkdir -p "$HOME/.cache"
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-        "$LAYER/bin/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "Title bars ready" || warn "Title bars: not yet — retried at the next login"
+        "$LAYER/bin/prime-titlebars" --rebuild >/dev/null 2>&1 && ok "Title bars ready" || warn "Title bars: not yet — Prime sets them up at your next login"
     else
         info "Title bars will be prepared at your first Prime login."
     fi

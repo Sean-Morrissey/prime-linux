@@ -8,6 +8,12 @@
 #                              including after a Hyprland update, when the old build
 #                              no longer loads (no "Needs you" in the health check)
 #   prime-titlebars --rebuild  build again (after a Hyprland update)
+#   prime-titlebars --ask      the same, started by the person: asks for the password
+#                              once, in Prime's box (prime-fix title-bars; offered when
+#                              Welcome closes and by the health check)
+#
+# Building needs administrator rights. Without --ask they are never asked for: where
+# sudo needs a password this stops with exit 3 and leaves a note for the health check.
 #
 # hyprpm can only add plugins from inside a running Hyprland session, so the
 # installer — usually run from another desktop — leaves this to the first login.
@@ -24,19 +30,20 @@ note() { [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/prime/welcome-done" ] || return
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || { echo "run this inside Hyprland" >&2; exit 1; }
 command -v hyprpm >/dev/null || { notify-send -a Prime "Title bars unavailable" "Open Check and fix to restore the plugin manager." >/dev/null 2>&1; exit 1; }
 
-enabled() { hyprpm list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -A3 -i 'hyprbars' | grep -qi 'enabled: *\(true\|yes\)'; }
+# shellcheck source=../lib/hyprpm.sh
+. "$BIN/../lib/hyprpm.sh"
+enabled() { hyprpm_built && hyprpm_quiet list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -A3 -i 'hyprbars' | grep -qi 'enabled: *\(true\|yes\)'; }
 loaded()  { hyprctl plugin list 2>/dev/null | grep -qi hyprbars; }
 hv()      { hyprctl version 2>/dev/null | sed -n 's/^Hyprland \([0-9][0-9.]*\).*/\1/p' | head -1; }
 hcommit() { hyprctl version 2>/dev/null | grep -oE 'commit [0-9a-f]+' | awk '{print $2}' | head -1; }
 habi()    {
     local a
-    a="$(hyprctl version 2>/dev/null | sed -n 's/^Version ABI string: *//p' | head -1)"
+    a="$(hyprpm_abi)"
     [ -n "$a" ] && printf '%s\n' "$a" || hcommit
 }
 state_rev() {
-    local u="${USER:-$(id -un)}"
     sed -n "s/^rev[[:space:]]*=[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" \
-        "/var/cache/hyprpm/$u/hyprland-plugins/state.toml" 2>/dev/null | head -1
+        "$HYPRPM_CACHE/hyprland-plugins/state.toml" 2>/dev/null | head -1
 }
 matching_plugin_tag() {
     local ver major_minor tags tag
@@ -85,10 +92,32 @@ stamp_healthy() {
     c="$(hcommit)"; a="$(habi)"
     [ -n "$c" ] && printf '%s\n' "$c" >"$STATE_DIR/hyprland-commit"
     [ -n "$a" ] && printf '%s\n' "$a" >"$STATE_DIR/hyprland-abi"
-    rm -f "$STATE_DIR/hyprpm-last-try"
+    rm -f "$STATE_DIR/hyprpm-last-try" "$HYPRPM_NEED"
     workspace_drop "$a" >>"$LOG" 2>&1 ||
         note "Title-bar dragging unavailable" "Use Super+Shift and a workspace number to move a window."
 }
+
+# --ask, as the person sees it. hyprpm runs sudo several times from separate processes,
+# and sudo remembers a password per terminal (or per process when there is none). So the
+# build runs on a private terminal of its own, where one password covers all of it.
+if [ "${1:-}" = --ask ] && [ -z "${PRIME_TITLEBARS_PTY:-}" ]; then
+    loaded && { rm -f "$HYPRPM_NEED"; echo "@ok The window title bars are already on."; exit 0; }
+    echo "@step Building the window title bars for this version of the desktop"
+    echo "@note This takes about a minute and needs the internet. Prime asks for your password once."
+    export PRIME_TITLEBARS_PTY=1 SUDO_ASKPASS="$BIN/prime-askpass"
+    export PRIME_ASKPASS_REASON="Prime builds the window title bars for this version of the desktop. Enter your password once to continue."
+    SHELL=/bin/bash script -qefc "$(printf '%q --ask' "$BIN/prime-titlebars")" /dev/null </dev/null >>"$LOG" 2>&1
+    rc=$?
+    case $rc in
+        0) echo "@ok The window title bars are on." ;;
+        3) hyprpm_need_password
+           echo "@bad The title bars weren't built, because the password wasn't accepted or you cancelled."
+           echo "@summary Nothing was changed. Check and fix the desktop has the button when you want them." ;;
+        *) echo "@bad The title bars couldn't be built. Check the internet connection, and restart first if the computer was just updated. Then try again from Check and fix the desktop."
+           echo "@note What happened is in $LOG" ;;
+    esac
+    exit $rc
+fi
 
 if [ -z "${PRIME_HYPRPM_LOCKED:-}" ]; then
     mkdir -p "$(dirname "$LOCK")"
@@ -98,9 +127,21 @@ fi
 
 again=0
 if [ "${1:-}" != --rebuild ] && enabled; then
-    hyprpm reload >/dev/null 2>&1
+    hyprpm_quiet reload >/dev/null 2>&1
     for _ in 1 2 3; do loaded && { stamp_healthy; exit 0; }; sleep 1; done
-    again=1      # built for the Hyprland before an update: build again, quietly
+    again=1
+fi
+[ -d "$HYPRPM_CACHE/hyprland-plugins" ] && again=1      # built for the Hyprland before an update
+if [ "${1:-}" = --ask ]; then
+    note() { :; }      # the window says it
+    hyprpm_can_build || sudo -A -v || exit 3
+    # a slow computer can take longer than sudo remembers; ends with this script
+    ( while kill -0 $$ 2>/dev/null; do sudo -n -v || exit; sleep 50; done ) 9>&- </dev/null >/dev/null 2>&1 &
+    keep=$!; trap 'kill $keep 2>/dev/null; sudo -k' EXIT
+elif ! hyprpm_can_build; then
+    echo "$(date '+%F %T') title bars need building, and that needs the password: left for the person to start" >>"$LOG"
+    hyprpm_need_password
+    exit 3
 fi
 if [ $again = 1 ]; then
     note "Updating window title bars" "Hyprland was updated, so they're rebuilt for it — about a minute. Everything works meanwhile."
@@ -118,23 +159,23 @@ fi
         rev_mm="${cur_rev#v}"; rev_mm="${rev_mm%.*}"
         if [ "$cur_mm" != "$rev_mm" ]; then
             echo "Hyprland minor changed ($rev_mm -> $cur_mm) — unpinning hyprland-plugins"
-            yes | hyprpm remove hyprland-plugins || true
+            yes | hyprpm_quiet remove hyprland-plugins || true
         fi
     fi
 
-    yes | hyprpm update &&
-    { hyprpm list 2>/dev/null | grep -qi hyprbars || yes | hyprpm add "$REPO_URL"; } &&
-    hyprpm enable hyprbars && hyprpm reload
+    yes | hyprpm_quiet update &&
+    { hyprpm_quiet list 2>/dev/null | grep -qi hyprbars || yes | hyprpm_quiet add "$REPO_URL"; } &&
+    hyprpm_quiet enable hyprbars && hyprpm_quiet reload
 
     if ! loaded; then
         tag="$(matching_plugin_tag || true)"
         if [ -n "$tag" ] && [ "$tag" != "$(state_rev)" ]; then
             echo "upstream main failed to build — falling back to release tag $tag"
-            yes | hyprpm remove hyprland-plugins || true
+            yes | hyprpm_quiet remove hyprland-plugins || true
             # Refresh headers state on its own so hyprpm add accepts the new ABI
-            yes | hyprpm update &&
-            yes | hyprpm add "$REPO_URL" "$tag" &&
-            hyprpm enable hyprbars && hyprpm reload
+            yes | hyprpm_quiet update &&
+            yes | hyprpm_quiet add "$REPO_URL" "$tag" &&
+            hyprpm_quiet enable hyprbars && hyprpm_quiet reload
         fi
     fi
 } >>"$LOG" 2>&1 </dev/null
@@ -143,6 +184,6 @@ if loaded; then
     hyprctl reload >/dev/null 2>&1 || true
     stamp_healthy
 else
-    "$BIN/prime-notify" -T 8000 -t "Couldn't set up title bars" -b "Prime will try again at your next login. Open the log to see what failed." -a "xdg-open $(printf '%q' "$LOG")"
+    [ "${1:-}" = --ask ] || "$BIN/prime-notify" -T 8000 -t "Couldn't set up title bars" -b "Prime will try again at your next login. Open the log to see what failed." -a "xdg-open $(printf '%q' "$LOG")"
     exit 1
 fi

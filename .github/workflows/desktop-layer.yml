@@ -211,6 +211,8 @@ jobs:
         run: bash tests/check-prime-do.sh
       - name: Title bars rebuild themselves after a Hyprland update
         run: bash tests/check-titlebars.sh
+      - name: A new install starts with a real keyboard layout
+        run: bash tests/check-keyboard-layout.sh
       - name: Hyprland 0.57+ (Lua config) reads Prime's .conf files; prime-hypr speaks both
         run: bash tests/check-hypr-lua.sh
       - name: shellcheck (warning level) on every shell script

@@ -892,39 +892,38 @@ shell                   "{t['layer']}/bin/prime-terminal-shell"
 def _render_dock_css(t: dict[str, Any]) -> str:
     p = t["palette"]
     d = t["density_tokens"]
-    r, g, b = t["accent_rgb"]
-    ms = 0 if t["reduce_motion"] else t["motion"]["fast_ms"]
-    return f"""/* written by prime_tokens.py — the dock at the bottom of the screen */
+    ms = 0 if t["reduce_motion"] else min(100, t["motion"]["fast_ms"])
+    # GTK 3. Keep the transparent inset inside the dock surface so crossing
+    # from the edge to a button never leaves the window. Keep hit boxes stable.
+    return f"""/* written by prime_tokens.py — dock */
 @import url("file://{t['home']}/.config/prime/theme/tokens.css");
 window {{ background: transparent; }}
 #box {{
-    background-color: {t['surfaces']['dock_bg']};
-    border: 1px solid {p['hairline']};
-    border-radius: {d['radius_xl']}px;
-    padding: 8px;
-    box-shadow: {t['elevation']['shadow_card_css']};
-}}
-button, image {{ background: none; border-style: none; box-shadow: none; }}
-button {{
+    margin: 3px;
     padding: 4px;
-    margin: 0 4px;
+    background-color: @bg_dock;
+    border: 1px solid @hairline;
+    border-radius: {min(16, d['radius_xl'])}px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}}
+button, image {{ background: none; border: none; box-shadow: none; }}
+button {{
+    min-height: 0;
+    min-width: 0;
+    padding: 5px;
+    margin: 0 1px;
     border-radius: {d['radius_md']}px;
-    color: {p['ink_1']};
-    font-size: 0.9375rem;
-    transition: background-color {ms}ms cubic-bezier(.2, .8, .3, 1),
-                box-shadow {ms}ms cubic-bezier(.2, .8, .3, 1);
+    color: @fg;
+    transition: background-color {ms}ms ease-out, box-shadow {ms}ms ease-out;
 }}
-button:hover {{
-    background-color: {p['hover']};
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
-}}
-button:focus-visible, button:focus {{
-    box-shadow: inset 0 0 0 2px rgba({r}, {g}, {b}, 0.85);
-}}
+button:hover {{ background-color: @active_fill; }}
+button:active {{ background-color: @accent_soft; }}
 #active {{
-    border-bottom: 3px solid rgba({r}, {g}, {b}, 0.90);
-    border-radius: {d['radius_md']}px {d['radius_md']}px {d['radius_sm']}px {d['radius_sm']}px;
+    background-color: @highlight;
+    box-shadow: inset 0 -2px {p['focus']};
 }}
+#active:hover {{ background-color: @active_fill; }}
+button:focus {{ box-shadow: inset 0 0 0 2px {p['focus']}; }}
 """
 
 

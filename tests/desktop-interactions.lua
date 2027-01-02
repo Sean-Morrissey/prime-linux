@@ -34,6 +34,16 @@ cursor = {x=-1200,y=749}
 tick(2)
 expect("--show 88")
 layers = {bar,hotspot,dock}
+tick(1)
+layers = {bar,hotspot}
+tick(8)
+assert(#commands == 0, "an app click must not reopen a dismissed dock")
+cursor.y = 500
+tick(1)
+cursor.y = 749
+tick(1)
+expect("--show 88")
+layers = {bar,hotspot,dock}
 cursor = {x=-600,y=694}
 tick(10)
 cursor.y=300

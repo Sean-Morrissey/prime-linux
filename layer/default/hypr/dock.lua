@@ -1,7 +1,7 @@
 -- The GTK hotspot can miss an enter or leave, especially when the surface
 -- under the pointer changes. Reconcile the real surfaces, never toggle a
 -- guessed state. No IPC polling or child process on ordinary mouse movement.
-local outside, cooldown = 0, 0
+local outside, cooldown, last_edge = 0, 0, nil
 
 local function inside(p, box, pad)
   return p.x >= box.x - pad and p.x < box.x + box.w + pad
@@ -9,6 +9,14 @@ local function inside(p, box, pad)
 end
 
 local function at_edge(p, spot)
+  local m = spot.monitor
+  if m.width and m.height then
+    local width, height = m.width, m.height
+    if m.transform % 2 == 1 then width, height = height, width end
+    if p.x < m.x or p.x >= m.x + width/m.scale or p.y < m.y or p.y >= m.y + height/m.scale then
+      return false
+    end
+  end
   if spot.w > spot.h then
     return p.y >= spot.y + spot.h - 4 and p.y <= spot.y + spot.h
   elseif spot.x <= spot.monitor.x + 1 then
@@ -19,7 +27,7 @@ local function at_edge(p, spot)
 end
 
 local function signal_dock(pid, action)
-  cooldown = 5
+  cooldown = 4
   hl.exec_cmd(string.format('"$HOME/.local/share/prime-linux/layer/bin/prime-dock" --%s %d', action, pid))
 end
 
@@ -35,7 +43,7 @@ local function check()
   -- Always-visible mode has no hotspot. Leave other docks alone.
   if not spot or not spot.monitor or (dock and dock.pid ~= spot.pid) then
     if not spot and hl.on then prime.dock_timer:set_enabled(false) end
-    outside, cooldown = 0, 0
+    outside, cooldown, last_edge = 0, 0, nil
     return
   end
   local p = hl.get_cursor_pos()
@@ -44,29 +52,30 @@ local function check()
   -- With multiple outputs the native hotspots select the correct monitor.
   -- A show signal alone cannot move the surface between monitors.
   local edge = count == 1 and at_edge(p, spot)
+  local key = edge and (spot.pid .. "/" .. spot.x .. "/" .. spot.y) or nil
   if not dock then
     outside = 0
-    if edge and cooldown == 0 then signal_dock(spot.pid, "show") end
+    -- A click may dismiss the dock while still at the edge. Wait for
+    -- a fresh entry instead of immediately bringing it back over the app.
+    if key and key ~= last_edge then signal_dock(spot.pid, "show") end
   elseif edge or inside(p, dock, 5) then
     outside, cooldown = 0, 0
   else
     outside = outside + 1
     if outside >= 4 and cooldown == 0 then signal_dock(dock.pid, "hide") end
   end
+  last_edge = key
 end
 
 -- Start on the first layer, not at load: --verify-config loads this file with
 -- no compositor running, and a timer firing there segfaults Hyprland (rc 139)
 -- inside hl.get_layers(). Any layer opening in a real session starts it; a
--- config reload re-arms on the next layer/window event.
+-- config reload also re-arms it for layers that are already mapped.
 local function start()
   if prime.dock_timer then prime.dock_timer:set_enabled(true)
-  else prime.dock_timer = hl.timer(check, { timeout = 70, type = "repeat" }) end
+  else prime.dock_timer = hl.timer(check, { timeout = 45, type = "repeat" }) end
 end
 if hl.on then
   hl.on("layer.opened", start)
--- (no window.opened event in Hyprland 0.57; layer.opened is the trigger)
+  hl.on("config.reloaded", start)
 else start() end
-if hl.on then
-  hl.on("layer.opened", function() prime.dock_timer:set_enabled(true) end)
-end

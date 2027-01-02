@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -ISB
 # prime:summary=redraws a bar item only when something changes, instead of every second
 """Run a bar item's status command only when what it shows can have changed.
 

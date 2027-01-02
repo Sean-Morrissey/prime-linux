@@ -74,10 +74,15 @@ points to v2026.12.2, this check will stop before installation.
 ```sh
 git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
 cd ~/prime-linux
-export K="$(mktemp -d)"
-GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
 export V="$(git describe --tags --exact-match)"
-GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  gpg --batch --no-autostart --quiet --import layer/system/release/release-keys.asc
+  git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 "
+' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 If it prints no `VALIDSIG` line, the installer didn't start: don't install that

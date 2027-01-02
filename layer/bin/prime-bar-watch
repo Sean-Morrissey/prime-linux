@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -ISB
 # prime:summary=redraws a bar item only when something changes, instead of every second
 """Run a bar item's status command only when what it shows can have changed.
 
@@ -12,11 +12,12 @@ Sources (repeat --on for several):
   mpris                any media player starts, stops, pauses or changes track (playerctl)
   pulse                sound output, volume or mute changes (pactl subscribe)
   hypr:EV[,EV...]      a Hyprland event, e.g. hypr:activelayout,configreloaded
-  file:PATH            PATH appears, disappears or is rewritten (checked in-process
-                       every second, no programs started)
+  file:PATH            watch the parent directory for changes including atomic
+                       replacement. Poll once a second if a watch is unavailable.
 
 --every N         also run every N seconds regardless (a safety net)
 --every-shown N   run every N seconds while the item is showing something (a timer)
+--media PART      share one prime-media snapshot across prev, transport, next and title
 
 A source that can't start (tool missing, no Hyprland) falls back to running every
 2 seconds, so the item stays correct, just less cheaply. Stops when the bar does.
@@ -25,10 +26,12 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import selectors
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -37,6 +40,10 @@ DEBOUNCE = 0.15          # events come in bursts (a track change fires several)
 FALLBACK = 2.0           # how often to run when a source is unavailable
 RETRY = 5.0              # how soon to restart a source that stopped
 FAIL_RETRY = 2.0         # how soon to re-run a status command that failed or timed out
+EVENT = struct.Struct("iIII")  # struct inotify_event followed by the padded filename
+FILE_EVENTS = 0x002 | 0x004 | 0x008 | 0x040 | 0x080 | 0x100 | 0x200  # writes, moves, create/delete
+WATCH_LOST = 0x400 | 0x800 | 0x8000  # parent deleted, moved or watch removed
+OVERFLOW = 0x4000
 
 
 def _die_with_parent() -> None:
@@ -60,7 +67,44 @@ class Source:
         self.path = os.path.expanduser(os.path.expandvars(self.arg)) if self.kind == "file" else ""
         self.stamp = self._stat() if self.kind == "file" else None
 
-    # file: no stream, compared on each tick
+    def watch_file(self) -> int | None:
+        """Watch the directory so a rename over the file doesn't detach us."""
+        if os.path.islink(self.path):
+            return None  # the target may be in another directory
+        libc = ctypes.CDLL(None)
+        try:
+            init, add = libc.inotify_init1, libc.inotify_add_watch
+        except AttributeError:
+            return None
+        fd = init(os.O_CLOEXEC | os.O_NONBLOCK)
+        if fd < 0:
+            return None
+        parent = os.fsencode(os.path.dirname(self.path) or ".")
+        if add(fd, parent, FILE_EVENTS | (WATCH_LOST & ~0x8000)) < 0:
+            os.close(fd)
+            return None
+        return fd
+
+    def file_events(self, fd: int) -> tuple[bool, bool]:
+        """Return whether to check the stamp and whether the watch still works."""
+        try:
+            data = os.read(fd, 65536)
+        except BlockingIOError:
+            return False, True
+        except OSError:
+            return True, False
+        target = os.fsencode(os.path.basename(self.path))
+        offset, check = 0, False
+        while offset < len(data):
+            _, mask, _, size = EVENT.unpack_from(data, offset)
+            offset += EVENT.size
+            if mask & WATCH_LOST:
+                return True, False
+            if mask & OVERFLOW or data[offset:offset + size].rstrip(b"\0") == target:
+                check = True
+            offset += size
+        return check, bool(data) and not (check and os.path.islink(self.path))
+
     def _stat(self):
         try:
             st = os.stat(self.path)
@@ -129,6 +173,9 @@ class Source:
             return False, False
         self.buf += chunk
         *lines, self.buf = self.buf.split(b"\n")
+        if len(self.buf) > 65536:  # bound an unterminated event from a broken producer
+            self.buf = b""
+            return True, True
         hit = False
         for raw in lines:
             line = raw.decode("utf-8", "replace")
@@ -144,17 +191,33 @@ class Source:
 def main(argv: list[str]) -> int:
     specs: list[str] = []
     every = every_shown = 0.0
+    media = None
     i = 0
     while i < len(argv) and argv[i] != "--":
         a = argv[i]
-        if a in ("--on", "--every", "--every-shown") and i + 1 < len(argv):
+        if a == "--media" and i + 1 < len(argv):
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "../lib"))
+            from prime_media_stream import MediaStream, PARTS
+            if argv[i + 1] not in PARTS:
+                return 2
+            media = MediaStream(argv[i + 1])
+            i += 2
+        elif a in ("--on", "--every", "--every-shown") and i + 1 < len(argv):
             v = argv[i + 1]
             if a == "--on":
                 specs.append(v)
-            elif a == "--every":
-                every = float(v)
             else:
-                every_shown = float(v)
+                try:
+                    seconds = float(v)
+                    if not math.isfinite(seconds) or seconds < 0:
+                        raise ValueError
+                except ValueError:
+                    print(f"prime-bar-watch: invalid interval for {a}", file=sys.stderr)
+                    return 2
+                if a == "--every":
+                    every = seconds
+                else:
+                    every_shown = seconds
             i += 2
         elif a in ("-h", "--help"):
             print(__doc__.strip()); return 0
@@ -169,6 +232,15 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)          # the bar went away: stop quietly
 
     sel = selectors.DefaultSelector()
+    if media:
+        media.join(sel)
+        if media.listener is None:
+            # Sandboxed sessions may prohibit Unix sockets. Keep the independent
+            # controls, without paying for metadata on next and previous.
+            part = media.part
+            cmd = cmd[:-1] + (["button", part] if part in ("prev", "next")
+                              else ["transport" if part == "transport" else "status"])
+            media = None
     sources = [Source(s) for s in specs]
     streams = [s for s in sources if s.kind != "file"]
     files = [s for s in sources if s.kind == "file"]
@@ -183,6 +255,12 @@ def main(argv: list[str]) -> int:
 
     for s in streams:
         open_stream(s)
+    watched = {}
+    for s in files:
+        fd = s.watch_file()
+        if fd is not None:
+            sel.register(fd, selectors.EVENT_READ, s)
+            watched[fd] = s
 
     last_out: str | None = None
     shown = False
@@ -192,14 +270,17 @@ def main(argv: list[str]) -> int:
 
     def render() -> None:
         nonlocal last_out, shown, last_run, pending, due
-        last_run = time.monotonic()
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=10)
             out, failed = r.stdout, r.returncode != 0
         except (OSError, subprocess.SubprocessError):
             out, failed = "", True
+        last_run = time.monotonic()     # a slow command must not schedule itself immediately
         if failed:                      # e.g. hyprctl not answering yet at login: try again soon
             pending, due = True, time.monotonic() + FAIL_RETRY
+        if media:
+            shown = media.publish(sel, out.strip())
+            return
         line = out.strip().splitlines()[-1] if out.strip() else ""
         if line != last_out:
             sys.stdout.write(line + "\n"); sys.stdout.flush()
@@ -217,18 +298,34 @@ def main(argv: list[str]) -> int:
                 render()
                 now = time.monotonic()
             # when must we wake up next?
-            waits = [1.0] if files else []
+            waits = [1.0] if len(watched) < len(files) else []
             if pending:
+                # While retrying or coalescing events, an expired periodic deadline
+                # must not turn select into a tight loop.
                 waits.append(max(0.0, due - now))
-            if every:
-                waits.append(max(0.0, last_run + every - now))
-            if every_shown and shown:
-                waits.append(max(0.0, last_run + every_shown - now))
+            else:
+                if every:
+                    waits.append(max(0.0, last_run + every - now))
+                if every_shown and shown:
+                    waits.append(max(0.0, last_run + every_shown - now))
             if any(s.down_since is not None for s in streams):
                 waits.append(min(FALLBACK, RETRY))
-            timeout = min(waits) if waits else None
+            # Long intervals are valid. Bound each sleep to fit epoll's millisecond timeout.
+            timeout = min(min(waits), 86400) if waits else None
+            check_files = len(watched) < len(files)
             for key, _ in sel.select(timeout):
+                if media and key.data is media:
+                    media.ready(sel, key.fileobj)
+                    continue
                 s: Source = key.data
+                if s.kind == "file":
+                    check, alive = s.file_events(key.fd)
+                    check_files |= check
+                    if not alive:
+                        sel.unregister(key.fd)
+                        del watched[key.fd]
+                        os.close(key.fd)
+                    continue
                 hit, alive = s.read()
                 if not alive:
                     sel.unregister(key.fileobj); s.stop(); s.down_since = time.monotonic()
@@ -236,8 +333,8 @@ def main(argv: list[str]) -> int:
                 if hit and not pending:
                     pending, due = True, time.monotonic() + DEBOUNCE
             now = time.monotonic()
-            if any(f.file_changed() for f in files) and not pending:
-                pending, due = True, now
+            if check_files and any([f.file_changed() for f in files]) and not pending:
+                pending, due = True, now + DEBOUNCE
             for s in streams:
                 if s.down_since is not None:
                     if now - s.down_since >= RETRY:
@@ -250,6 +347,11 @@ def main(argv: list[str]) -> int:
                                 (every_shown and shown and now - last_run >= every_shown)):
                 pending, due = True, now
     finally:
+        if media:
+            media.close()
+        for fd in watched:
+            os.close(fd)
+        sel.close()
         for s in streams:
             s.stop()
 

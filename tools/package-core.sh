@@ -41,9 +41,10 @@ else
 fi
 git archive --format=tar.gz --prefix="$prefix" -o "$stage/$core_name.tar.gz" "$commit" -- "${core[@]}"
 git archive --format=tar.gz --prefix="$prefix" -o "$stage/$addons_name.tar.gz" "$commit" -- "${addons[@]}"
+git show "$commit:tools/build-portable.py" | python3 -I -B - "$commit" "$stage" "${release:-$stamp}"
 (
     cd "$stage"
-    sha256sum -- *.tar.gz > "$sums"
+    sha256sum -- *.tar.gz *.pyz *.html > "$sums"
 )
 mv "$stage"/* "$out/"
 printf 'Core and add-ons %s built from %s in %s\n' "$version" "$commit" "$out"

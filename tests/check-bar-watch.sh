@@ -71,6 +71,20 @@ echo "" > "$T/state"; rm -f "$T/flag"
 ck "file vanishing redraws"               "wait_for 'tail -1 $T/out3 | grep -qx \"{\\\"text\\\":\\\"\\\"}\"'"
 
 stop_all
+echo "== replacements, unrelated events and a missing parent"
+mkdir "$T/flags"
+: > "$T/runs"; echo initial > "$T/state"
+"$W" --on "file:$T/flags/current" -- "$T/status" > "$T/changes" & PIDS+=($!)
+wait_for 'grep -q initial "$T/changes"'
+touch "$T/flags/other"; sleep .35
+ck "sibling files do not cause redraws" "[ $(runs) = 1 ]"
+echo changed > "$T/state"; mv "$T/flags/other" "$T/flags/current"
+ck "a rename into place redraws" "wait_for 'grep -q changed $T/changes'"
+mv "$T/flags" "$T/old"; mkdir "$T/flags"
+echo recovered > "$T/state"; touch "$T/flags/current"
+ck "a moved parent falls back to checking the new path" "wait_for 'grep -q recovered $T/changes'"
+
+stop_all
 echo "== hypr: only the named events count"
 SIG=fake; mkdir -p "$T/rt/hypr/$SIG"
 python3 - "$T/rt/hypr/$SIG/.socket2.sock" "$T/hypr.fifo" <<'EOF' & PIDS+=($!)
@@ -119,6 +133,28 @@ EOS
 chmod +x "$T/flaky"; rm -f "$T/flaky-runs"
 "$W" --on "file:$T/never" -- "$T/flaky" > "$T/out7" & PIDS+=($!)
 ck "failed first run retried within a few seconds" "wait_for 'grep -q ok $T/out7'"
+
+stop_all
+echo "== a failed command must sleep until retry even if its normal timer expired"
+cat > "$T/error" <<'EOS'
+#!/usr/bin/bash
+echo x >> "$T/errors"
+echo '{"text":"waiting"}'
+exit 1
+EOS
+chmod +x "$T/error"
+"$W" --every 60 --every-shown 1 -- "$T/error" > "$T/err-out" & p=$!; PIDS+=("$p")
+wait_for 'grep -q waiting "$T/err-out"'
+sleep 1.1
+start_cpu=$(cut -d' ' -f1 "/proc/$p/schedstat")
+sleep .5
+end_cpu=$(cut -d' ' -f1 "/proc/$p/schedstat")
+ck "no busy wait during retry (under 100 ms of CPU in half a second)" "[ $((end_cpu-start_cpu)) -lt 100000000 ]"
+ck "the pending retry still runs" "wait_for '[ \$(wc -l < $T/errors) -ge 2 ]'"
+stop_all
+ck "invalid periodic intervals are refused" '(for interval in -1 nan infinity bad; do
+    timeout 1 "$W" --every "$interval" -- true; [ $? = 2 ] || exit 1
+done)'
 
 stop_all
 echo "== stops cleanly, and takes its event tool with it"

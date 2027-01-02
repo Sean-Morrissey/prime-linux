@@ -475,10 +475,6 @@ else
         v="$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null || true)"
         [ -n "$v" ] && note "gsetting org.gnome.desktop.wm.preferences button-layout $v"
     fi
-    if [ $DRY = 0 ] && ! grep -q '^mime ' "$MANIFEST" 2>/dev/null; then
-        old_dir="$(xdg-mime query default inode/directory 2>/dev/null || true)"
-        note "mime inode/directory ${old_dir:--}"
-    fi
     run "$LAYER/bin/prime-theme" --apply
     gs() { run gsettings set org.gnome.desktop.interface "$1" "$2" 2>/dev/null || true; }
     gs gtk-theme adw-gtk3-dark; gs color-scheme prefer-dark; gs icon-theme Papirus-Dark
@@ -489,7 +485,6 @@ else
     else . "$LAYER/lib/blueman-tray.sh"; prime_blueman_tray_hide "$MANIFEST" >/dev/null; fi
     run "$LAYER/bin/prime-text-sync" 2>/dev/null || true
     run gsettings set org.cinnamon.desktop.default-applications.terminal exec kitty 2>/dev/null || true
-    run xdg-mime default nemo.desktop inode/directory
     [ ${#have_desktops[@]} -gt 0 ] && info "(GTK apps in $desk_list may pick up the dark theme too — prime-uninstall puts it back)"
     ok "Dark theme, Papirus icons, Inter font, $(sed -n 's/^ACCENT=/accent #/p' "$HOME/.config/prime/theme.conf" 2>/dev/null)"
     done_step 4

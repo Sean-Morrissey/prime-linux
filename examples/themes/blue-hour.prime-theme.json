@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Blue Hour",
+  "wallpaper": "prime-tide.jpg",
+  "accent": "6dc7ff",
+  "adaptive": false,
+  "mode": "dark",
+  "text": "default",
+  "density": "sharp",
+  "layout": "classic"
+}

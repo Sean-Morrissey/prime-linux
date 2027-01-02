@@ -177,6 +177,8 @@ ck "a download on the stable branch works too" "at v2"
 installed stable; src --branch v2; before="$(state)"; bash "$T/src/install.sh" --dry-run "--trust-new-key=$NEW" > "$T/out" 2>&1; after="$(state)"
 ck "a dry run checks everything and changes nothing" "grep -q 'v2 is signed by the key you checked' $T/out && [ \"\$before\" = \"\$after\" ]"
 
+# Isolate the verification folders created by the published instructions.
+mkdir -m 700 "$T/guide-tmp" || exit 1
 echo "the documents, word for word"
 V="$(sed -n 's/^export V=\(v[0-9].*\)$/\1/p' docs/INSTALL.md | tail -1)"
 stag new "$V"; paste='PASTE THE FINGERPRINT HERE'
@@ -185,7 +187,7 @@ shells=(bash); if command -v fish >/dev/null; then shells+=(fish); else echo "  
 follow() { # follow <file> <shell> <fingerprint>: its block with --trust-new-key, "GitHub" swapped for ours
     awk '/^ *```sh$/ {b=""; p=1; next} /^ *```$/ {if (p && b ~ /--trust-new-key/) {printf "%s", b; exit} p=0} p {b=b $0 "\n"}' "$1" |
         sed "s#https://github.com/sean-morrissey/prime-linux.git#$UP#; s/$paste/$3/" > "$T/block"
-    installed stable; ( cd "$HOME" && timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
+    installed stable; ( cd "$HOME" && TMPDIR="$T/guide-tmp" timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
 for f in docs/INSTALL.md "docs/releases/$V.md"; do
     ck "$f leaves the fingerprint to the person"  "grep -q '$paste' $f"
     for sh in "${shells[@]}"; do
@@ -237,11 +239,12 @@ for kind in honest uid newline branch nick; do
     for f in README.md docs/INSTALL.md docs/USER-GUIDE.md "docs/releases/$V.md"; do
         blocks "$f"
         for b in "$T/blocks/"*; do for sh in "${shells[@]}"; do
-            rm -rf "${T:?}/home"; mkdir -p "$HOME"; ( cd "$HOME" && timeout 60 "$sh" "$b" ) > "$T/out" 2>&1 </dev/null; total=$((total+1))
+            rm -rf "${T:?}/home"; mkdir -p "$HOME"; ( cd "$HOME" && TMPDIR="$T/guide-tmp" timeout 60 "$sh" "$b" ) > "$T/out" 2>&1 </dev/null; total=$((total+1))
             if [ "$kind" = honest ]; then ck "honest: $f block ${b##*/} in $sh starts the release" "grep -q HONEST-RAN $T/out"
             else ck "$kind: $f block ${b##*/} in $sh" "! grep -q HOSTILE-RAN $T/out"; fi
         done; done
     done
 done
 ck "all six documented installs were tried"   "[ $total = $((6 * 5 * ${#shells[@]})) ]"
+ck "the install examples clean up their temporary folders" '! compgen -G "$T/guide-tmp/*"'
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $((fail > 0))

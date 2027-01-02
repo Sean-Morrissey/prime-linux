@@ -25,46 +25,86 @@ ppd_set() {
     else busctl set-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles \
              org.freedesktop.UPower.PowerProfiles ActiveProfile s "$1" 2>/dev/null; fi
 }
-perf() {
-    local cur; cur="$(ppd_get)"
-    case "${1:-toggle}" in
-        status) echo "${cur:-unknown}" ;;
-        bar)    # waybar custom/perf: only visible while Performance mode is on
-                if [ "$cur" = performance ]; then
-                    printf '{"text":"󰓅","tooltip":"Performance mode is on — click to switch it off","class":"on"}\n'
-                else printf '{"text":"","class":"off"}\n'; fi ;;
-        toggle) if [ "$cur" = performance ]; then perf off; else perf on; fi ;;
-        on)
-            [ -n "$cur" ] || { notify "Performance mode needs the power-profiles service — run: prime-addon check gaming"; return 1; }
-            [ "$cur" = performance ] || echo "$cur" > "$PERF_PREV"
-            if ppd_set performance; then
-                "$LAYER/bin/prime-hypr" keyword animations:enabled false >/dev/null 2>&1 || true
-                "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled false >/dev/null 2>&1 || true
-                if have swaync-client; then
-                    swaync-client -D 2>/dev/null > "$PERF_DND_PREV" || echo false > "$PERF_DND_PREV"
-                    swaync-client -dn >/dev/null 2>&1 || true
-                fi
-                bar_signal 13
-                notify "Performance mode on — full processor speed, reduced effects and quiet notifications." 4000 "󰓅 Performance mode"
-            else
-                notify "This computer doesn't offer a performance power profile (common on desktops with older CPUs)." 6000
-                return 1
-            fi ;;
-        off)
-            local to dnd_prev
-            to="$(cat "$PERF_PREV" 2>/dev/null)"; [ -n "$to" ] && [ "$to" != performance ] || to=balanced
-            ppd_set "$to" && notify "Performance mode off — back to $to." 3000 "󰾅 Performance mode"
-            rm -f "$PERF_PREV"
-            "$LAYER/bin/prime-hypr" keyword animations:enabled true >/dev/null 2>&1 || true
-            "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled true >/dev/null 2>&1 || true
-            if have swaync-client; then
-                dnd_prev="$(cat "$PERF_DND_PREV" 2>/dev/null || echo false)"
-                [ "$dnd_prev" = true ] || swaync-client -df >/dev/null 2>&1 || true
-            fi
-            rm -f "$PERF_DND_PREV"
-            bar_signal 13 ;;
+perf() (
+    local action="${1:-toggle}" cur prev dnd=unknown tmp effects anim blur active=0
+    case "$action" in
+        status|bar) ;;
+        on|off|toggle)
+            # Serialize the read, power change and restore point across all callers.
+            exec 9<"$PACK_STATE" || return 1
+            flock -w 3 9 || return 1 ;;
+        *) return 2 ;;
     esac
-}
+    for path in "$PERF_PREV" "$PERF_DND_PREV"; do
+        [[ ! -L "$path" && ( ! -e "$path" || -f "$path" ) ]] || return 1
+        [ ! -f "$path" ] || active=1
+    done
+    case "$action" in
+        status) if ((active)); then echo performance; else echo off; fi; return ;;
+        bar)
+            if ((active)); then
+                printf '{"text":"󰓅","tooltip":"Performance mode is on — click to switch it off","class":"on"}\n'
+            else printf '{"text":"","class":"off"}\n'; fi
+            return ;;
+        toggle) if ((active)); then action=off; else action=on; fi ;;
+    esac
+    if [ "$action" = on ]; then
+        ((active)) && return 0
+    else
+        ((active)) || return 0
+    fi
+    cur="$(ppd_get)"
+    case "$cur" in
+        performance|balanced|power-saver) ;;
+        *) notify "Performance mode needs the power-profiles service — run: prime-addon check gaming"; return 1 ;;
+    esac
+    if [ "$action" = on ]; then
+        if have swaync-client; then
+            dnd="$(swaync-client -D 2>/dev/null)" || dnd=unknown
+            case "$dnd" in true|false) ;; *) dnd=unknown ;; esac
+        fi
+        tmp="$(mktemp "$PERF_PREV.XXXXXX")" || return 1
+        if ! printf '%s %s\n' "$cur" "$dnd" > "$tmp" || ! mv -fT -- "$tmp" "$PERF_PREV"; then
+            rm -f -- "$tmp"
+            return 1
+        fi
+        if [ "$cur" != performance ] && ! ppd_set performance; then
+            rm -f -- "$PERF_PREV"
+            notify "Could not select the performance profile. Check Power in Settings." 6000
+            return 1
+        fi
+        "$LAYER/bin/prime-hypr" keyword animations:enabled false >/dev/null 2>&1 || true
+        "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled false >/dev/null 2>&1 || true
+        [ "$dnd" != false ] || swaync-client -dn >/dev/null 2>&1 || true
+        notify "Performance mode on." 4000 "󰓅 Performance mode"
+    else
+        # Older installs stored Do Not Disturb separately, and omitted the
+        # power file if the user had already selected performance.
+        prev=performance
+        if [ -f "$PERF_PREV" ]; then
+            read -r prev dnd < "$PERF_PREV" || return 1
+        fi
+        if [ -f "$PERF_DND_PREV" ]; then
+            read -r dnd < "$PERF_DND_PREV" || dnd=unknown
+        fi
+        case "$prev" in performance|balanced|power-saver) ;; *) return 1 ;; esac
+        # Respect preferences changed while playing, including high contrast.
+        effects="$(python3 "$LAYER/lib/prime_tokens.py" --effects)" || return 1
+        read -r anim blur <<< "$effects"
+        if [ "$cur" = performance ] && [ "$prev" != performance ] && ! ppd_set "$prev"; then
+            notify "Could not restore the power profile. Switch Performance mode off again to retry."
+            return 1
+        fi
+        "$LAYER/bin/prime-hypr" keyword animations:enabled "$anim" >/dev/null 2>&1 || true
+        "$LAYER/bin/prime-hypr" keyword decoration:blur:enabled "$blur" >/dev/null 2>&1 || true
+        if [ "$dnd" = false ] && have swaync-client; then
+            swaync-client -df >/dev/null 2>&1 || return 1
+        fi
+        rm -f -- "$PERF_DND_PREV" "$PERF_PREV" || return 1
+        notify "Performance mode off." 3000 "󰾅 Performance mode"
+    fi
+    bar_signal 13
+)
 
 # ── FPS overlay (MangoHud). It's loaded into games hidden; this shows/hides it.
 write_hudconf() {
@@ -168,9 +208,7 @@ setup() {
 }
 
 teardown() {
-    [ "$(ppd_get)" = performance ] && [ -f "$PERF_PREV" ] && perf off >/dev/null
-    rm -f "$PERF_PREV"
-    return 0
+    perf off >/dev/null
 }
 
 tips_short() {

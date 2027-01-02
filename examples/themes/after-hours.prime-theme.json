@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "After Hours",
+  "wallpaper": "prime-ember.jpg",
+  "accent": "ff9175",
+  "adaptive": true,
+  "mode": "dark",
+  "text": "default",
+  "density": "compact",
+  "layout": "media"
+}

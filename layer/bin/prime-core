@@ -10,13 +10,14 @@ import shutil
 import subprocess
 import sys
 
-LAYER = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(LAYER / "lib"))
-import prime_addon_cli
-import prime_apps
-import prime_modules
+import zipimport
 
-import prime_core_files
+SINGLE_FILE = isinstance(getattr(__spec__, "loader", None), zipimport.zipimporter)
+if not SINGLE_FILE:
+    LAYER = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(LAYER / "lib"))
+    import prime_modules  # also used by older module callers
+
 import prime_distro
 from prime_distro import CoreError
 import prime_roles
@@ -60,35 +61,95 @@ def show_plan(steps):
     return 0
 
 
+def check_host(release):
+    """Offline preflight. Never run candidate tools, package queries or MIME helpers."""
+    info = prime_distro.describe(release)
+    info["desktop"] = prime_roles.desktop()
+    info["display_environment"] = bool(os.getenv("WAYLAND_DISPLAY") or os.getenv("DISPLAY"))
+    info["desktop_base"] = release.id in {"arch", "cachyos"} and not release.immutable
+    info["tools"] = {}
+    for role in ("files", "terminal", "display"):
+        try:
+            program = Path(desktop_command(role)[0]).name
+        except CoreError:
+            program = None
+        info["tools"][role] = program
+    info["flatpak_apps"] = sorted(k for k, entry in PACKAGES.items() if entry.get("flatpak"))
+    info["native_apps"] = sorted(k for k, entry in PACKAGES.items()
+                                 if release.family and not release.immutable
+                                 and prime_distro.native_name(entry, release))
+    return info
+
+
+def show_check(info):
+    print(f"{info['name']} · {prime_roles.DESKTOPS.get(info['desktop'], 'Other desktop')}")
+    if not info["display_environment"]:
+        print("No graphical display detected. App planning still works.")
+    for role, program in info["tools"].items():
+        print(f"{role.capitalize()} · {program or 'no matching tool found'}")
+    for note in info["notes"]:
+        print(note)
+    if info["native_apps"]:
+        print(f"System packages · {len(info['native_apps'])} apps listed for {info['manager']}")
+    available = "found" if info["flatpak"] else "missing"
+    print(f"Flathub · {len(info['flatpak_apps'])} apps listed · local installer {available}")
+    print("Repository availability and graphical launches have not been checked.")
+    if info["desktop_base"]:
+        print("This distribution is a Prime Desktop target. Check its separate install requirements.")
+    else:
+        print("Keep your current desktop. The complete Prime Desktop targets Arch Linux and CachyOS.")
+    option = "" if info["native_apps"] else " --flatpak"
+    program = shlex.join(["python3", "-I", sys.argv[0]]) if SINGLE_FILE else "prime-core"
+    print(f"Preview an app request with {program} plan{option} blender libreoffice")
+    return 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="verb", required=True)
-    status = commands.add_parser("status", help="show host and package adapter")
-    status.add_argument("--json", action="store_true")
+    parser = argparse.ArgumentParser(description=(
+        "Prime Core preview. Check your system, open desktop tools or plan apps. "
+        "Get the Core archive to install apps or manage add-ons." if SINGLE_FILE else __doc__))
+    commands = parser.add_subparsers(dest="verb", required=not SINGLE_FILE)
+    for verb, help_text in (("status", "show host and package adapter"),
+                            ("check", "check desktop tools and app routes offline")):
+        commands.add_parser(verb, help=help_text).add_argument("--json", action="store_true")
     launch = commands.add_parser("open", help="open the host's tool for a role")
     launch.add_argument("role", choices=ROLES)
     launch.add_argument("path", nargs="?", help="folder or file to open (files role only)")
     launch.add_argument("--preview", action="store_true")
-    for verb in ("plan", "install"):
+    for verb in (("plan",) if SINGLE_FILE else ("plan", "install")):
         apps = commands.add_parser(verb, help="preview native packages" if verb == "plan"
                                    else "ask the native package manager to install apps",
                                    epilog="apps: " + " ".join(sorted(PACKAGES)))
         apps.add_argument("apps", nargs="+", metavar="app")
         apps.add_argument("--yes", action="store_true",
                           help="let the package manager proceed without asking")
-    remove = commands.add_parser("remove-core", help="delete this extracted Core folder")
-    remove.add_argument("--personal-addons", action="store_true",
-                        help="also move personal add-ons in ~/.config/prime/addons.d to a backup")
-    remove.add_argument("--preview", action="store_true")
-    remove.add_argument("--yes", action="store_true", help="agree without asking")
-    prime_addon_cli.register(commands, ROLES)   # list run create validate test pack addon …
+        if verb == "plan":
+            apps.add_argument("--flatpak", action="store_true", help="plan user Flatpaks on any distribution")
+    # Keep the archive toolkit and its many subparsers out of frequent read paths.
+    simple = {"status", "check", "open", "plan", "install"}
+    extended = not SINGLE_FILE and (len(sys.argv) == 1 or sys.argv[1] not in simple)
+    if extended:
+        import prime_addon_cli
+        import prime_core_files
+        remove = commands.add_parser("remove-core", help="delete this extracted Core folder")
+        remove.add_argument("--personal-addons", action="store_true",
+                            help="also move personal add-ons in ~/.config/prime/addons.d to a backup")
+        remove.add_argument("--preview", action="store_true")
+        remove.add_argument("--yes", action="store_true", help="agree without asking")
+        prime_addon_cli.register(commands, ROLES)   # list run create validate test pack addon …
     args = parser.parse_args()
-    if args.verb in prime_addon_cli.VERBS:
+    if extended and args.verb in prime_addon_cli.VERBS:
         return prime_addon_cli.dispatch(args, globals())
     if args.verb == "install" and any(app.endswith((".tar.gz", ".tgz")) for app in args.apps):
         print("To install an add-on archive, use: prime-core addon install ARCHIVE", file=sys.stderr)
         return 2
     release = prime_distro.detect()
+    if args.verb in ("check", None):
+        info = check_host(release)
+        if getattr(args, "json", False):
+            print(json.dumps(info))
+            return 0
+        return show_check(info)
     if args.verb == "status":
         info = prime_distro.describe(release)
         info["desktop"] = os.getenv("XDG_CURRENT_DESKTOP") or "unknown"
@@ -125,7 +186,7 @@ def main():
             print(line)
         return 0
     if args.verb == "plan":
-        return show_plan(prime_distro.plan_install(release, args.apps, args.yes))
+        return show_plan(prime_distro.plan_install(release, args.apps, args.yes, flatpak_only=args.flatpak))
     return prime_distro.run_install(release, args.apps, args.yes)
 
 if __name__ == "__main__":

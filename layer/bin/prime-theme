@@ -20,11 +20,12 @@
 #   prime-theme --set-wall <file>   set a wallpaper without asking
 #   prime-theme --set-accent <hex>  set an accent without asking (e.g. 60a5fa)
 #   prime-theme --set-text <size>   small | default | large | larger
+#   prime-theme --set-adaptive on|off  follow the wallpaper or restore the manual accent
 #   prime-theme --set-mode <mode>   dark | light | high-contrast
 #   prime-theme --set-density <d>   standard | compact | sharp | spacious
 #   prime-theme --set-motion <v>    on | off (reduce motion)
 #   prime-theme --studio-state      read appearance and recovery availability
-#   prime-theme --studio-apply <wallpaper> <hex> <size> [mode] [density]
+#   prime-theme --studio-apply <wallpaper> <hex> <size> [mode] [density] [adaptive: 0|1]
 #   prime-theme --studio-restore    restore the previous appearance
 #   prime-theme --apply             regenerate the theme files (installer, update)
 #
@@ -38,34 +39,17 @@ OUT="$HOME/.config/prime/theme"
 PREVIOUS="$HOME/.config/prime/theme.previous.json"
 WALLDIRS=("$LAYER/wallpapers" "$HOME/Pictures/Wallpapers")
 
-WALL="$LAYER/wallpapers/prime-tide.jpg"; ACCENT="60a5fa"; TEXT="default"
-MODE="dark"; DENSITY="standard"; REDUCE_MOTION="0"
 read_theme() {
-  if [ -f "$STATE" ]; then
-    local line key val
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in ''|\#*) continue ;; esac
-      [[ "$line" == *=* ]] || continue
-      key="${line%%=*}"; val="${line#*=}"
-      val="$(python3 -c 'import shlex,sys; p=shlex.split(sys.argv[1]); print(p[0] if p else "")' "$val" 2>/dev/null || printf '%s' "$val")"
-      case "$key" in
-        WALL)          WALL="$val" ;;
-        ACCENT)        ACCENT="${val#\#}"; ACCENT="${ACCENT,,}" ;;
-        TEXT)          TEXT="${val,,}" ;;
-        MODE)          MODE="${val,,}" ;;
-        DENSITY)       DENSITY="${val,,}" ;;
-        REDUCE_MOTION) REDUCE_MOTION="$val" ;;
-      esac
-    done < "$STATE"
-  fi
-  case "$MODE" in dark|light|high-contrast) ;; *) MODE="dark" ;; esac
-  case "$DENSITY" in standard|compact|sharp|spacious|rounded|airy) ;; *) DENSITY="standard" ;; esac
-  [ -f "$WALL" ] || WALL="$(ls "$LAYER"/wallpapers/*.jpg 2>/dev/null | head -1)"
+  local -a fields
+  mapfile -d '' -t fields < <(python3 "$LAYER/lib/prime_tokens.py" --state-fields)
+  [ "${#fields[@]}" -eq 7 ] || { echo "Could not read the current appearance." >&2; return 1; }
+  WALL="${fields[0]}"; ACCENT="${fields[1]}"; TEXT="${fields[2]}"
+  MODE="${fields[3]}"; DENSITY="${fields[4]}"; REDUCE_MOTION="${fields[5]}"; ADAPTIVE="${fields[6]}"
 }
-read_theme
 theme_lock() {
   mkdir -p "$(dirname "$STATE")" || return 1
-  exec 9>"$STATE.lock" || return 1
+  [[ ! -L "$STATE.lock" && ( ! -e "$STATE.lock" || -f "$STATE.lock" ) ]] || return 1
+  exec 9>>"$STATE.lock" || return 1
   flock -n 9 || { echo "Another appearance change is in progress." >&2; return 1; }
   read_theme
 }
@@ -86,9 +70,13 @@ save() {
   local tmp
   mkdir -p "$(dirname "$STATE")" || return 1
   tmp="$(mktemp "$STATE.XXXXXX")" || return 1
-  if printf 'WALL=%q\nACCENT=%s\nTEXT=%s\nMODE=%s\nDENSITY=%s\nREDUCE_MOTION=%s\n' \
-       "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$REDUCE_MOTION" > "$tmp" && mv -f -- "$tmp" "$STATE"; then
-    return 0
+  if printf 'WALL=%q\nACCENT=%s\nTEXT=%s\nMODE=%s\nDENSITY=%s\nREDUCE_MOTION=%s\nADAPTIVE=%s\n' \
+       "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$REDUCE_MOTION" "$ADAPTIVE" > "$tmp"; then
+    if [[ -f "$STATE" && ! -L "$STATE" ]] && cmp -s -- "$tmp" "$STATE"; then
+      rm -f -- "$tmp"
+      return 0
+    fi
+    mv -fT -- "$tmp" "$STATE" && return 0
   fi
   rm -f -- "$tmp"
   return 1
@@ -101,24 +89,11 @@ live()   { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${PRIME_NO_LIVE:-}
 
 # ── write every app's colour file from $WALL + $ACCENT + $MODE ──────────────
 generate() {
-  local a="$ACCENT"
-  mkdir -p "$OUT" || return 1
-
-  python3 "$LAYER/lib/prime_tokens.py" --generate --home "$HOME" --layer "$LAYER" || return 1
-
-  # the emblem in the accent colour: bar logo, lock screen, notifications, app icon
-  sed "s/#f87171/#$a/g" "$LAYER/branding/mark.svg" > "$OUT/mark.svg" || return 1
-  magick -background none -density 384 "$OUT/mark.svg" -resize 256x256 "$OUT/mark.png" 2>/dev/null || true
-  local icons="$HOME/.local/share/icons/hicolor/scalable/apps"
-  mkdir -p "$icons" && cp "$OUT/mark.svg" "$icons/prime-linux.svg"
-  gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-
-  # the terminal greeting's logo: P.R.I.M.E — Please Relax I'll Manage Everything
-  # (fastfetch reads ~/.config/prime/prime-logo.txt; the .plain copy has no colour)
-  local t
-  for t in prime-logo.txt prime-logo.plain.txt; do
-    cp -f "$LAYER/branding/terminal/$t" "$(dirname "$OUT")/$t" 2>/dev/null || true
-  done
+  local a
+  a="$(python3 "$LAYER/lib/prime_tokens.py" --generate --desktop-assets)" || return 1
+  [[ "$a" =~ ^[0-9a-f]{6}$ ]] || return 1
+  ACTIVE_BORDER="$(sed -n 's/^\$accent_border = //p' "$OUT/hyprland.conf")"
+  [[ "$ACTIVE_BORDER" =~ ^rgba\([0-9a-f]{8}\)$ ]] || return 1
 
   # the system font + appearance mode: GTK apps, the bar, notifications and Spotlight all size from it
   { live || [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; } && [ -z "${PRIME_NO_GSETTINGS:-}" ] && {
@@ -166,8 +141,10 @@ PY
 # ── push the new look into the running session ───────────────────────────────
 reload_live() {
   live || return 0
-  local alpha=66; [ "$MODE" = high-contrast ] && alpha=ff     # as prime_tokens writes it
-  "$BIN/prime-hypr" keyword general:col.active_border "rgba(${ACCENT}${alpha})" >/dev/null 2>&1
+  local option
+  for option in general:col.active_border group:col.border_active group:groupbar:col.active; do
+    "$BIN/prime-hypr" keyword "$option" "$ACTIVE_BORDER" >/dev/null 2>&1
+  done
   swaync-client -rs >/dev/null 2>&1
   pkill -USR1 -x kitty 2>/dev/null
   if ! "$BIN/prime-bar" reload >/dev/null 2>&1; then
@@ -191,14 +168,20 @@ apply_wall() {
   fi
 }
 
-write_wall() { [ -f "$1" ] || { echo "no such file: $1" >&2; return 1; }
-               WALL="$(readlink -f "$1")"; save && generate && apply_wall; }
+write_wall() {
+  [ -f "$1" ] || { echo "no such file: $1" >&2; return 1; }
+  IFS= read -r -d '' WALL < <(readlink -fz -- "$1") || return 1
+  [[ "$WALL" != *[[:cntrl:]]* ]] || { echo "Choose an image with a simpler file name." >&2; return 1; }
+  save && generate && apply_wall || return 1
+  # The focused outline depends on the backdrop even with a manual accent.
+  reload_live 9>&-
+}
 write_text() { local t="${1,,}" n
                for n in "${TEXT_NAMES[@]}"; do [ "$n" = "$t" ] && { TEXT="$t"; save && generate && reload_live 9>&-; return $?; }; done
                echo "not a text size: $1 (small, default, large or larger)" >&2; return 1; }
 write_accent() { local n="${1#\#}"; n="${n,,}"
                [[ "$n" =~ ^[0-9a-f]{6}$ ]] || { echo "not a colour: $1 (use 6 hex digits)" >&2; return 1; }
-               ACCENT="$n"; save && generate && reload_live 9>&-; }
+               ACCENT="$n"; ADAPTIVE=0; save && generate && reload_live 9>&-; }
 write_mode() { local m="${1,,}"
                case "$m" in dark|light|high-contrast) MODE="$m"; save && generate && reload_live 9>&- ;;
                  *) echo "not an appearance mode: $1 (dark, light or high-contrast)" >&2; return 1 ;; esac; }
@@ -211,42 +194,18 @@ write_motion() { local v="${1,,}"
                    *) echo "use on or off for reduce motion" >&2; return 1 ;; esac
                  save && generate && reload_live 9>&-; }
 
-set_wall()    { with_theme_lock write_wall "$@" && read_theme; }
-set_text()    { with_theme_lock write_text "$@" && read_theme; }
-set_accent()  { with_theme_lock write_accent "$@" && read_theme; }
-set_mode()    { with_theme_lock write_mode "$@" && read_theme; }
-set_density() { with_theme_lock write_density "$@" && read_theme; }
-set_motion()  { with_theme_lock write_motion "$@" && read_theme; }
-regenerate()  { save && generate; }
-
-studio_state() {
-  python3 - "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$REDUCE_MOTION" "$PREVIOUS" <<'PYTHON'
-import json
-import sys
-try:
-    with open(sys.argv[7], encoding="utf-8") as source:
-        history = json.load(source)
-except (OSError, ValueError):
-    history = {}
-if not isinstance(history, dict):
-    history = {}
-print(json.dumps({
-    "wallpaper": sys.argv[1],
-    "accent": sys.argv[2],
-    "text": sys.argv[3],
-    "mode": sys.argv[4],
-    "density": sys.argv[5],
-    "reduce_motion": sys.argv[6] == "1",
-    "previous": bool(history.get("previous")),
-    "original": history.get("original"),
-}))
-PYTHON
+write_adaptive() {
+  case "$1" in on) ADAPTIVE=1 ;; off) ADAPTIVE=0 ;; *) return 2 ;; esac
+  save && generate && reload_live 9>&-
 }
 
+regenerate()  { save && generate; }
+
 studio_apply() (
-  local wallpaper="${1:-}" accent="${2:-}" text="${3:-}" mode="${4:-$MODE}" density="${5:-$DENSITY}"
-  local old_wall old_accent old_text old_mode old_density previous_tmp
+  local wallpaper="${1:-}" accent="${2:-}" text="${3:-}"
+  local old_wall old_accent old_text old_mode old_density old_adaptive previous_tmp
   theme_lock || return 1
+  local mode="${4:-$MODE}" density="${5:-$DENSITY}" adaptive="${6:-$ADAPTIVE}"
   if [ "$wallpaper" = --restore ]; then
     local -a previous
     mapfile -d '' -t previous < <(studio_previous)
@@ -254,10 +213,11 @@ studio_apply() (
     wallpaper="${previous[0]}"; accent="${previous[1]}"; text="${previous[2]}"
     [ "${#previous[@]}" -ge 4 ] && mode="${previous[3]}"
     [ "${#previous[@]}" -ge 5 ] && density="${previous[4]}"
+    adaptive="${previous[5]:-0}"
   fi
   [[ -f "$wallpaper" && -r "$wallpaper" ]] || { echo "Choose a wallpaper that still exists." >&2; return 1; }
-  wallpaper="$(readlink -f -- "$wallpaper")" || return 1
-  case "$wallpaper" in *$'\n'*|*$'\r'*|*,*|*'#'*|*'$'*) echo "Choose an image with a simpler file name." >&2; return 1 ;; esac
+  IFS= read -r -d '' wallpaper < <(readlink -fz -- "$wallpaper") || return 1
+  case "$wallpaper" in *[[:cntrl:]]*|*'#'*|*'$'*) echo "Choose an image with a simpler file name." >&2; return 1 ;; esac
   accent="${accent#\#}"; accent="${accent,,}"
   [[ "$accent" =~ ^[0-9a-f]{6}$ ]] || { echo "Choose a six-digit accent colour." >&2; return 1; }
   case "$text" in small|default|large|larger) ;; *) echo "Choose one of the four text sizes." >&2; return 1 ;; esac
@@ -266,11 +226,12 @@ studio_apply() (
   density="${density,,}"
   case "$density" in rounded) density="standard" ;; airy) density="spacious" ;; esac
   case "$density" in standard|compact|sharp|spacious) ;; *) echo "Choose standard, compact, sharp or spacious." >&2; return 1 ;; esac
-  [ "$WALL" != "$wallpaper" ] || [ "$ACCENT" != "$accent" ] || [ "$TEXT" != "$text" ] || [ "$MODE" != "$mode" ] || [ "$DENSITY" != "$density" ] || return 0
-  old_wall="$WALL"; old_accent="$ACCENT"; old_text="$TEXT"; old_mode="$MODE"; old_density="$DENSITY"
+  [[ "$adaptive" = 0 || "$adaptive" = 1 ]] || return 2
+  [ "$ADAPTIVE" != "$adaptive" ] || [ "$WALL" != "$wallpaper" ] || [ "$ACCENT" != "$accent" ] || [ "$TEXT" != "$text" ] || [ "$MODE" != "$mode" ] || [ "$DENSITY" != "$density" ] || return 0
+  old_wall="$WALL"; old_accent="$ACCENT"; old_text="$TEXT"; old_mode="$MODE"; old_density="$DENSITY"; old_adaptive="$ADAPTIVE"
   previous_tmp="$(mktemp "$PREVIOUS.XXXXXX")" || return 1
   trap 'rm -f -- "$previous_tmp"' EXIT
-  python3 - "$PREVIOUS" "$old_wall" "$old_accent" "$old_text" "$old_mode" "$old_density" > "$previous_tmp" <<'PYTHON' || return 1
+  python3 - "$PREVIOUS" "$old_wall" "$old_accent" "$old_text" "$old_mode" "$old_density" "$old_adaptive" > "$previous_tmp" <<'PYTHON' || return 1
 import json
 import sys
 
@@ -285,9 +246,9 @@ except (AttributeError, OSError, ValueError):
     pass
 print(json.dumps({"original": original, "previous": previous}))
 PYTHON
-  WALL="$wallpaper"; ACCENT="$accent"; TEXT="$text"; MODE="$mode"; DENSITY="$density"
-  if ! save || ! generate || ! mv -f -- "$previous_tmp" "$PREVIOUS"; then
-    WALL="$old_wall"; ACCENT="$old_accent"; TEXT="$old_text"; MODE="$old_mode"; DENSITY="$old_density"
+  WALL="$wallpaper"; ACCENT="$accent"; TEXT="$text"; MODE="$mode"; DENSITY="$density"; ADAPTIVE="$adaptive"
+  if ! save || ! generate || ! mv -fT -- "$previous_tmp" "$PREVIOUS"; then
+    WALL="$old_wall"; ACCENT="$old_accent"; TEXT="$old_text"; MODE="$old_mode"; DENSITY="$old_density"; ADAPTIVE="$old_adaptive"
     if save && generate; then
       echo "Prime could not save that look. The previous settings were restored." >&2
     else
@@ -340,13 +301,15 @@ if best:
 pick_wall() {
   local -a files=() names=()
   local f n i choice
-  mapfile -t files < <(for d in "${WALLDIRS[@]}"; do
-            find "$d" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null
-          done | sort)
-  [ ${#files[@]} -gt 0 ] || { notify "No wallpapers found — put images in ~/Pictures/Wallpapers"; return 0; }
+  # Rofi uses newlines and control characters to separate rows and fields.
+  while IFS= read -r -d '' f; do
+    [[ "$f" != *[[:cntrl:]]* ]] && files+=("$f")
+  done < <(find "${WALLDIRS[@]}" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) -print0 2>/dev/null | sort -z)
+  [ ${#files[@]} -gt 0 ] || { notify "No wallpapers found — put images in ~/Pictures/Wallpapers"; return 1; }
   # a name to read ("Aurora", "Beach trip"), not a file name ("prime-aurora.jpg")
   for f in "${files[@]}"; do
-    n="$(basename "${f%.*}")"; n="${n#prime-}"; n="${n//[-_]/ }"
+    n="${f##*/}"; n="${n%.*}"; n="${n#prime-}"; n="${n//[-_]/ }"
     names+=("${n^}")
   done
   # rows go to rofi through a pipe, never a variable: bash drops the NUL in rofi's
@@ -355,9 +318,9 @@ pick_wall() {
   choice="$(for i in "${!files[@]}"; do printf '%s\0icon\x1f%s\n' "${names[$i]}" "${files[$i]}"; done |
     ROFI_HINT="Enter sets it  ·  Esc keeps the current one  ·  add your own in ~/Pictures/Wallpapers" \
     "$BIN/prime-rofi" -dmenu -i -show-icons -no-custom -format i -p "Wallpaper" -theme spotlight \
-    -theme-str 'window { width: 920px; } listview { columns: 4; lines: 2; spacing: 10px; } element { orientation: vertical; padding: 10px; spacing: 8px; children: [ element-icon, element-text ]; } element-icon { size: 180px; } element-text { horizontal-align: 0.5; }')" || return 0
-  [[ "$choice" =~ ^[0-9]+$ ]] && [ -n "${files[$choice]:-}" ] && set_wall "${files[$choice]}"
-  return 0
+    -theme-str 'window { width: 920px; } listview { columns: 4; lines: 2; spacing: 10px; } element { orientation: vertical; padding: 10px; spacing: 8px; children: [ element-icon, element-text ]; } element-icon { size: 180px; } element-text { horizontal-align: 0.5; }')" || return 1
+  [[ "$choice" =~ ^[0-9]+$ ]] && [ -n "${files[$choice]:-}" ] || return 1
+  WALL="${files[$choice]}"
 }
 
 pick_accent() {
@@ -369,14 +332,18 @@ pick_accent() {
   done
   rows+="<span color='#888888'>●</span>  Match the wallpaper"
   choice="$(printf '%s\n' "$rows" | ROFI_HINT="the colour used across the bar, menus, windows and lock screen  ·  Esc keeps it" \
-    "$BIN/prime-rofi" -dmenu -i -markup-rows -no-custom -p "󰏘 Accent" -theme spotlight)" || return 0
+    "$BIN/prime-rofi" -dmenu -i -markup-rows -no-custom -p "󰏘 Accent" -theme spotlight)" || return 1
   choice="$(printf '%s' "$choice" | sed 's/<[^>]*>//g; s/^[● ]*//; s/ *(current)$//')"
   if [ "$choice" = "Match the wallpaper" ]; then
     w="$(wall_accent)"
-    [ -n "$w" ] && set_accent "$w" || notify "Couldn't find a strong colour in this wallpaper"
+    [ -n "$w" ] || { notify "Couldn't find a strong colour in this wallpaper"; return 1; }
+    ACCENT="$w"
     return 0
   fi
-  for i in "${!names[@]}"; do [ "${names[$i]}" = "$choice" ] && set_accent "${hexes[$i]}"; done
+  for i in "${!names[@]}"; do
+    if [ "${names[$i]}" = "$choice" ]; then ACCENT="${hexes[$i]}"; return 0; fi
+  done
+  return 1
 }
 
 pick_text() {
@@ -385,28 +352,47 @@ pick_text() {
     rows+="${TEXT_LABELS[$i]}$([ "${TEXT_NAMES[$i]}" = "$TEXT" ] && echo '   (current)')"$'\n'
   done
   choice="$(printf '%s' "$rows" | ROFI_HINT="one size for the whole desktop: bar, menus, notifications, lock screen, apps  ·  Esc keeps it" \
-    "$BIN/prime-rofi" -dmenu -i -no-custom -p "󰛖 Text size" -theme spotlight)" || return 0
+    "$BIN/prime-rofi" -dmenu -i -no-custom -p "󰛖 Text size" -theme spotlight)" || return 1
   choice="${choice%%   (current)}"
-  for i in "${!TEXT_LABELS[@]}"; do [ "${TEXT_LABELS[$i]}" = "$choice" ] && set_text "${TEXT_NAMES[$i]}"; done
+  for i in "${!TEXT_LABELS[@]}"; do
+    if [ "${TEXT_LABELS[$i]}" = "$choice" ]; then TEXT="${TEXT_NAMES[$i]}"; return 0; fi
+  done
+  return 1
+}
+
+pick_theme() {
+  read_theme || return 1
+  local before_wall="$WALL" before_accent="$ACCENT" before_text="$TEXT"
+  # Stage the whole choice. Escape at any step leaves the previous desktop intact.
+  pick_wall && pick_accent && pick_text || return 0
+  if [[ $WALL != "$before_wall" || $ACCENT != "$before_accent" || $TEXT != "$before_text" ]]; then
+    local adaptive="$ADAPTIVE"
+    [ "$ACCENT" = "$before_accent" ] || adaptive=0
+    studio_apply "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$adaptive" || { notify "Could not apply the theme"; return 1; }
+    notify "Theme applied"
+  fi
   return 0
 }
 
 case "${1:-}" in
   --desktop)    live || exit 0
+                read_theme || exit 1
+                python3 -IB "$LAYER/lib/prime_workarea.py" || true
                 exec pcmanfm-qt --desktop --set-wallpaper "$WALL" --wallpaper-mode zoom ;;
   --apply)      with_theme_lock regenerate ;;
-  --studio-state) studio_state ;;
-  --studio-apply)   [ "$#" -ge 4 ] && [ "$#" -le 6 ] && studio_apply "$2" "$3" "$4" "${5:-$MODE}" "${6:-$DENSITY}" ;;
+  --studio-state) exec python3 "$LAYER/lib/prime_tokens.py" --studio-state ;;
+  --studio-apply)   [ "$#" -ge 4 ] && [ "$#" -le 7 ] && studio_apply "$2" "$3" "$4" "${5:-}" "${6:-}" "${7:-}" ;;
   --studio-restore) studio_apply --restore ;;
-  --set-text)   set_text "${2:?size}" ;;
-  --set-mode)   set_mode "${2:?mode}" ;;
-  --set-density) set_density "${2:?density}" ;;
-  --set-motion) set_motion "${2:?on|off}" ;;
-  --text)       pick_text ;;
-  --set-wall)   set_wall "${2:?file}" ;;
-  --set-accent) set_accent "${2:?hex}" ;;
-  --wallpaper)  pick_wall ;;
-  --accent)     pick_accent ;;
-  "")           pick_wall; pick_accent; pick_text; notify "Theme applied" "Wallpaper, accent colour and text size are set — Super+Shift+W changes them again" ;;
+  --set-adaptive) with_theme_lock write_adaptive "${2:-}" ;;
+  --set-text)   with_theme_lock write_text "${2:?size}" ;;
+  --set-mode)   with_theme_lock write_mode "${2:?mode}" ;;
+  --set-density) with_theme_lock write_density "${2:?density}" ;;
+  --set-motion) with_theme_lock write_motion "${2:?on|off}" ;;
+  --text)       read_theme || exit 1; pick_text || exit 0; with_theme_lock write_text "$TEXT" ;;
+  --set-wall)   with_theme_lock write_wall "${2:?file}" ;;
+  --set-accent) with_theme_lock write_accent "${2:?hex}" ;;
+  --wallpaper)  read_theme || exit 1; pick_wall || exit 0; with_theme_lock write_wall "$WALL" ;;
+  --accent)     read_theme || exit 1; pick_accent || exit 0; with_theme_lock write_accent "$ACCENT" ;;
+  "")           pick_theme ;;
   *)            sed -n '2,27p' "$0"; exit 2 ;;
 esac

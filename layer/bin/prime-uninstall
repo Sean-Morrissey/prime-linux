@@ -149,6 +149,8 @@ if [ -f "$MANIFEST" ]; then
         esac
     done < <(grep -E '^gsetting ' "$MANIFEST" | awk '!seen[$2" "$3]++')
     while read -r _ type app; do
+        # Old releases assigned Nemo. Keep any choice made since installation.
+        [ "$type" = inode/directory ] && [ "$(xdg-mime query default "$type" 2>/dev/null)" = nemo.desktop ] || continue
         [ "$app" != "-" ] && [ -n "$app" ] && run xdg-mime default "$app" "$type"
     done < <(grep -E '^mime ' "$MANIFEST" | awk '!seen[$2]++')
     say "Theme, icons and fonts are back to how they were"

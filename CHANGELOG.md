@@ -13,6 +13,14 @@ This candidate fixes the first login on Arch Linux and uses the same release key
 - **Title bars now ask you first.** When Welcome closes, a window explains what Prime is building and asks for your password once. If you cancel, **Check and fix** keeps a **Set up title bars** button.
 - **A new install on plain Arch starts with a real keyboard layout.** rc.8 could write "(unset)" as the layout, and Hyprland showed an error at every login. Updating repairs computers that have it.
 
+### Desktop and apps
+
+- Save desktop profiles, preview them for 20 seconds and share themes that use a bundled wallpaper. Choose adaptive colours and one of three top bar layouts.
+- Active windows have a wider outline that follows your theme. Neutral themes stay neutral. The dock has smaller icons, quicker dismissal and a short delay to keep it open when you move back.
+- Desktop icons leave room for the panel. On Hyprland 0.57, **Super+Home** brings covered floating windows back into view.
+- Files open with the desktop's chosen applications. Press **Tab** on a file in search to choose another app or show the file in its folder. Settings adds defaults for more file types.
+- Media controls share a single player subscription. The offline app planner and single-file Core preview let you try Prime tools on an existing Linux desktop.
+
 ### Known limitations
 
 - Building the title bars takes one to two minutes on a slow computer.

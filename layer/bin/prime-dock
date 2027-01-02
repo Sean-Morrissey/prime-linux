@@ -14,7 +14,7 @@ set -u
 # The compositor reports a PID for each layer. Signal only the running
 # auto-hide dock, using a pidfd so a recycled PID cannot receive the signal.
 if [[ ${1:-} == --show || ${1:-} == --hide ]]; then
-    exec python3 - "$1" "${2:-}" <<'PYTHON'
+    exec python3 -ISB - "$1" "${2:-}" <<'PYTHON'
 import os, signal, sys
 from pathlib import Path
 try:
@@ -35,7 +35,7 @@ PINNED="$HOME/.cache/nwg-dock-pinned"
 
 # Preserve saved dock preferences for size, hidden-until-the-edge or always shown, which edge
 setting() { jq -r --arg k "$1" '.settings[$k] // empty' "$HOME/.config/prime/settings.json" 2>/dev/null; }
-case "$(setting dock_size)" in small) size=34 ;; large) size=56 ;; *) size=44 ;; esac
+case "$(setting dock_size)" in small) size=26 ;; large) size=56 ;; *) size=32 ;; esac
 pos="$(setting dock_position)"; case "$pos" in left|right) ;; *) pos=bottom ;; esac
 margin="-m${pos:0:1}"                                   # -mb, -ml or -mr: a little air from the edge
 dock_mode="$(setting dock_mode)"
@@ -47,6 +47,7 @@ else
     mode=(-d -hd 0)                                     # appears when the pointer touches the edge
 fi
 args=("${mode[@]}" -p "$pos" -i "$size" "$margin" "$gap" -s prime.css -c "$BIN/prime-start")
+[ ! -r "$HOME/.config/prime/theme/mark.png" ] || args+=(-ico "$HOME/.config/prime/theme/mark.png")
 if [ "${1:-}" = --args ]; then printf '%s\n' nwg-dock-hyprland "${args[@]}"; exit 0; fi
 
 # how far the pointer is from the left edge of the screen it is on (logical pixels);

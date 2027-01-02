@@ -30,6 +30,8 @@ has these files:
 | `SHA256SUMS` | The SHA-256 checksum of every file above |
 | `SHA256SUMS.asc` | The release key's signature on `SHA256SUMS` |
 
+Builds that offer the [portable preview](CORE.md#try-prime-without-installing) also include **prime-core-VERSION.pyz**, **prime-planner-VERSION.html** and a small copy of the public key named **prime-release-keys.asc**. Earlier releases use the archives.
+
 ## Check what you downloaded
 
 A checksum only shows that a file arrived intact. The signature on
@@ -51,12 +53,25 @@ archive carry the same file):
 
 ```sh
 cd ~/Downloads
-export GNUPGHOME="$(mktemp -d)"
-tar -xzOf prime-desktop-2026.12.3-rc.9.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --quiet --import
-gpg --fingerprint                            # compare with the fingerprint above
-gpg --verify SHA256SUMS.asc SHA256SUMS       # must say "Good signature"
-sha256sum --check --ignore-missing SHA256SUMS
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  tar -xzOf prime-desktop-2026.12.3-rc.9.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --batch --no-autostart --quiet --import
+  gpg --no-autostart --fingerprint
+  gpg --no-autostart --verify SHA256SUMS.asc SHA256SUMS
+  sha256sum --check --ignore-missing SHA256SUMS
+'
 ```
+
+For the portable files, when the release offers the separate public key, you can replace the tar extraction line above with
+
+~~~sh
+gpg --batch --no-autostart --quiet --import prime-release-keys.asc
+~~~
+
+Use a fresh keyring as shown above. Compare the signer fingerprint with the release fingerprint obtained independently from a trusted Prime checkout or maintainer before opening any download. A key and checksum supplied by the same download site alone cannot establish trust. Confirm the exact file name you intend to open appears in the successful checks.
 
 The fingerprint must match the one above, `gpg --verify` must say
 `Good signature`, and each file you downloaded must say `OK`. If the signature
@@ -65,13 +80,19 @@ download it again. Don't use a file that fails.
 
 ### Check the signed tag
 
-The desktop bundle also carries the signed release tag. Check it in the same
-throwaway keyring:
+The desktop bundle also carries the signed release tag. Use the checked desktop archive to load the same public key in a fresh temporary folder.
 
 ```sh
 export V=v2026.12.3-rc.9
 git clone --quiet --branch "$V" prime-desktop-2026.12.3-rc.9.bundle prime-check
-git -C prime-check verify-tag "refs/tags/$V" && git -C prime-check checkout --quiet "refs/tags/$V"    # must say "Good signature"
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  tar -xzOf prime-desktop-2026.12.3-rc.9.tar.gz prime-linux/layer/system/release/release-keys.asc | gpg --batch --no-autostart --quiet --import
+  git -C prime-check verify-tag "refs/tags/$V"
+' && git -C prime-check checkout --quiet "refs/tags/$V"    # must say "Good signature"
 ```
 
 The last line also switches `prime-check` to exactly the tag it checked. If it
@@ -276,10 +297,15 @@ the installer only if the check passed:
 ```sh
 git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
 cd ~/prime-linux
-export K="$(mktemp -d)"
-GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
 export V="$(git describe --tags --exact-match)"
-GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  gpg --batch --no-autostart --quiet --import layer/system/release/release-keys.asc
+  git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 "
+' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 A good release prints one line with `VALIDSIG`. If it doesn't, the installer
@@ -312,9 +338,14 @@ export V=v2026.12.3-rc.9
 git clone --quiet --branch "$V" ~/Downloads/prime-desktop-2026.12.3-rc.9.bundle ~/prime-linux-$V
 cd ~/prime-linux-$V
 git remote set-url origin https://github.com/sean-morrissey/prime-linux.git
-export K="$(mktemp -d)"
-GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  gpg --batch --no-autostart --quiet --import layer/system/release/release-keys.asc
+  git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 "
+' && git checkout --quiet "refs/tags/$V" && bash install.sh
 ```
 
 If the install is interrupted, run `bash install.sh` again from the same
@@ -439,9 +470,14 @@ export V=v2026.12.3-rc.9
 export FPR="$(echo 'PASTE THE FINGERPRINT HERE' | tr -d ' ')"
 git clone --quiet --branch "$V" https://github.com/sean-morrissey/prime-linux.git ~/prime-linux-$V
 cd ~/prime-linux-$V
-export K="$(mktemp -d)"
-GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
-GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG $FPR " && git checkout --quiet "refs/tags/$V" && bash install.sh --trust-new-key="$FPR"
+bash -e -o pipefail -c '
+  K="$(mktemp -d)"
+  cleanup() { rm -rf -- "${K:?}"; }
+  trap cleanup EXIT
+  export GNUPGHOME="$K"
+  gpg --batch --no-autostart --quiet --import layer/system/release/release-keys.asc
+  git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG $FPR "
+' && git checkout --quiet "refs/tags/$V" && bash install.sh --trust-new-key="$FPR"
 ```
 
    The last line checks the release against your fingerprint. Only if that is right

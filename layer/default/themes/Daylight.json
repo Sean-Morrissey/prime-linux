@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Daylight",
+  "wallpaper": "prime-dune.jpg",
+  "accent": "d97706",
+  "adaptive": true,
+  "mode": "light",
+  "text": "default",
+  "density": "spacious",
+  "layout": "classic"
+}

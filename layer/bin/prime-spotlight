@@ -114,12 +114,6 @@ def theme_accent() -> str:
     return "#34d399"
 
 
-XDG_DATA_DIRS = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
-APP_DIRS = [os.path.join(HOME, ".local/share/applications")] + \
-    [os.path.join(d, "applications") for d in XDG_DATA_DIRS] + [
-    "/var/lib/flatpak/exports/share/applications",
-    os.path.join(HOME, ".local/share/flatpak/exports/share/applications"),
-]
 SKIP_DIRS = {".git", "node_modules", ".cache", ".venv", "venv", "__pycache__",
              ".npm", ".cargo", ".rustup", ".local/share/Trash"}
 MAX_ROWS = 9
@@ -220,44 +214,16 @@ def css_bytes() -> bytes:
 
 # ── sources ────────────────────────────────────────────────────────────────────
 
-def _desktop_field(text: str, key: str) -> str:
-    """A key from the [Desktop Entry] group only (not from Actions)."""
-    head = text.split("\n[", 1)[0] if text.lstrip().startswith("[Desktop Entry]") else text
-    m = re.search(rf"^{key}=(.*)$", head, re.M)
-    return (m.group(1) if m else "").strip()
-
-
 def load_apps() -> list:
-    """[(name, exec, desktop_id, comment)] from every XDG applications dir."""
-    out, seen = [], set()
-    for d in APP_DIRS:
-        try:
-            names = sorted(os.listdir(d))
-        except OSError:
-            continue
-        for fn in names:
-            if not fn.endswith(".desktop") or fn in seen:
-                continue
-            seen.add(fn)
-            path = os.path.join(d, fn)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except OSError:
-                continue
-            if _desktop_field(text, "NoDisplay").lower() == "true":
-                continue
-            if _desktop_field(text, "Hidden").lower() == "true":
-                continue
-            if _desktop_field(text, "Type") not in ("", "Application"):
-                continue
-            name = _desktop_field(text, "Name")
-            exe = _desktop_field(text, "Exec")
-            if not name or not exe:
-                continue
-            did = fn[:-len(".desktop")]
-            APP_ICONS[did] = _desktop_field(text, "Icon")
-            out.append((name, exe, did, _desktop_field(text, "Comment")))
+    """Use the same XDG priority and hidden-app rules as Settings and shortcuts."""
+    import prime_apps
+    APP_ICONS.clear()
+    out = []
+    for name, entry in prime_apps.installed().items():
+        if entry["name"] and entry["exec"]:
+            did = name.removesuffix(".desktop")
+            APP_ICONS[did] = entry["icon"]
+            out.append((entry["name"], entry["exec"], did, entry["comment"]))
     return out
 
 
@@ -785,6 +751,8 @@ def route(kind: str, main: str, sub: str, query: str) -> tuple:
         return ("open_project", sub)
     if kind in ("path", "asset"):
         return ("open_path", sub)
+    if kind in ("choose", "reveal"):
+        return (kind, sub)
     if kind == "setting":
         return ("run_setting", sub)                    # prime-menu --run <row id>
     if kind == "math":
@@ -794,6 +762,11 @@ def route(kind: str, main: str, sub: str, query: str) -> tuple:
     if query.startswith("/") and WEB_SEARCH.startswith("https://") and "{}" in WEB_SEARCH:
         return ("web", query.lstrip("/").strip())
     return ("ask", query) if ASKER and not query.startswith("/") else ("none", "")
+
+
+def file_command(action, path):
+    flags = {"open_path": [], "reveal": ["--reveal"], "choose": ["--choose"]}
+    return [os.path.join(LAYER, "bin", "prime-open"), *flags[action], "--", path]
 
 
 def result_actions(kind: str, path: str) -> list:
@@ -806,8 +779,9 @@ def result_actions(kind: str, path: str) -> list:
     if kind in ("path", "asset"):
         return [
             ("path", "Open", path, ""),
-            ("path", "Open containing folder", os.path.dirname(path), ""),
+            ("reveal", "Show in Files", path, ""),
             ("copy_path", "Copy path", path, ""),
+            ("choose", "Open with…", path, ""),
         ]
     return []
 
@@ -1286,9 +1260,9 @@ class Spotlight(Gtk.Window):
             if os.access(launcher, os.X_OK):
                 detached([launcher, "--project", os.path.basename(payload)])
             else:
-                detached(["xdg-open", payload])
-        elif action == "open_path":
-            detached(["xdg-open", payload])
+                detached(file_command("open_path", payload))
+        elif action in ("open_path", "choose", "reveal"):
+            detached(file_command(action, payload))
 
     @staticmethod
     def _sync_keycap(row, _old):
@@ -1392,8 +1366,8 @@ class Spotlight(Gtk.Window):
         self.hide_now()
         if action == "launch_app":
             detached(["gtk-launch", payload])
-        elif action == "open_path":
-            detached(["xdg-open", payload])
+        elif action in ("open_path", "choose", "reveal"):
+            detached(file_command(action, payload))
         elif action == "remote":
             if payload in read_catalog()[1]:
                 detached([os.path.join(HOME, ".local/bin/prime-command"), "--project", payload])
@@ -1402,7 +1376,7 @@ class Spotlight(Gtk.Window):
             if os.access(launcher, os.X_OK):
                 detached([launcher, "--project", os.path.basename(payload)])
             else:
-                detached(["xdg-open", payload])
+                detached(file_command("open_path", payload))
         elif action == "run_setting":
             detached(setting_command(payload))
         elif action == "do":
@@ -1649,7 +1623,10 @@ def selftest() -> int:
         with patch.object(win, "hide_now"), patch(__name__ + ".detached") as launch:
             win.run_row(1)
             check("containing folder opens through the file manager",
-                  launch.call_args.args == (["xdg-open", "/tmp/example-art"],))
+                  launch.call_args.args == ([os.path.join(LAYER, "bin/prime-open"), "--reveal", "--", "/tmp/example-art/Asta.png"],))
+            win.run_row(3)
+            check("Open with keeps the file and requests the chooser",
+                  launch.call_args.args == ([os.path.join(LAYER, "bin/prime-open"), "--choose", "--", "/tmp/example-art/Asta.png"],))
         with patch.object(win, "hide_now"), patch(__name__ + ".copy_to_clipboard") as copy:
             win.run_row(2)
             check("copy uses the selected file's exact path",

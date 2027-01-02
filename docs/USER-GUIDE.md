@@ -55,10 +55,15 @@ install CachyOS first, the normal way.
    ```sh
    git clone --branch stable https://github.com/sean-morrissey/prime-linux.git ~/prime-linux
    cd ~/prime-linux
-   export K="$(mktemp -d)"
-   GNUPGHOME="$K" gpg --quiet --import layer/system/release/release-keys.asc
    export V="$(git describe --tags --exact-match)"
-   GNUPGHOME="$K" git verify-tag --raw "refs/tags/$V" 2>&1 | grep '^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 ' && git checkout --quiet "refs/tags/$V" && bash install.sh
+   bash -e -o pipefail -c '
+     K="$(mktemp -d)"
+     cleanup() { rm -rf -- "${K:?}"; }
+     trap cleanup EXIT
+     export GNUPGHOME="$K"
+     gpg --batch --no-autostart --quiet --import layer/system/release/release-keys.asc
+     git verify-tag --raw "refs/tags/$V" 2>&1 | grep "^\[GNUPG:\] VALIDSIG 0AE7A676C46F21B872496E1C16B2F32C7FC8B7F5 "
+   ' && git checkout --quiet "refs/tags/$V" && bash install.sh
    ```
 
 5. You should see a line with `VALIDSIG`, then the installer. If there is no such
@@ -121,7 +126,7 @@ Everything in this guide is also in Settings or Prime Search, so you never *need
   → **Make a website into an app**. It gets its own window and icon.
 - **Close a window**: Super+Q, or the ✕ button at the right of the window's title bar.
 - **The dock**: move the pointer to the bottom edge of the screen. Click an app to open or
-  switch to it; right-click to pin or unpin it; the grid button opens Start.
+  switch to it; right-click to pin or unpin it; the launcher button opens Start.
 
 ### Settings
 - Press **Super+I** to open Settings. Type a few words in the search box to find a setting.
@@ -132,7 +137,13 @@ Everything in this guide is also in Settings or Prime Search, so you never *need
 - **Just say it**: Super+Space, then type what you want — "wifi off", "louder", "mute", "do not disturb", "bigger text", "accent blue", "mouse settings", "take a screenshot", "something's wrong", "get a file back" — and press Enter. Prime does it straight away; no AI needed.
 - To undo a saved preference, open **About & Help** and select **Undo the last change made here**.
 
+### Files
+- Press **Super+E** to open your preferred file manager. Choose it in **Settings → Apps → Default apps → Files**.
+- With **Super+Space**, select a file and press **Tab**. Choose **Show in Files** to find it or **Open with…** to pick an app for this file. Tick the checkbox only if you want to change the default for that file type.
+- For desktop files and folders, use **Super+right-click** on the desktop. Creating a second folder gives it a new name.
+
 ### Windows and workspaces
+- On Hyprland 0.57, **Super+Home** brings covered floating windows back inside the visible desktop.
 - Open a terminal with **Super+T** or **Super+Enter** and start typing.
   To let the pointer change the active window, turn on **Settings → Appearance → Focus follows mouse**.
 - Drag a window by its title bar and release on **1–5** in the top bar.

@@ -157,13 +157,15 @@ echo "one way in"
 : > "$T/out"
 ck "no page pipes a script from the internet into a shell" "! git grep -nE 'curl[^|]*boot\.sh[^|]*\| *bash' -- README.md boot.sh docs ':!docs/audits' ':!docs/RE[DV]*'"
 ck "every clone command in the guides names stable or a release" "! grep -nE 'git clone.*prime-linux(\.git)?' README.md docs/INSTALL.md docs/USER-GUIDE.md docs/PRIME-LAYER.md | grep -vE -- '--branch (stable|\"\\\$V\") '"
+# Isolate the verification folders created by the published instructions.
+mkdir -m 700 "$T/guide-tmp" || exit 1
 # each guide's install commands, run as written in both shells CachyOS people have,
 # with "GitHub" and the fingerprint swapped for the ones made here
 git -C "$UP" switch -q stable
 guide() { # guide <file> <shell>: its block with the signature check
     awk '/^ *```sh$/ {b=""; p=1; next} /^ *```$/ {if (b ~ /--branch stable/ && b ~ /VALIDSIG/) {printf "%s", b; exit} p=0} p {sub(/^ +/, ""); b=b $0 "\n"}' "$1" |
         sed "s#https://github.com/sean-morrissey/prime-linux.git#$UP#; s/VALIDSIG [0-9A-Z]*/VALIDSIG $(fpr good)/" > "$T/block"
-    rm -rf "$HOME/prime-linux"; ( cd "$HOME" && timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
+    rm -rf "$HOME/prime-linux"; ( cd "$HOME" && TMPDIR="$T/guide-tmp" timeout 60 "$2" "$T/block" ) > "$T/out" 2>&1 </dev/null; }
 shells=(bash); if command -v fish >/dev/null; then shells+=(fish); else echo "  SKIP  the guides in fish (not installed)"; fi
 for sh in "${shells[@]}"; do for f in README.md docs/INSTALL.md docs/USER-GUIDE.md; do
     guide "$f" "$sh"; ck "$f in $sh: the signed release installs" "grep -q 'INSTALLER-RAN v5' $T/out"
@@ -177,4 +179,5 @@ if git rev-parse -q --verify 'refs/tags/v2026.12.2^{commit}' >/dev/null; then
     new_pkgs="$(comm -13 <(git show v2026.12.2:os/arch/packages.txt | pkgs) <(pkgs < os/arch/packages.txt))"
     ck "every package added since v2026.12.2 is named in the upgrade steps" "for p in \$new_pkgs; do grep -q \"\$p\" docs/INSTALL.md || exit 1; done"
 else echo "  SKIP  packages added since v2026.12.2 (that tag is not in this checkout)"; fi
+ck "the install examples clean up their temporary folders" '! compgen -G "$T/guide-tmp/*"'
 echo; [ $fail = 0 ] && echo "ALL PASSED" || echo "$fail FAILED"; exit $fail

@@ -142,7 +142,7 @@ def launch(*args):
 
 
 # What "default app" means, kind by kind: the first type is the one read back and
-# shown; every type in the list is set together, so a browser opens links and pages.
+# shown. Group related formats only when the app advertises support for them.
 DEFAULT_KINDS = (
     ("Web browser", ("x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml")),
     ("Email", ("x-scheme-handler/mailto",)),
@@ -152,6 +152,15 @@ DEFAULT_KINDS = (
     ("Music", ("audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav")),
     ("Videos", ("video/mp4", "video/x-matroska", "video/webm")),
     ("PDFs", ("application/pdf",)),
+    ("Documents", ("application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                   "application/vnd.oasis.opendocument.text", "application/msword")),
+    ("Spreadsheets", ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      "application/vnd.oasis.opendocument.spreadsheet", "application/vnd.ms-excel")),
+    ("Presentations", ("application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                       "application/vnd.oasis.opendocument.presentation", "application/vnd.ms-powerpoint")),
+    ("Archives", ("application/zip", "application/x-7z-compressed", "application/x-tar",
+                  "application/x-compressed-tar", "application/vnd.rar")),
+    ("Calendar", ("text/calendar",)),
 )
 LOGIN_MARK = "X-Prime-Login-Item"
 
@@ -170,17 +179,6 @@ def config_home() -> str:
     return os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 
 
-def mimeapps_default(mime: str) -> str:
-    """The desktop id the user's mimeapps.list names for a type, even if that app
-    is gone — Gio quietly skips a missing one, which is exactly what has to be shown."""
-    text = read(os.path.join(config_home(), "mimeapps.list"))
-    section = re.search(r"^\[Default Applications\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
-    if not section:
-        return ""
-    m = re.search(rf"^{re.escape(mime)}=([^;\n]*)", section.group(1), re.M)
-    return m.group(1).strip() if m else ""
-
-
 def autostart_dir() -> str:
     return os.path.join(config_home(), "autostart")
 
@@ -197,8 +195,11 @@ def login_items() -> list:
         if "hidden by Prime" in text:
             continue
         get = lambda k: (re.search(rf"^{k}=(.*)$", text, re.M) or [None, ""])[1].strip()
-        exe = get("TryExec") or (shlex.split(get("Exec"))[0] if get("Exec") else "")
-        missing = bool(exe) and not (shutil.which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK)))
+        try:
+            exe = get("TryExec") or (shlex.split(get("Exec")) or [""])[0]
+        except ValueError:
+            exe = ""
+        missing = not exe or not (shutil.which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK)))
         out.append({"id": f, "path": path, "name": get("Name") or f[:-8], "on": get("Hidden").lower() != "true",
                     "missing": missing, "ours": get(LOGIN_MARK).lower() == "true"})
     return out
@@ -1434,7 +1435,7 @@ PAGES = [
     ("bluetooth", "Bluetooth", "bluetooth-symbolic", "headphones mouse speaker pair devices scan connect forget"),
     ("sound", "Sound", "audio-volume-high-symbolic", "volume speakers headphones microphone mute output input hdmi headset mode per app mixer"),
     ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light warmth temperature vrr adaptive sync refresh rate hz screenshot snip print capture"),
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio profiles gallery adaptive import export wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
     ("dock", "Dock", "go-bottom-symbolic", "dock taskbar launcher pinned apps hide autohide size position bottom left right"),
     ("bar", "Top Bar", "view-continuous-symbolic", "top bar menu bar panel status bar clock seconds date weekday day tray icons system tray status network bluetooth battery percentage stats cpu memory workspaces media now playing restart bar missing bar"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
@@ -3906,6 +3907,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             win.toast("Couldn't read the current appearance")
             return False
         args = (theme_tool, "--studio-apply", wallpaper or now["wallpaper"], accent or now["accent"], now["text"])
+        if accent is not None:
+            args += (now["mode"], now["density"], "0")
 
         def then(good, why):
             if good:
@@ -3946,7 +3949,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         state = {"value": current}
 
         def take(hx):
-            if hx == state["value"]:
+            if hx == state["value"] and not (studio_state() or {}).get("adaptive"):
                 return
             state["value"] = hx
             r.set_subtitle(GLib.markup_escape_text(dict((v, n) for n, v in ACCENTS).get(hx, f"Custom · #{hx}")))
@@ -4025,6 +4028,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         return g
 
     def p_appearance(win):
+        import prime_profile_ui as profile_ui
         page = Adw.PreferencesPage()
         tok = prime_tokens.load_tokens()
         st = managed()
@@ -4053,6 +4057,29 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         ga = group(page)
         accent_hex = accent
         accent = accent_row(win, ga, accent_hex)
+        def toggle_adaptive(want):
+            background(win, lambda: act(os.path.join(BIN, "prime-theme"), "--set-adaptive", "on" if want else "off"),
+                       "Wallpaper colours on" if want else "Manual accent restored", "Couldn't change colours")
+            return True, ""
+
+        adaptive = switch(win, ga, "Adaptive colours",
+                          "Match the wallpaper. High contrast keeps its own palette.",
+                          tok["adaptive"], toggle_adaptive)
+        profile_tool = os.path.join(BIN, "prime-settings")
+
+        def save_profile():
+            form_dialog(win, "Save desktop profile", "Save the wallpaper, colours, text size, window style and bar layout.",
+                        [("Profile name", False)], "Save", lambda values: background(
+                            win, lambda: act(profile_tool, "profile", "save", values[0].strip()),
+                            "Desktop profile saved", "Couldn't save the profile"))
+
+        buttons_row(ga, "Desktop profiles", "Preview a look, import a theme or share your own.",
+                    [("Save…", save_profile, ""), ("Browse", lambda: profile_ui.browse(
+                        win, act, quietly, pick_file, confirm), "")])
+        if any((Path(CFG) / f).is_file() for f in ("profile-previous.json", "profile-pending.json")):
+            buttons_row(ga, "Previous desktop", "Restore the look and layout from before the last profile change.",
+                        [("Restore", lambda: background(win, lambda: act(profile_tool, "profile", "undo"),
+                                                       "Previous desktop restored", "Couldn't restore the profile"), "")])
         wall = wallpaper_group(win, page, now)
 
         layout = tile_picker([("free", "Free", draw_layout("free", accent_hex)), ("tidy", "Side by side", draw_layout("tidy", accent_hex))],
@@ -4101,6 +4128,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             if page.get_root() is None:
                 return False
             now2 = studio_state() or {}
+            if "adaptive" in now2:
+                adaptive.prime_value = now2["adaptive"]
+                adaptive.set_active(adaptive.prime_value)
             mode_now = prime_tokens.load_tokens().get("mode", tok["mode"])
             tok["mode"] = mode_now
             for fb, value in ((modes, mode_now),):
@@ -4431,10 +4461,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                                                        win.toast("Starting the top bar…")), "suggested")],
                         "dialog-warning-symbolic")
 
-        gc = group(page, "Clock", "In the middle of the bar. Click it for the full date, right-click for its menu.")
+        gc = group(page, "Clock", "Click the clock for the full date or right-click for its menu.")
         prev = Adw.ActionRow(title="", subtitle="On the top bar now")
         prev.add_prefix(Gtk.Image.new_from_icon_name("preferences-system-time-symbolic"))
         gc.add(prev)
+        import prime_profile_ui as profile_ui
+        from prime_profiles import LAYOUTS
+        if (Path(HOME) / ".config/waybar/config.jsonc").exists():
+            info(gc, "Bar layout", "Your own Waybar configuration controls the layout.")
+        else:
+            layout = Adw.ComboRow(title="Bar layout", model=Gtk.StringList.new(list(LAYOUTS.values())))
+            current = st.get("bar_layout", "classic")
+            layout.set_selected(list(LAYOUTS).index(current) if current in LAYOUTS else 0)
+            layout.connect("notify::selected", lambda row, _p: profile_ui.preview(
+                win, list(LAYOUTS)[row.get_selected()], layout=True) if row.get_selected() < len(LAYOUTS) else None)
+            gc.add(layout)
         fmt = cfg["clock"].get("format", "") if isinstance(cfg.get("clock"), dict) else ""
         # prime-bar only composes the clock while it is one of its own formats
         custom = bool(fmt) and not re.fullmatch(r"\{:((%a|%b %e|%a %b %e)   )?%[IH]:%M(:%S)?( %p)?\}", fmt)
@@ -5779,14 +5820,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         a = desktop_app(app_id)
         if a is None:
             return False, "That app isn't installed any more"
+        supported = set(a.get_supported_types() or ())
+        targets = [m for m in mimes if m in supported]
+        if not targets or mimes[0] not in targets:
+            return False, "That app doesn't list support for this file type."
         try:
-            for m in mimes:
-                a.set_as_default_for_type(m)
+            for mime in targets:
+                if not a.set_as_default_for_type(mime):
+                    return False, f"Couldn’t save the default for {mime}. Check your other defaults."
+            for mime in targets:
+                now = Gio.AppInfo.get_default_for_type(mime, False)
+                if not now or now.get_id() != app_id:
+                    return False, f"Another setting controls {mime}. Check your other defaults."
         except GLib.Error as e:
-            return False, "Couldn't save that — " + e.message[:80]
-        # Read it back the way any app will ask.
-        now = Gio.AppInfo.get_default_for_type(mimes[0], False)
-        return done(now is not None and now.get_id() == app_id, f"{a.get_display_name()} opens these now")
+            return False, "Couldn’t save every default. " + e.message[:80]
+        return True, f"{a.get_display_name()} opens these now"
 
     def login_item_picker(win):
         """Choose an installed app to open at login."""
@@ -5854,9 +5902,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g, "Make a website into an app", "WhatsApp, YouTube, Gmail… in their own windows", ["prime-webapp"], "Create…")
 
         g2 = group(page, "Default apps", "What opens each kind of thing")
+        defaults = prime_apps.user_defaults()
         for label, mimes in DEFAULT_KINDS:
-            choices = apps_for(mimes[0])
-            named = mimeapps_default(mimes[0])
+            choices = [a for a in apps_for(mimes[0]) if mimes[0] in (a.get_supported_types() or ())]
+            named = defaults.get(mimes[0], [""])[0]
             now = Gio.AppInfo.get_default_for_type(mimes[0], False)
             gone = bool(named) and desktop_app(named) is None
             if not choices:
@@ -5884,13 +5933,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return done(read(tl).splitlines()[0] == app_id, "Terminal changed")
             choice(win, g2, "Terminal", "", [(a.get_display_name(), a.get_id()) for a in terms], first, set_terminal)
 
-        gs = group(page, "Shortcut apps", "What each app shortcut opens. Automatic picks the best one you have installed")
+        gs = group(page, "Shortcut apps", "Automatic uses your matching default app first, then an installed alternative.")
         have = prime_apps.installed()
         picked = prime_apps.chosen()
         for kind, spec in prime_apps.KINDS.items():
             found = prime_apps.choices(kind, have)
             label = f"{spec['label']}  ·  {spec['keys']}"
-            auto = prime_apps.resolve(kind, have, use_choice=False)
+            auto = prime_apps.resolve(kind, have, use_choice=False, defaults=defaults)
             if not found and not auto:
                 opener(gs, label, "None installed yet", ["gnome-software", "--mode=overview"], "Find one")
                 continue

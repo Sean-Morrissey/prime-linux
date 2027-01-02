@@ -442,6 +442,21 @@ def apply_items(cfg, settings):
         l[:] = [m for m in l if m not in empty]
 
 
+def apply_layout(cfg, layout):
+    """Move existing modules only. Preserve all user visibility and add-on choices."""
+    if layout not in ("workspaces", "media"):
+        return
+    left, center, right = (cfg[k] for k in ("modules-left", "modules-center", "modules-right"))
+    chosen = ({"hyprland/workspaces", "ext/workspaces"} if layout == "workspaces" else
+              {"custom/mediaPrev", "custom/mediaPlay", "custom/mediaNext", "custom/media"})
+    moved = [m for m in left if m in chosen]
+    if not moved:  # a hidden workspace/media group keeps the clock centered
+        return
+    left[:] = [m for m in left if m not in chosen]
+    right[:0] = [m for m in center if m == "clock"]
+    center[:] = moved + [m for m in center if m != "clock"]
+
+
 def build(which, write=True):
     cfg_name, css_name = FILES[which]
     default_cfg = os.path.join(LAYER, "default/waybar", cfg_name)
@@ -501,6 +516,8 @@ def build(which, write=True):
         use_ext_workspaces(cfg)
     if which != "side":
         apply_items(cfg, settings)
+        if not own:
+            apply_layout(cfg, settings.get("bar_layout"))
     # waybar doesn't expand ~ in image paths
     for k, v in cfg.items():
         if isinstance(v, dict) and isinstance(v.get("path"), str):

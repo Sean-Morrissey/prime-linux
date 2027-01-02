@@ -80,7 +80,7 @@ phase2-gate	tests/check-row-text.py	30
 phase2-gate	tests/check-settings-display.sh	27
 phase2-gate	tests/check-settings-notifications.sh	27
 phase2-gate	tests/check-settings-accounts.sh	28
-phase2-gate	tests/check-settings-apps.sh	24
+phase2-gate	tests/check-settings-apps.sh	26
 phase2-gate	tests/check-settings-datetime.sh	36
 phase2-gate	tests/check-lock-clock.sh	4
 phase2-gate	tests/check-settings-region.sh	21
@@ -122,7 +122,7 @@ rc3	tests/check-retired-commands.sh	22
 core	tests/check-core.py	4
 rc6	tests/check-grub-watcher.sh	66
 rc6	tests/check-e2e-lib.sh	30
-rc6	tests/check-core-adapters.py	27
+rc6	tests/check-core-adapters.py	35
 rc6	tests/check-addon-kit.py	95
 rc6	tests/check-welcome-narrow.sh	578
 rc6	tests/check-identity-metadata.py	19
@@ -132,7 +132,7 @@ rc6	tests/check-signing-governance.sh	32
 rc6	tests/check-public-install-policy.sh	ALL PASSED
 rc6	tests/check-key-move.sh	124
 rc6	tests/addons-in-container.sh	64
-rc6	tests/core-matrix-in-container.sh	172 (4 not tested: Alpine has no package adapter)
+rc6	tests/core-matrix-in-container.sh	196 (4 not tested: Alpine has no package adapter)
 rc6-backfill	tests/check-doctor-breakage.sh	25
 rc6-backfill	tests/check-shellcheck.sh	ALL PASSED
 rc6-backfill	tests/check-file-history.sh	17
@@ -145,3 +145,7 @@ rc6-backfill	tests/check-plain-fixes.sh	14
 rc6-backfill	tests/check-welcome.py	11
 rc6-backfill	tests/check-setup-window.py	successful exit
 rc6-backfill	tests/check-text-size.py	successful exit
+desktop-foundation	tests/check-desktop-foundation.py	21
+desktop-foundation	tests/check-profiles.py	14
+desktop-foundation	tests/check-media-stream.py	4
+desktop-foundation	tests/check-files.py	8

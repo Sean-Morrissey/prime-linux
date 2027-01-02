@@ -17,7 +17,8 @@ COLUMNS = {
     "Command planning": ["plan_blender", "plan_unknown_app", "plan_folder", "plan_terminal", "plan_display"],
     "Package installation": ["install_native", "install_needs_confirm", "install_no_sudo", "offline_install",
                              "catalogue_audit"],
-    "Portable actions": ["blender_absent_preview", "addon_create", "addon_validate", "addon_run",
+    "Single-file preview": ["preview_check", "preview_flatpak", "preview_files"],
+    "Portable actions": ["blender_absent_preview", "addon_create", "addon_validate", "addon_run", "addon_install",
                          "shipped_preview", "remove_preview", "remove_core", "remove_leftovers"],
 }
 DESKTOP = ["plan_folder", "plan_terminal", "plan_display"]
@@ -39,7 +40,39 @@ def summary(results, checks):
     return "pass"
 
 
+def verify(path, targets):
+    """A successful shell exit or a nonempty table alone is not coverage."""
+    if not targets or len(targets) != len(set(targets)) or set(targets) - NAMES.keys():
+        raise ValueError("Choose at least one known matrix target, once each.")
+    checks = {"container", *(c for group in COLUMNS.values() for c in group)}
+    required = {(name, check) for name in targets for check in checks}
+    skipped = {("alpine", c) for c in ("install_needs_confirm", "install_no_sudo",
+                                        "offline_install", "catalogue_audit")}
+    with open(path, encoding="utf-8", newline="") as source:
+        table = csv.reader(source, delimiter="\t", quoting=csv.QUOTE_NONE)
+        if next(table, []) != ["distro", "image", "check", "result", "detail"]:
+            raise ValueError("Incorrect matrix header.")
+        for row in table:
+            if len(row) != 5 or not all(row):
+                raise ValueError(f"Incomplete matrix row at line {table.line_num}.")
+            distro, image, check, result, detail = row
+            key = distro, check
+            if key not in required:
+                raise ValueError(f"Duplicate or unexpected check for {distro} / {check}.")
+            required.remove(key)
+            if result != "pass" and not (result == "not tested" and key in skipped):
+                raise ValueError(f"Unsuccessful check for {distro} / {check}.")
+    if required:
+        raise ValueError(f"{len(required)} checks missing, starting with {min(required)}.")
+
+
 def main():
+    if sys.argv[1] == "--verify":
+        try:
+            verify(sys.argv[2], sys.argv[3:])
+        except ValueError as error:
+            sys.exit(f"FAIL  Core matrix incomplete. {error}")
+        return
     path, revision = sys.argv[1], sys.argv[2]
     rows = list(csv.DictReader(open(path, encoding="utf-8"), delimiter="\t", quoting=csv.QUOTE_NONE))
     order = list(dict.fromkeys(r["distro"] for r in rows))
@@ -50,9 +83,9 @@ def main():
            f"`tests/core-matrix-in-container.sh` at revision `{revision}`. Each distribution ran the packaged "
            "Core and add-on archives in a fresh container as an ordinary user with sudo. Containers have no "
            "graphical session.", "",
-           "| Distribution | Image | Detection | Command planning | Package installation | Portable actions "
+           "| Distribution | Image | Detection | Command planning | Package installation | Single-file preview | Portable actions "
            "| Desktop integration | Complete desktop support |",
-           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for d in order:
         results = by[d]
         cells = [summary(results, checks) for checks in COLUMNS.values()]
@@ -72,6 +105,7 @@ def main():
             "without a terminal or `--yes` Core stops (exit 28); an account without sudo rights stops (exit 25); "
             "with no network and no package lists Core says so (exit 27); every native name in the catalogue "
             "exists in the image's enabled repositories.",
+            "- The **single-file preview** checks the host, plans a user Flatpak and previews file opening offline.",
             "- **Portable actions**: Blender's add-on action explains what to install when Blender is absent; "
             "a personal add-on is created, validated and run; a shipped add-on action previews; `remove-core` "
             "deletes the Core folder and leaves the personal add-on, the installed app and everything else.",

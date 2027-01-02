@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Dusk",
+  "wallpaper": "prime-dusk.jpg",
+  "accent": "c084fc",
+  "adaptive": true,
+  "mode": "dark",
+  "text": "default",
+  "density": "compact",
+  "layout": "workspaces"
+}

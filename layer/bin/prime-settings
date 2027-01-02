@@ -9,6 +9,7 @@ needed, preceded by a desktop backup, written to the audit log, and undoable.
   prime-settings run <tool> ['{"arg": …}']    do one thing yourself (no permission check)
   prime-settings undo                         undo the last change
   prime-settings log [N]                      what was changed, in plain words
+  prime-settings profile list                 saved looks and layouts (see docs/PROFILES.md)
   prime-settings autonomy [LEVEL]             show / set how much Prime may do on its own:
                                                 suggest (ask me first) · auto-user · auto-all
   prime-settings status                       current settings as JSON
@@ -31,6 +32,7 @@ import fcntl
 import glob
 import json
 import os
+from pathlib import Path
 import pwd
 import re
 import shlex
@@ -60,12 +62,6 @@ BACKUPS = os.path.join(HOME, ".config-backups/desktop")
 TOOLS_FILE = os.path.join(LAYER, "default/prime-tools.json")
 LADDER_TEMPLATE = os.path.join(REPO, "templates/capability-ladder.yaml")
 WALLDIRS = [os.path.join(LAYER, "wallpapers"), os.path.join(HOME, "Pictures/Wallpapers")]
-APPDIRS = [os.path.join(d, "applications") for d in
-           os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")] + [
-    os.path.join(HOME, ".local/share/applications"),
-    "/var/lib/flatpak/exports/share/applications",
-    os.path.join(HOME, ".local/share/flatpak/exports/share/applications")]
-
 BEGIN = "# >>> Prime settings >>>"
 END = "# <<< Prime settings <<<"
 
@@ -177,17 +173,7 @@ def load_tools():
 
 def read_theme():
     t = {"WALL": os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "ACCENT": "60a5fa"}
-    try:
-        for line in open(THEME):
-            if "=" in line:
-                k, v = line.rstrip("\n").split("=", 1)
-                try:
-                    v = shlex.split(v)[0] if v else ""
-                except ValueError:
-                    pass
-                t[k] = v
-    except OSError:
-        pass
+    t.update(_theme_conf())
     return t
 
 
@@ -195,7 +181,8 @@ def read_theme():
 def settings_lock():
     os.makedirs(CFG, exist_ok=True)
     lock_path = os.path.join(CFG, ".settings.lock")
-    with open(lock_path, "w", encoding="utf-8") as lf:
+    fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "w") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         yield
 
@@ -535,7 +522,7 @@ def render_block(state):
     if "rounding" in s:
         dec.append(f"    rounding = {int(s['rounding'])}")
     blur_on = None
-    if s.get("reduce_motion") == "on":
+    if s.get("reduce_motion") == "on" or s.get("appearance_mode") == "high-contrast":
         blur_on = "false"
     elif "blur" in s:
         blur_on = "true" if s["blur"] == "on" else "false"
@@ -669,7 +656,7 @@ def write_hypr(state):
     """Render the block, check the whole config with Hyprland, then swap it in."""
     if not os.path.exists(HYPR):
         raise Refuse("your window-manager settings file (~/.config/hypr/hyprland.conf) is missing — run the health check")
-    old = open(HYPR).read()
+    old = Path(HYPR).read_text()
     new = with_block(old, render_block(state))
     if new == old:
         return
@@ -808,7 +795,7 @@ def _apply_notifications(previous, s):
         run([tool, "--quiet-hours-tick"])
 
 
-BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items")
+BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items", "bar_layout")
 
 
 def bar_catalogue():
@@ -894,29 +881,29 @@ def apply_night_light(value, temp=None, settings=None):
     run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
 
-def sync_layout(state):
+def sync_layout(state, previous):
     """Regenerate theme tokens when layout or theme-coupled settings change."""
     s = state["settings"]
     want_free = s.get("window_layout", "tidy") != "tidy"
     theme_hypr = os.path.join(CFG, "theme/hyprland.conf")
     th = read_theme()
-    need_apply = False
     if "appearance_mode" in s and th.get("MODE", "dark") != s["appearance_mode"]:
         run([os.path.join(BIN, "prime-theme"), "--set-mode", s["appearance_mode"]])
     if "reduce_motion" in s:
         want_rm = "1" if s["reduce_motion"] == "on" else "0"
         if th.get("REDUCE_MOTION", "0") != want_rm:
             run([os.path.join(BIN, "prime-theme"), "--set-motion", s["reduce_motion"]])
+    density = s.get("look", "standard")
+    if previous.get("look") != s.get("look") and th.get("DENSITY", "standard") != density:
+        run([os.path.join(BIN, "prime-theme"), "--set-density", density])
     try:
-        content = open(theme_hypr, encoding="utf-8").read()
+        content = Path(theme_hypr).read_text(encoding="utf-8")
     except OSError:
         return                                  # no theme yet: prime-theme --apply writes it at install
     has_free = "windowrule = float on, match:class .*" in content
-    if has_free != want_free or any(k in s for k in (
+    if has_free != want_free or any(previous.get(k) != s.get(k) for k in (
             "look", "gaps", "gaps_in", "gaps_out",
             "rounding", "border_size", "blur", "blur_size", "animations", "cursor_size")):
-        need_apply = True
-    if need_apply:
         run([os.path.join(BIN, "prime-theme"), "--apply"])
         if live():
             run(["hyprctl", "reload"])
@@ -959,7 +946,7 @@ def apply_state(state):
         _apply_clock()
     elif any(previous.get(k) != s.get(k) for k in BAR_KEYS) and live():
         run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
-    sync_layout(state)
+    sync_layout(state, previous)
     changed = [f for f, k in TIMER_KEYS if previous.get(k) != s.get(k)]
     if changed:
         sync_timers(*changed)
@@ -1130,28 +1117,9 @@ def shortcut_rows(st=None):
 
 
 def desktop_apps(category=None):
-    apps, seen = [], set()
-    for d in APPDIRS:
-        for f in sorted(glob.glob(os.path.join(d, "*.desktop"))):
-            did = os.path.basename(f)
-            if did in seen:
-                continue
-            try:
-                txt = open(f, errors="ignore").read()
-            except OSError:
-                continue
-            sec = txt.split("[Desktop Action")[0]
-            if re.search(r"^(NoDisplay|Hidden)=true", sec, re.M):
-                continue
-            name = re.search(r"^Name=(.*)$", sec, re.M)
-            cats = re.search(r"^Categories=(.*)$", sec, re.M)
-            if not name:
-                continue
-            if category and not (cats and category in cats.group(1).split(";")):
-                continue
-            seen.add(did)
-            apps.append({"id": did, "name": name.group(1).strip()})
-    return apps
+    import prime_apps
+    return [{"id": did, "name": entry["name"]} for did, entry in prime_apps.installed().items()
+            if not category or category in entry["cats"]]
 
 
 def resolve_app(target, category=None):
@@ -1212,11 +1180,13 @@ def t_set_accent(a):
     label = f"{c} (#{hexv})" if c in COLORS else f"#{hexv}"
 
     def do():
-        old = read_theme().get("ACCENT", "60a5fa")
+        choices = read_theme()
+        old = choices.get("ACCENT", "60a5fa")
         r = run([os.path.join(BIN, "prime-theme"), "--set-accent", hexv])
         if r.returncode != 0:
             raise Refuse(r.stderr.strip() or "the theme switcher failed")
-        return f"The accent colour is now {label}.", {"op": "accent", "value": old}
+        return f"The accent colour is now {label}.", {"op": "accent", "value": old,
+                                                     "adaptive": choices.get("ADAPTIVE") == "1"}
     return Plan(f"switch the accent colour to {label}", do)
 
 
@@ -1477,8 +1447,9 @@ def t_change_setting(a):
             st["settings"].setdefault("mouse_natural_scroll", st["settings"]["natural_scroll"])
         st["settings"][name] = val
         if name == "reduce_motion":
+            # Reduced motion suppresses blur in render_block and the theme.
+            # Leave the independent blur preference intact when switching back.
             st["settings"]["animations"] = "off" if val == "on" else "on"
-            st["settings"]["blur"] = "off" if val == "on" else "on"
         elif name == "night_light_temp" and str(st["settings"].get("night_light", "off")).isdigit():
             # Night light "on" is stored as its temperature, so changing the
             # warmth has to move with it. A schedule keeps its own value.
@@ -1892,7 +1863,10 @@ def do_undo(e):
     warning = ""
     op = u.get("op")
     if op == "accent":
-        run([os.path.join(BIN, "prime-theme"), "--set-accent", u["value"]])
+        theme = os.path.join(BIN, "prime-theme")
+        if run([theme, "--set-accent", u["value"]]).returncode or (
+                u.get("adaptive") and run([theme, "--set-adaptive", "on"]).returncode):
+            raise Refuse("Couldn't restore the previous colours.")
     elif op == "wall":
         if u.get("value") and os.path.exists(u["value"]):
             run([os.path.join(BIN, "prime-theme"), "--set-wall", u["value"]])
@@ -2033,16 +2007,9 @@ _SECTION_KEYS = {
 
 def _theme_conf() -> dict:
     """prime-theme's saved choices (~/.config/prime/theme.conf), as written."""
-    out = {}
-    try:
-        with open(os.path.join(CFG, "theme.conf"), encoding="utf-8") as f:
-            for line in f:
-                k, _, v = line.rstrip("\n").partition("=")
-                if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION"):
-                    out[k] = shlex.split(v)[0] if v.strip() else ""
-    except (OSError, ValueError):
-        return {}
-    return out
+    from prime_tokens import parse_theme_conf
+    return {k: v for k, v in parse_theme_conf(Path(THEME)).items()
+            if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION", "ADAPTIVE")}
 
 
 def _restore_theme(t: dict) -> list:
@@ -2054,7 +2021,7 @@ def _restore_theme(t: dict) -> list:
     # the colours and sizes first, over a wallpaper Studio always accepts; the wallpaper
     # itself afterwards through --set-wall, which takes any file name the person had
     if run([theme, "--studio-apply", tide, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
-            t.get("MODE") or "dark", t.get("DENSITY") or "standard"]).returncode != 0:
+            t.get("MODE") or "dark", t.get("DENSITY") or "standard", t.get("ADAPTIVE") or "0"]).returncode != 0:
         missed.append("the colours and sizes")
     wall = t.get("WALL", "")
     if wall and not os.path.isfile(wall):
@@ -2071,7 +2038,8 @@ def _restore_theme(t: dict) -> list:
         missed.append("showing it on screen now (it's saved, and shows once you sign out and back in)")
     now = _theme_conf()                    # what was written, not what was asked for
     for k, what in (("ACCENT", "the accent colour"), ("TEXT", "the text size"), ("MODE", "light or dark"),
-                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion")):
+                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion"),
+                    ("ADAPTIVE", "adaptive colours")):
         if k in t and t[k] != now.get(k, "") and what not in missed and \
                 not (what in ("the accent colour", "the text size", "light or dark", "the window style")
                      and "the colours and sizes" in missed):
@@ -2122,7 +2090,7 @@ def t_reset_settings(a):
                 except ValueError:
                     now = {}
                 run([theme, "--studio-apply", os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "60a5fa",
-                     now.get("text", "default") if sec == "appearance" else "default"])
+                     now.get("text", "default") if sec == "appearance" else "default", "dark", "standard", "0"])
             for args in looks:
                 run([theme] + args)
             if looks:
@@ -2317,6 +2285,12 @@ def main(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd = argv[0]
+    if cmd == "profile":
+        if os.environ.get("PRIME_ACTOR") == "ai":
+            print("Only you can manage desktop profiles.", file=sys.stderr)
+            return 1
+        from prime_profiles import command
+        return command(sys.modules[__name__], argv[1:])
     if cmd == "--tap-guard":
         print("blocked" if tap_guard() else "available")
         return 0

@@ -35,6 +35,8 @@ app files-example "Files Example" "inode/directory;" "System;FileManager;"
 app text-example "Text Example" "text/plain;" "Utility;TextEditor;"
 app viewer-example "Viewer Example" "image/png;image/jpeg;image/gif;image/webp;application/pdf;" "Graphics;Viewer;"
 app player-example "Player Example" "audio/mpeg;audio/flac;audio/ogg;audio/x-wav;video/mp4;video/x-matroska;video/webm;" "AudioVideo;Player;"
+app office-a "Office Alpha" "application/zip;application/x-tar;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;" "Office;"
+app office-b "Office Beta" "application/zip;application/vnd.openxmlformats-officedocument.wordprocessingml.document;" "Office;"
 app term-a "Terminal Alpha" "" "System;TerminalEmulator;"
 app term-b "Terminal Beta" "" "System;TerminalEmulator;"
 # An app at login that has since been uninstalled.
@@ -157,7 +159,7 @@ def audit(win):
     # ── default apps ─────────────────────────────────────────────────────
     show()
     r = rows()
-    for kind in ("Web browser", "Email", "Files", "Text files", "Pictures", "Music", "Videos", "PDFs", "Terminal"):
+    for kind in ("Web browser", "Email", "Files", "Text files", "Pictures", "Music", "Videos", "PDFs", "Terminal", "Documents", "Spreadsheets", "Presentations", "Archives", "Calendar"):
         assert kind in r, (kind, sorted(r))
     passed("a row for every kind of thing: links, mail, folders, text, pictures, music, videos, PDFs, terminal")
     # what fits this computer (PRIME_DETECT above: a graphics card), above Getting apps
@@ -206,6 +208,16 @@ def audit(win):
         assert xdg_default("x-scheme-handler/mailto") == exe + ".desktop"
         assert gio_open("mailto:someone@example.org").startswith(exe), opened()
     passed("email links go to the chosen mail app, switched both ways")
+    for row, primary, secondary in (
+            ("Archives", "application/zip", "application/x-tar"),
+            ("Documents", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             "application/vnd.oasis.opendocument.text")):
+        show()
+        pick(rows()[row][0], "Office Alpha")
+        pick(rows()[row][0], "Office Beta")
+        assert xdg_default(primary) == "office-b.desktop"
+        assert xdg_default(secondary) == "office-a.desktop"
+        passed(row + " updates only the formats a selected application supports")
     capture(win, "apps-defaults")
 
     # A default that points at an app which has since been removed.

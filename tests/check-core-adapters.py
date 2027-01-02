@@ -65,7 +65,8 @@ exit "${STUB_FAIL:-0}"
 TOOLS = ["sudo", "pacman", "apt-get", "apt-cache", "dnf", "zypper", "flatpak", "xdg-open", "gio",
          "xdg-terminal-exec", "kitty", "konsole", "ptyxis", "xfce4-terminal", "gnome-control-center",
          "systemsettings", "xfce4-display-settings", "nwg-displays", "prime-system-settings",
-         "gtk-launch", "nautilus", "dolphin", "thunar"]
+         "gtk-launch", "nautilus", "dolphin", "thunar", "wdisplays", "cinnamon-settings",
+         "mate-display-properties", "lxqt-config-monitor", "qterminal", "mate-terminal", "cosmic-term"]
 
 
 class Base(unittest.TestCase):
@@ -117,6 +118,27 @@ class Base(unittest.TestCase):
         return [line for line in self.log.read_text().splitlines() if line]
 
 
+class Coverage(unittest.TestCase):
+    def test_incomplete_matrix_cannot_pass(self):
+        import runpy
+        tools = runpy.run_path(str(ROOT / "tools/core-compatibility.py"))
+        verify = tools["verify"]
+        checks = ["container", *(c for group in tools["COLUMNS"].values() for c in group)]
+        lines = [f"arch\timage\t{c}\tpass\tok\n" for c in checks]
+        header = "distro\timage\tcheck\tresult\tdetail\n"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "result.tsv"
+            path.write_text(header + "".join(lines))
+            verify(path, ["arch"])
+            with self.assertRaises(ValueError):
+                verify(path, ["arch", "fedora"])
+            for changed in ([], lines[:-1], lines + [lines[-1]], lines + ["broken\n"],
+                            [line.replace("pass", "not tested") for line in lines]):
+                path.write_text(header + "".join(changed))
+                with self.assertRaises(ValueError):
+                    verify(path, ["arch"])
+
+
 class Detection(Base):
     def test_families(self):
         for key, (_, family, manager, immutable) in RELEASES.items():
@@ -138,6 +160,7 @@ class Detection(Base):
         (self.root / "run").mkdir()
         (self.root / "run/ostree-booted").touch()
         self.assertEqual(json.loads(self.cli("status", "--json")[0])["immutable"], "rpm-ostree")
+        (self.root / "run/ostree-booted").unlink()
         self.tools("pacman")
         self.release("arch")
         self.drop("pacman")
@@ -230,12 +253,55 @@ class Planning(Base):
         self.release("microos")
         self.tools("zypper", "sudo")
         _, err = self.cli("install", "--yes", "blender", code=prime_distro.MISSING)
-        self.assertIn("prime-core install flatpak", err)
+        self.assertIn("software tools supplied with this image", err)
+        self.assertNotIn("prime-core install flatpak", err)
         self.tools("flatpak")
         self.cli("install", "--yes", "blender")
         self.assertTrue(any(c.startswith("flatpak install --user --noninteractive flathub org.blender.Blender")
                             for c in self.calls()), self.calls())
         self.assertFalse(any(c.startswith(("zypper", "sudo")) for c in self.calls()))
+
+    def test_image_derivatives_do_not_use_host_packages(self):
+        self.tools("pacman", "dnf", "apt-get", "sudo", "flatpak")
+        for distro, base in (("steamos", "arch"), ("bazzite", "fedora"), ("bluefin", "fedora"),
+                             ("aurora", "fedora"), ("blendos", "arch"), ("secureblue", "fedora"),
+                             ("vanilla", "debian"), ("child", '"arch steamos"')):
+            (self.root / "etc/os-release").write_text(f"ID={distro}\nID_LIKE={base}\n")
+            info = json.loads(self.cli("check", "--json")[0])
+            self.assertFalse(info["desktop_base"])
+            self.assertEqual(info["native_apps"], [])
+            self.assertIn("flatpak install --user", self.cli("plan", "blender")[0])
+            self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
+        self.assertFalse(self.calls())
+
+    def test_image_markers_take_priority_over_native_managers(self):
+        self.tools("dnf", "apt-get", "sudo", "flatpak")
+        release = self.root / "etc/os-release"
+        for text in ("ID=fedora\nVARIANT_ID=example-atomic", 'ID=child\nID_LIKE="fedora ostree"'):
+            release.write_text(text + "\n")
+            self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
+        (self.root / "run").mkdir()
+        (self.root / "run/ostree-booted").touch()
+        release.write_text("ID=bluefin\nID_LIKE=fedora\n")
+        _, err = self.cli("plan", "git", code=prime_distro.IMMUTABLE)
+        self.assertNotIn("rpm-ostree install", err)
+        (self.root / "run/ostree-booted").unlink()
+        (self.root / "etc/abroot").mkdir()
+        self.release("debian")
+        self.assertEqual(json.loads(self.cli("check", "--json")[0])["native_apps"], [])
+        self.assertIn("flatpak install --user", self.cli("plan", "blender")[0])
+        self.cli("install", "git", "--yes", code=prime_distro.IMMUTABLE)
+        self.assertFalse(self.calls())
+
+    def test_explicit_flatpak_plan(self):
+        self.tools("flatpak", "sudo")
+        for key in ("void", "alpine", "fedora", "arch"):
+            output = self.plan(key, "--flatpak", "blender", "blender")[0]
+            self.assertIn("flatpak install --user flathub org.blender.Blender", output)
+            self.assertEqual(output.count("org.blender.Blender"), 1)
+            self.assertNotIn("sudo", output)
+            self.plan(key, "--flatpak", "blender", "git", code=prime_distro.UNAVAILABLE)
+        self.assertFalse(self.calls())
 
 
 class Installing(Base):
@@ -365,7 +431,8 @@ class Roles(Base):
 
     def test_terminal_per_desktop(self):
         for name, tool in [("Hyprland", "kitty"), ("GNOME", "ptyxis"), ("KDE", "konsole"),
-                           ("XFCE", "xfce4-terminal"), ("ubuntu:GNOME", "ptyxis")]:
+                           ("XFCE", "xfce4-terminal"), ("ubuntu:GNOME", "ptyxis"),
+                           ("mate", "mate-terminal"), ("lxqt", "qterminal"), ("cosmic", "cosmic-term")]:
             with self.subTest(desktop=name):
                 env = self.desktop(name, tool, "konsole")
                 self.assertEqual(self.preview(env, "terminal")[0], tool)
@@ -379,6 +446,10 @@ class Roles(Base):
         for name, tool, line in [("GNOME", "gnome-control-center", "gnome-control-center display"),
                                  ("KDE", "systemsettings", "systemsettings kcm_kscreen"),
                                  ("XFCE", "xfce4-display-settings", "xfce4-display-settings"),
+                                 ("X-Cinnamon:GNOME", "cinnamon-settings", "cinnamon-settings display"),
+                                 ("MATE", "mate-display-properties", "mate-display-properties"),
+                                 ("LXQt", "lxqt-config-monitor", "lxqt-config-monitor"),
+                                 ("sway", "wdisplays", "wdisplays"),
                                  ("Hyprland", "nwg-displays", "nwg-displays"),
                                  ("Hyprland", "prime-system-settings", "prime-system-settings --page display")]:
             with self.subTest(desktop=name, tool=tool):
@@ -387,6 +458,8 @@ class Roles(Base):
         _, err = self.preview(env, "display", code=prime_distro.MISSING)
         self.assertIn("gnome-control-center", err)
         _, err = self.preview(self.desktop("sway", "gnome-control-center"), "display", code=prime_distro.MISSING)
+        self.assertIn("wdisplays", err)
+        _, err = self.preview(self.desktop("other", "gnome-control-center"), "display", code=prime_distro.MISSING)
         self.assertIn("no display settings tool", err)
 
     def test_files_open_a_path(self):
@@ -419,6 +492,45 @@ class Roles(Base):
                          f"gio launch {apps / 'org.gnome.Calculator.desktop'}")
         _, err = self.preview(env, "music", code=prime_distro.MISSING)
         self.assertIn("No music app", err)
+
+    def test_fast_lookup_and_user_overrides(self):
+        import prime_apps as apps
+        folders = [self.home / ".local/share", self.tmp / "share"]
+        for folder in folders:
+            (folder / "applications").mkdir(parents=True)
+        entry = "[Desktop Entry]\nType=Application\nName=Notes\nCategories=TextEditor;\n"
+        for name in ("obsidian.desktop", "other.desktop"):
+            (folders[1] / "applications" / name).write_text(entry)
+        override = folders[0] / "applications/obsidian.desktop"
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(apps, "_data_dirs", return_value=folders):
+            with mock.patch.object(apps, "installed", side_effect=AssertionError("unnecessary full scan")):
+                self.assertEqual(apps.resolve("notes"), "obsidian.desktop")
+            for contents in (entry + "Hidden=true\n", entry + "NoDisplay=true\n", "broken", "x" * 1048577):
+                override.write_text(contents)
+                self.assertEqual(apps.resolve("notes"), "other.desktop")
+                self.assertNotIn("obsidian.desktop", apps.installed())
+            override.unlink()
+            os.mkfifo(override)
+            self.assertEqual(apps.resolve("notes"), "other.desktop")
+            tmp = self.home / ".config/prime/shortcut-apps.json.tmp"
+            tmp.parent.mkdir(parents=True)
+            sentinel = self.home / "keep"
+            sentinel.write_text("unchanged")
+            tmp.symlink_to(sentinel)
+            apps.choose("notes", "other.desktop")
+            self.assertEqual(sentinel.read_text(), "unchanged")
+
+    def test_check_only_inspects_the_host(self):
+        self.release("arch")
+        self.tools(*TOOLS)
+        info = json.loads(self.cli("check", "--json", XDG_CURRENT_DESKTOP="KDE")[0])
+        self.assertTrue(info["desktop_base"])
+        self.assertEqual(info["tools"]["display"], "systemsettings")
+        self.assertFalse(info["display_environment"])
+        self.assertIn("git", info["native_apps"])
+        self.assertNotIn("git", info["flatpak_apps"])
+        self.assertFalse(self.calls())
+        self.assertEqual(list(self.home.iterdir()), [])
 
 
 class Removal(Base):
@@ -575,8 +687,9 @@ class CompatibilityPage(unittest.TestCase):
         self.assertEqual(cells[2], "pass")
         self.assertTrue(cells[4].startswith("fail (install_native"))
         self.assertEqual(cells[5], "not tested")
-        self.assertNotIn("verified", cells[6])
-        self.assertEqual(cells[7], "no")
+        self.assertEqual(cells[6], "not tested")
+        self.assertNotIn("verified", cells[7])
+        self.assertEqual(cells[8], "no")
 
 
 if __name__ == "__main__":

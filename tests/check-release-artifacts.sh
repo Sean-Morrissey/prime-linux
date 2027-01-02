@@ -34,7 +34,8 @@ if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]; then
 fi
 ck "build 1"                                   "bash '$REPO/tools/build-release.sh' ${dirty[*]} $V '$T/a'"
 ck "build 2 (with an incremental bundle too)"  "bash '$REPO/tools/build-release.sh' ${dirty[*]} --from \$(git -C '$REPO' describe --tags --abbrev=0 --match 'v*' HEAD^) $V '$T/b'"
-expected="prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS-uncompressed SHA256SUMS"
+expected="prime-release-keys.asc prime-core-$V.pyz prime-planner-$V.html prime-core-$V.tar.gz prime-addons-$V.tar.gz prime-addon-toolkit-$V.tar.gz prime-desktop-$V.tar.gz prime-desktop-$V.bundle prime-linux-$V-source.tar.gz SHA256SUMS-uncompressed SHA256SUMS"
+ck "standalone verification key matches the committed public key" "cmp '$T/a/prime-release-keys.asc' <(git -C '$REPO' show HEAD:layer/system/release/release-keys.asc)"
 ck "every artifact is there"                   "for f in $expected; do [ -s '$T/a/'\$f ] || { echo \"missing \$f\"; exit 1; }; done"
 for d in INSTALL.md RECOVERY.md; do
     if git -C "$REPO" cat-file -e "HEAD:docs/$d" 2>/dev/null; then
@@ -102,6 +103,43 @@ ck "source is exactly the committed tree"      "[ \"\$(cd '$S' && find . \\( -ty
 ck "the desktop bundle clones to the release commit" "git clone -q '$T/a/prime-desktop-$V.bundle' '$T/clone' && [ \"\$(git -C '$T/clone' rev-parse HEAD)\" = \"\$(git -C '$REPO' rev-parse HEAD)\" ] && git -C '$T/clone' diff --quiet HEAD \$(git -C '$REPO' rev-parse HEAD^{tree})"
 ck "the bundle keeps the earlier release tags" "for t in \$(git -C '$REPO' tag --merged HEAD --list 'v*'); do git -C '$T/clone' rev-parse -q --verify refs/tags/\$t >/dev/null || { echo \"no \$t\"; exit 1; }; done"
 
+echo "== portable downloads"
+cat > "$T/portable.py" <<'PYCODE'
+from pathlib import Path
+import base64, hashlib, json, os, subprocess, sys, zipfile
+tree, version = Path(sys.argv[1]), sys.argv[2]
+pyz = tree / f"prime-core-{version}.pyz"
+with zipfile.ZipFile(pyz) as z:
+    assert z.testzip() is None
+    assert sorted(z.namelist()) == sorted(["__main__.py","prime_apps.py","prime_roles.py",
+                                           "prime_catalogue.json","prime_distro.py","LICENSE"])
+    z.extractall(tree.parent/"x-preview")
+page = (tree/f"prime-planner-{version}.html").read_text()
+code = page.split("<script>")[1].split("</script>")[0]
+assert "script-src 'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'" in page
+assert "default-src 'none'" in page
+targets=json.loads(code.split("const targets = ")[1].splitlines()[0].removesuffix(";"))
+home = tree.parent/"empty-home"
+home.mkdir()
+def run(*args, rc=0):
+    result = subprocess.run([sys.executable, "-I", pyz, *args], cwd=home,
+        env=dict(HOME=str(home), PRIME_OS_ROOT=str(home), PATH="/usr/bin:/bin", LANG="C.UTF-8"),
+        capture_output=True, text=True, timeout=10)
+    assert result.returncode == rc, (args, result.stderr)
+    return result.stdout
+assert "Preview an app request" in run()
+assert not json.loads(run("check", "--json"))["desktop_base"]
+def commands(plan):
+    return plan["setup"] + [plan["prefix"]+" "+plan["package"]]
+assert run("plan","--flatpak","blender").splitlines()==commands(targets["other"]["apps"]["blender"])
+assert targets["ubuntu"]["apps"]["firefox"]["source"]=="Flatpak"
+assert commands(targets["debian"]["apps"]["firefox"])==["sudo apt-get install -- firefox-esr"]
+for verb in ("install","addon","remove-core"):
+    run(verb, rc=2)
+assert not list(home.iterdir())
+PYCODE
+ck "portable preview and planner agree, work offline and leave the home untouched" "python3 -I '$T/portable.py' '$T/a' '$V'"
+
 echo "== nothing personal in any archive"
 # The gate's own author scan, on each unpacked tree that has shipped parts …
 for tree in "$C" "$D"; do
@@ -158,7 +196,7 @@ for where in hits[:20]:
 print(f"  {'PASS' if not hits else 'FAIL'}  {len(hits)} personal-detail lines in the unpacked archives")
 sys.exit(1 if hits else 0)
 PY
-python3 "$T/personal.py" "$REPO/tests/check-identity-metadata.py" "$T/x-core" "$T/x-addons" "$T/x-toolkit" "$T/x-desktop" "$T/x-source" "$T/a/INSTALL.md" "$T/a/RECOVERY.md" > "$T/personal.out" 2>&1; rc=$?
+python3 "$T/personal.py" "$REPO/tests/check-identity-metadata.py" "$T/x-core" "$T/x-addons" "$T/x-toolkit" "$T/x-desktop" "$T/x-source" "$T/x-preview" "$T/a/prime-planner-$V.html" "$T/a/INSTALL.md" "$T/a/RECOVERY.md" > "$T/personal.out" 2>&1; rc=$?
 grep -E '^  (SKIP|NOTE|FAIL)' "$T/personal.out"
 ck "no full name, personal email or handle in any archive" "[ $rc = 0 ] && ! grep -q '^  SKIP' '$T/personal.out'"
 

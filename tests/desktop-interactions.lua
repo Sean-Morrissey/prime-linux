@@ -34,6 +34,16 @@ cursor = {x=-1200,y=749}
 tick(2)
 expect("--show 88")
 layers = {bar,hotspot,dock}
+tick(1)
+layers = {bar,hotspot}
+tick(8)
+assert(#commands == 0, "an app click must not reopen a dismissed dock")
+cursor.y = 500
+tick(1)
+cursor.y = 749
+tick(1)
+expect("--show 88")
+layers = {bar,hotspot,dock}
 cursor = {x=-600,y=694}
 tick(10)
 cursor.y=300
@@ -73,3 +83,47 @@ expect("prime-snap drop")
 plugins={{name="prime-workspace-drop"}}
 gesture(true,100,-34)
 assert(#commands==0, "native move takes precedence over edge snap")
+
+-- Decorations sit above the client origin, including on an offset output.
+local pending, moved
+hl.timer = function(fn, opts) assert(opts.type == "oneshot"); pending = fn end
+hl.get_config = function(k)
+  return ({["general.border_size"]=2, ["plugin.hyprbars.bar_height"]=26})[k]
+end
+hl.dsp.window.move = function(spec) return spec end
+hl.dispatch = function(spec) moved = spec end
+hl.get_windows = function() return {window} end
+mon.scale, mon.transform, mon.width, mon.height = 1.5, 1, 1200, 1920
+mon.reserved = {left=0, top=34, right=0, bottom=0}
+window.monitor, window.mapped, window.visible, window.floating = mon, true, true, true
+dofile(layer.."/workarea.lua")
+bindings.release()
+assert(not pending and not moved, "leave ordinary clicks alone")
+window.at.y = -42
+bindings.release()
+window.address = "0x123"
+pending()
+assert(not moved, "focus change must never move another window")
+bindings["SUPER + Home"]()
+assert(moved and moved.x == -980 and moved.y == 12, "clear bar, title and border")
+window.at = {x=-410,y=550}
+bindings.release()
+pending()
+assert(moved.x == -552 and moved.y == 418, "respect rotation and fractional scale")
+moved, window.fullscreen = nil, 2
+bindings["SUPER + Home"]()
+window.fullscreen, window.floating = 0, false
+bindings["SUPER + Home"]()
+window.floating, window.visible = true, false
+bindings["SUPER + Home"]()
+assert(not moved, "skip fullscreen, tiled and invisible windows")
+
+-- Hyprland also fires config.reloaded in --verify-config, where get_layers
+-- can crash the verifier. Arm the listener on real session events only.
+local events = {}
+hl.on = function(name, fn) events[name] = fn end
+prime.dock_timer = nil
+hl.timer = function() error("timer started before a session event") end
+dofile(layer.."/dock.lua")
+assert(events["window.active"] and events["layer.opened"])
+assert(not events["config.reloaded"])

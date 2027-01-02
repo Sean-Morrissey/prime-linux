@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@HASH@'; base-uri 'none'; form-action 'none'">
+<title>App planner · Prime Linux</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:auto;max-width:1170px;padding:28px clamp(18px,5vw,60px);background:#0d0e13;color:#f5f6fa;font:16px/1.5 Inter,system-ui,sans-serif}
+header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #30313b;padding-bottom:19px;font-weight:650}
+header b{color:#82b8ff;font-size:22px;letter-spacing:-1px}header span,footer,p,small{color:#b1b5c3;font-weight:400}
+h1,h2,h3{line-height:1.15;letter-spacing:-.035em}h1{font-size:clamp(36px,5vw,52px);margin:36px 0 10px}
+p{margin:0 0 22px;max-width:680px}main{display:grid;grid-template-columns:1.23fr 1fr;gap:32px}
+h2{margin:0;font-size:23px}h3{font-size:17px;margin:18px 0 10px}section,aside{min-width:0}
+aside{background:#181b24;border:1px solid #343946;border-radius:20px;padding:24px;align-self:start;position:sticky;top:20px}
+button,select{font:inherit;cursor:pointer;padding:9px 15px;border-radius:10px;background:#1a1d27;color:inherit;border:1px solid #373a45}
+button{font-size:14px;font-weight:600}select{width:100%;margin:8px 0 22px}
+:focus-visible{outline:3px solid #9ec6ff;outline-offset:2px}button:hover,select:hover,.app:hover{border-color:#82b8ff}
+button:disabled{opacity:.52;cursor:default}#copy{background:#8abcff;border-color:transparent;color:#061627}
+#sets{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#sets button{border-radius:40px;padding:7px 12px;color:#bfdcff}
+#apps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.app{display:flex;align-items:center;gap:11px;cursor:pointer;padding:10px;background:#181a23;border:1px solid #2a2e3b;border-radius:12px;font-size:15px}
+.app:has(:checked){background:#1a2a43;border-color:#558bc7}
+input{width:18px;height:18px;accent-color:#80b8fc;flex-shrink:0}
+small{display:block;font-size:13px}.app span{overflow-wrap:anywhere}.app small{font-size:12px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,monospace;background:#10121a;color:#b4dfbe;padding:16px;border-radius:12px;max-height:41vh;overflow:auto}
+#note{font-size:14px;color:#c6cad4;margin-top:12px}#warn{color:#ffd38b;margin:10px 0}#feedback{min-height:24px;color:#afd4ff}
+footer{border-top:1px solid #31343f;padding-top:18px;margin-top:32px;font-size:13px}
+@media(max-width:800px){main{grid-template-columns:1fr}aside{position:static;grid-row:1;padding:16px}pre{max-height:200px}main{gap:22px}}
+@media(max-width:410px){.app{padding:7px;gap:5px;font-size:13px}header span{font-size:13px}button{padding:8px 11px}}
+</style></head><body>
+<header><b>Prime Linux</b><span>Offline app planner</span></header>
+<h1>Plan your Linux apps</h1>
+<p>Pick your distribution and apps to see the commands. This page works offline and never runs them.</p>
+<noscript>JavaScript is needed for previews. You can also use the Core preview with Python 3.10 or newer.</noscript>
+<main>
+<section>
+<h2>Your apps</h2>
+<div id="sets" role="group" aria-label="Add a selection"></div>
+<div id="apps"></div>
+</section>
+<aside>
+<label for="target"><strong>Linux distribution</strong></label>
+<select id="target"></select>
+<div class="row"><h2 id="count" aria-live="polite">Your plan</h2><button id="reset">Clear all</button></div>
+<div id="warn" role="status"></div>
+<pre id="commands" tabindex="0" aria-label="Command preview"></pre>
+<div class="row"><button id="copy">Copy commands</button><button id="save">Save text file</button></div>
+<small id="feedback" role="status"></small>
+<p id="note"></p>
+<small>Check package availability and read each command before running it. On a managed computer, follow your administrator’s software policy.</small>
+</aside>
+</main>
+<footer><span>The full Prime desktop targets Arch Linux and CachyOS.</span><span>Prime Core · @REV@</span></footer>
+<script>
+"use strict";
+const targets = @ROUTES@;
+const id = key => document.getElementById(key);
+const labels = {code:"Code",obs:"OBS Studio",firefox:"Firefox",blender:"Blender",gimp:"GIMP",git:"Git",
+ "github-cli":"GitHub CLI",libreoffice:"LibreOffice",lutris:"Lutris",ripgrep:"ripgrep",xournalpp:"Xournal++",
+ mangohud:"MangoHud",gamemode:"GameMode",heroic:"Heroic",flatpak:"Flatpak"};
+const sets = {Study:["libreoffice","xournalpp","zotero"],Create:["blender","gimp","inkscape","krita"],
+ Play:["steam","heroic","lutris"],Develop:["git","github-cli","ripgrep","code"],Record:["audacity","kdenlive","obs"]};
+const selected = new Set(["blender","libreoffice"]);
+const controls = new Map();
+for (const [key,t] of Object.entries(targets)) id("target").add(new Option(t.label,key));
+for (const [key,apps] of Object.entries(sets)) {
+ const b = document.createElement("button"); b.textContent = "+ "+key;
+ b.onclick = () => {apps.forEach(a=>selected.add(a)); update()};
+ id("sets").append(b);
+}
+for (const app of Object.keys(targets.other.apps)) {
+ const row = document.createElement("label"), tick = document.createElement("input");
+ const name = document.createElement("span"), source = document.createElement("small");
+ name.textContent = labels[app] || app[0].toUpperCase()+app.slice(1);
+ tick.type = "checkbox"; tick.value = app;
+ tick.onchange = () => {if (tick.checked) selected.add(app); else selected.delete(app); update()};
+ name.append(source); row.className="app"; row.append(tick,name); id("apps").append(row);
+ controls.set(app,{tick,source});
+}
+let output = "";
+function update() {
+ const t = targets[id("target").value], missing = [], native = new Map(), flat = new Map(), setup = new Set();
+ for(const [app,{tick,source}] of controls) {
+  const plan = t.apps[app];
+  tick.checked = selected.has(app); source.textContent = plan ? plan.source : "No route";
+  if(!tick.checked) continue;
+  if(!plan){missing.push(app);continue}
+  const group=plan.source==="Flatpak"?flat:native;
+  for(const cmd of plan.setup) setup.add(cmd);
+  if(!group.has(plan.prefix)) group.set(plan.prefix,new Set());
+  group.get(plan.prefix).add(plan.package);
+ }
+ id("feedback").textContent="";
+ id("count").textContent=selected.size+" app"+(selected.size===1?"":"s")+" selected";
+ id("warn").textContent=missing.length?"No route for "+missing.join(", ")+". Change distribution or uncheck these apps before copying.":"";
+ const lines=group=>Array.from(group,([prefix,apps])=>prefix+" "+Array.from(apps).join(" "));
+ output=[...lines(native),...setup,...lines(flat)].join("\n");
+ id("commands").textContent=output || "Pick an available app to preview its command.";
+ id("save").disabled=id("copy").disabled=!output||missing.length>0;
+ id("note").textContent=[native.size?"Native packages use administrator access.":"",
+  flat.size?"Flatpak must be available. The first Flatpak command adds Flathub for your account if needed. Review that source before proceeding.":""].filter(Boolean).join(" ");
+}
+id("target").onchange=update; id("reset").onclick=()=>{selected.clear();update()};
+id("copy").onclick=async()=>{
+ try {await navigator.clipboard.writeText(output); id("feedback").textContent="Commands copied."}
+ catch {const r=document.createRange();r.selectNodeContents(id("commands"));getSelection().removeAllRanges();
+  getSelection().addRange(r); id("feedback").textContent="Press Ctrl+C to copy the selection."}
+};
+id("save").onclick=()=>{
+ const a=document.createElement("a");
+ const url=URL.createObjectURL(new Blob(["# Prime Linux · "+targets[id("target").value].label+"\n"+output+"\n"],{type:"text/plain"}));
+ a.href=url; a.download="prime-app-plan.txt"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+update();
+</script>
+</body></html>

@@ -13,6 +13,8 @@
 # outside the checkout. Nothing is signed here: the owner signs the tag and
 # SHA256SUMS afterwards (docs/RELEASE.md → Signing the artifacts).
 #
+#   prime-core-VERSION.pyz               Core preview without extraction
+#   prime-planner-VERSION.html           offline app planner
 #   prime-core-VERSION.tar.gz            portable Core (tools/package-core.sh)
 #   prime-addons-VERSION.tar.gz          the official add-on collection (tools/package-core.sh)
 #   prime-addon-toolkit-VERSION.tar.gz   add-on developer docs, schema, examples, shell helpers
@@ -69,6 +71,7 @@ archive() { # archive NAME PREFIX PATHSPEC... — deterministic tar.gz of HEAD
 # ── 1–2. Core and the official collection: tools/package-core.sh decides ─────
 bash tools/package-core.sh "$stage/core" "$version" >/dev/null
 mv "$stage/core/prime-core-$version.tar.gz" "$stage/core/prime-addons-$version.tar.gz" "$stage/"
+mv "$stage/core/prime-core-$version.pyz" "$stage/core/prime-planner-$version.html" "$stage/"
 rm -rf "$stage/core"
 
 # ── 3. the add-on developer toolkit: what a developer needs beyond Core ──────

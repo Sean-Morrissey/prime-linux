@@ -667,8 +667,9 @@ class CompatibilityPage(unittest.TestCase):
         self.assertEqual(cells[2], "pass")
         self.assertTrue(cells[4].startswith("fail (install_native"))
         self.assertEqual(cells[5], "not tested")
-        self.assertNotIn("verified", cells[6])
-        self.assertEqual(cells[7], "no")
+        self.assertEqual(cells[6], "not tested")
+        self.assertNotIn("verified", cells[7])
+        self.assertEqual(cells[8], "no")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 # The release gate: every suite in docs/audits/phase1-close/tests.tsv for the gate
 # groups, each in a throwaway HOME, plus the release checks that need the real
 # environment: the personal-info scans (must not skip) and the docker suites (a
-# clean install, packs, recovery, the add-on lifecycle and the Core matrix in
-# throwaway containers; nothing touches this machine). Without docker those fail.
+# clean install, packs, recovery, the add-on lifecycle, the Core matrix and the
+# account lockout check in throwaway containers; nothing touches this machine). Without docker those fail.
 #
 #   tools/run-gate.sh                    from the repo root; exits non-zero on any failure.
 #                                        Refused at once when `git status --porcelain` is not
@@ -24,10 +24,10 @@ set -eu
 umask 022
 cd "$(dirname "$0")/.."
 manifest="$PWD/docs/audits/phase1-close/tests.tsv"
-groups=(phase2-gate rc5-supplement rc7-supplement release-gate phase-a rc3 core rc6 rc6-backfill)
+groups=(phase2-gate rc5-supplement rc7-supplement rc9-supplement release-gate phase-a rc3 core rc6 rc6-backfill)
 expected_count() {
   case $1 in
-    phase2-gate) echo 42 ;; rc5-supplement) echo 14 ;; rc7-supplement) echo 3 ;; release-gate) echo 2 ;;
+    phase2-gate) echo 42 ;; rc5-supplement) echo 14 ;; rc7-supplement) echo 3 ;; rc9-supplement) echo 2 ;; release-gate) echo 2 ;;
     phase-a) echo 10 ;; rc3) echo 7 ;; core) echo 1 ;; rc6) echo 13 ;; rc6-backfill) echo 12 ;;
   esac
 }
@@ -69,7 +69,7 @@ run_prime_suite() {
   case $suite in
     # docker, not a sandboxed HOME; ~10 min each on a cold cache. No docker is a failure.
     tests/install-in-container.sh|tests/packs-in-container.sh|tests/recovery-in-container.sh|\
-    tests/addons-in-container.sh|tests/core-matrix-in-container.sh)
+    tests/addons-in-container.sh|tests/core-matrix-in-container.sh|tests/lockout-in-container.sh)
       if ! command -v docker >/dev/null; then
         echo "FAIL  docker is not installed: $suite needs it" >"$log"; rc=1; failed=1
       elif env ${PRIME_LEGACY_BASE_REPO:+PRIME_LEGACY_BASE_REPO="$PRIME_LEGACY_BASE_REPO"} \

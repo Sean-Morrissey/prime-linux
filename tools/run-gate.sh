@@ -24,10 +24,10 @@ set -eu
 umask 022
 cd "$(dirname "$0")/.."
 manifest="$PWD/docs/audits/phase1-close/tests.tsv"
-groups=(phase2-gate rc5-supplement rc7-supplement rc9-supplement release-gate phase-a rc3 core rc6 rc6-backfill)
+groups=(phase2-gate rc5-supplement rc7-supplement rc9-supplement desktop-foundation release-gate phase-a rc3 core rc6 rc6-backfill)
 expected_count() {
   case $1 in
-    phase2-gate) echo 42 ;; rc5-supplement) echo 14 ;; rc7-supplement) echo 3 ;; rc9-supplement) echo 2 ;; release-gate) echo 2 ;;
+    phase2-gate) echo 42 ;; rc5-supplement) echo 14 ;; rc7-supplement) echo 3 ;; rc9-supplement) echo 2 ;; desktop-foundation) echo 1 ;; release-gate) echo 2 ;;
     phase-a) echo 10 ;; rc3) echo 7 ;; core) echo 1 ;; rc6) echo 13 ;; rc6-backfill) echo 12 ;;
   esac
 }

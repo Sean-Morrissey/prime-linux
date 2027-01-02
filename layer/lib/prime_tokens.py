@@ -11,12 +11,13 @@ from __future__ import annotations
 import argparse
 import colorsys
 import configparser
-import copy
 import fcntl
 import json
 import os
 import re
 import shlex
+import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -26,13 +27,43 @@ HERE = Path(__file__).resolve()
 LAYER = HERE.parent.parent
 
 
+def _token_value(key: str, default: Any, value: Any) -> bool:
+    """Check the type and syntax before a local override reaches CSS, INI or Hyprland."""
+    if key == "schema":
+        return False
+    if type(default) in (int, float):
+        if type(value) not in (int, float) or not 0 <= value <= 10000:
+            return False
+        if key == "accent_min_contrast":
+            return default <= value <= 21
+        if key.endswith("_alpha"):
+            return value <= 1
+        return type(default) is float or type(value) is int
+    if isinstance(default, list):
+        return isinstance(value, list) and 0 < len(value) <= 32 and all(
+            isinstance(font, str) and re.fullmatch(r"[\w .+-]{1,100}", font) for font in value)
+    if not isinstance(default, str) or not isinstance(value, str) or not value.isprintable():
+        return False
+    if default.startswith("#"):
+        return bool(re.fullmatch(r"#[0-9a-fA-F]{6}", value))
+    if default.startswith("rgba("):
+        return bool(re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?|rgba?\([0-9., %]+\)", value))
+    if key == "shadow_card_css":
+        return bool(re.fullmatch(r"none|[-.0-9px ]+(?:rgba?\([0-9., %]+\)|#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)", value))
+    return bool(re.fullmatch(r"[\w .,+-]{1,160}", value))
+
+
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    out = copy.deepcopy(base)
+    # Unknown fields and malformed leaves cannot replace a whole section. Keep
+    # the rest of a person's valid overrides and the shipped accessibility floors.
+    out = base.copy()
     for k, v in override.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
+        if k not in out:
+            continue
+        if isinstance(v, dict) and isinstance(out[k], dict):
             out[k] = _deep_merge(out[k], v)
-        else:
-            out[k] = copy.deepcopy(v)
+        elif _token_value(k, out[k], v):
+            out[k] = v
     return out
 
 
@@ -137,8 +168,49 @@ def parse_theme_conf(path: Path) -> dict[str, str]:
             val = parts[0] if parts else ""
         except ValueError:
             val = v.strip("'\"")
-        out[k] = val
+        if not any(ord(c) < 32 or ord(c) == 127 for c in val):
+            out[k] = val
     return out
+
+
+def theme_choices(home: Path, layer: Path) -> dict[str, Any]:
+    """One validated read for the picker, Settings and theme compiler."""
+    conf = parse_theme_conf(home / ".config/prime/theme.conf")
+    wall = conf.get("WALL") or str(layer / "wallpapers/prime-tide.jpg")
+    if not Path(wall).is_file():
+        walls = sorted((layer / "wallpapers").glob("*.jpg"))
+        if walls:
+            wall = str(walls[0])
+    accent = conf.get("ACCENT", "").removeprefix("#").lower()
+    text = conf.get("TEXT", "").lower()
+    mode = conf.get("MODE", "").lower()
+    density = conf.get("DENSITY", "").lower()
+    density = {"rounded": "standard", "airy": "spacious"}.get(density, density)
+    return dict(wallpaper=wall,
+                accent=accent if re.fullmatch("[0-9a-f]{6}", accent) else "60a5fa",
+                text=text if text in ("small", "default", "large", "larger") else "default",
+                mode=mode if mode in ("dark", "light", "high-contrast") else "",
+                density=density if density in ("standard", "compact", "sharp", "spacious") else "",
+                reduce_motion=conf.get("REDUCE_MOTION") == "1")
+
+
+def print_choices(home: Path, layer: Path, studio: bool) -> None:
+    choices = theme_choices(home, layer)
+    choices["mode"] = choices["mode"] or "dark"
+    choices["density"] = choices["density"] or "standard"
+    if not studio:
+        # Fixed order, never interpreted as shell code. Paths may contain spaces.
+        fields = [choices[k] for k in ("wallpaper", "accent", "text", "mode", "density")]
+        fields.append("1" if choices["reduce_motion"] else "0")
+        sys.stdout.write("\0".join(fields) + "\0")
+        return
+    try:
+        history = json.loads((home / ".config/prime/theme.previous.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        history = {}
+    if not isinstance(history, dict):
+        history = {}
+    print(json.dumps(dict(choices, previous=bool(history.get("previous")), original=history.get("original"))))
 
 
 def _read_settings(home: Path) -> dict[str, Any]:
@@ -190,38 +262,31 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
     user_tok = home_p / ".config/prime/tokens.json"
     if user_tok.is_file():
         try:
-            u = json.loads(user_tok.read_text(encoding="utf-8"))
+            with user_tok.open("rb") as source:
+                data = source.read(256 * 1024 + 1)
+            u = json.loads(data.decode("utf-8")) if len(data) <= 256 * 1024 else None
             if isinstance(u, dict):
                 raw = _deep_merge(raw, u)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
 
-    conf = parse_theme_conf(home_p / ".config/prime/theme.conf")
+    choices = theme_choices(home_p, layer_p)
     settings = _read_settings(home_p)
-
-    wall = conf.get("WALL") or str(layer_p / "wallpapers/prime-tide.jpg")
-    if not Path(wall).is_file():
-        walls = sorted((layer_p / "wallpapers").glob("*.jpg"))
-        if walls:
-            wall = str(walls[0])
-
-    raw_accent = (conf.get("ACCENT") or "60a5fa").lstrip("#").lower()
-    if not re.fullmatch(r"[0-9a-f]{6}", raw_accent):
-        raw_accent = "60a5fa"
-
-    text_size = (conf.get("TEXT") or "default").lower()
+    wall = choices["wallpaper"]
+    raw_accent = choices["accent"]
+    text_size = choices["text"]
     scales = raw["meta"]["text_scales"]
     if text_size not in scales:
         text_size = "default"
     base_pt = float(scales[text_size])
 
-    mode = (conf.get("MODE") or settings.get("appearance_mode") or "dark").lower()
+    mode = str(choices["mode"] or settings.get("appearance_mode") or "dark").lower()
     if mode not in raw["modes"]:
         mode = "dark"
     palette = dict(raw["modes"][mode])
 
     aliases = raw["meta"].get("density_aliases", {})
-    density_req = (conf.get("DENSITY") or settings.get("look") or "standard").lower()
+    density_req = str(choices["density"] or settings.get("look") or "standard").lower()
     density_name = aliases.get(density_req, density_req)
     if density_name not in raw["meta"]["densities"]:
         density_name = "standard"
@@ -234,7 +299,7 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
     border_size = int(settings.get("border_size", 2 if mode == "high-contrast" else density["border_size"]))
 
     reduce_motion = (
-        conf.get("REDUCE_MOTION") == "1"
+        choices["reduce_motion"]
         or settings.get("reduce_motion") == "on"
         or settings.get("animations") == "off"
     )
@@ -312,7 +377,16 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
     }
 
 
-def _atomic_write(path: Path, content: str, mode: int = 0o644) -> None:
+def _atomic_write(path: Path, content: str, mode: int = 0o644, *, force: bool = False) -> bool:
+    """Avoid desktop reloads for identical files. Replace symlinks, never write through them."""
+    if not force:
+        try:
+            st = path.lstat()
+            data = content.encode("utf-8")
+            if stat.S_ISREG(st.st_mode) and st.st_size == len(data) and path.read_bytes() == data:
+                return False
+        except OSError:
+            pass
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
@@ -321,12 +395,43 @@ def _atomic_write(path: Path, content: str, mode: int = 0o644) -> None:
             f.flush()
         os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
+        return True
     except Exception:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
         raise
+
+
+def _desktop_assets(t: dict[str, Any]) -> None:
+    """Render only changed branding, using the same adjusted accent as the desktop."""
+    home, layer = Path(t["home"]), Path(t["layer"])
+    cfg = home / ".config/prime"
+    out = cfg / "theme"
+    svg, png = out / "mark.svg", out / "mark.png"
+    mark = (layer / "branding/mark.svg").read_text(encoding="utf-8").replace("#f87171", "#" + t["accent"])
+    changed = _atomic_write(svg, mark)
+    if (changed or png.is_symlink() or not png.is_file() or not png.stat().st_size
+            or png.stat().st_mtime_ns < svg.stat().st_mtime_ns):
+        with tempfile.TemporaryDirectory(dir=out) as work:
+            temp = Path(work) / "mark.png"
+            try:
+                subprocess.run(["magick", "-background", "none", "-density", "384", str(svg),
+                                "-resize", "256x256", str(temp)], check=True, timeout=10,
+                               stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                os.replace(temp, png)
+            except (OSError, subprocess.SubprocessError):
+                pass  # optional raster copy, retried next time
+    icons = home / ".local/share/icons/hicolor"
+    if _atomic_write(icons / "scalable/apps/prime-linux.svg", mark):
+        try:
+            subprocess.run(["gtk-update-icon-cache", "-q", "-t", str(icons)], timeout=5,
+                           stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for name in ("prime-logo.txt", "prime-logo.plain.txt"):
+        _atomic_write(cfg / name, (layer / "branding/terminal" / name).read_text(encoding="utf-8"))
 
 
 def _update_ini_key(path: Path, section: str, updates: dict[str, str]) -> None:
@@ -753,20 +858,21 @@ def _render_swaync_css(t: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate_all(home: str | Path | None = None, layer: str | Path | None = None) -> dict[str, Any]:
+def generate_all(home: str | Path | None = None, layer: str | Path | None = None,
+                 *, desktop_assets: bool = False) -> dict[str, Any]:
     """Compile and atomically write all theme files under ~/.config/prime/theme/."""
-    t = load_tokens(home=home, layer=layer)
-    home_p = Path(t["home"])
+    home_p = Path(home or os.path.expanduser("~"))
     out = home_p / ".config/prime/theme"
     out.mkdir(parents=True, exist_ok=True)
     lock_path = home_p / ".config/prime/theme.generate.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(lock_path, "w", encoding="utf-8") as lf:
+    fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "w") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-        _atomic_write(out / "tokens.css", _render_tokens_css(t))
+        t = load_tokens(home=home_p, layer=layer)
+        css_changed = _atomic_write(out / "tokens.css", _render_tokens_css(t))
         _atomic_write(out / "colors.css", _render_colors_css(t))
-        _atomic_write(out / "adw.css", _render_adw_css(t))
         _atomic_write(out / "gtk3.css", _render_gtk3_css(t))
         _atomic_write(out / "qt-colors.conf", _render_qt_colors(t))
         _atomic_write(out / "tokens.rasi", _render_tokens_rasi(t))
@@ -779,7 +885,6 @@ def generate_all(home: str | Path | None = None, layer: str | Path | None = None
         _atomic_write(out / "dock.css", _render_dock_css(t))
         _atomic_write(out / "swayosd.css", _render_swayosd_css(t))
         _atomic_write(out / "swaync.css", _render_swaync_css(t))
-        _atomic_write(out / "resolved.json", json.dumps(t, indent=2) + "\n")
 
         # Keep GTK3 & GTK4 settings.ini aligned atomically
         p = t["palette"]
@@ -800,6 +905,11 @@ def generate_all(home: str | Path | None = None, layer: str | Path | None = None
             qp = home_p / ".config" / qdir / "prime.conf"
             if (home_p / ".config" / qdir.split("/")[0]).is_dir():
                 _atomic_write(qp, _render_qt_colors(t))
+        if desktop_assets:
+            _desktop_assets(t)
+        changed = _atomic_write(out / "resolved.json", json.dumps(t, indent=2) + "\n")
+        # GTK windows watch adw.css. Signal token and motion changes after publishing the rest.
+        _atomic_write(out / "adw.css", _render_adw_css(t), force=css_changed or changed)
 
     return t
 
@@ -953,6 +1063,9 @@ def check_contrast() -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Prime Linux Design Token Compiler")
     ap.add_argument("--generate", action="store_true", help="Write all theme files")
+    ap.add_argument("--desktop-assets", action="store_true", help="Also update desktop icons and print the active accent")
+    ap.add_argument("--studio-state", action="store_true", help="Print the saved choices and undo status")
+    ap.add_argument("--state-fields", action="store_true", help="NUL-separated fields for prime-theme")
     ap.add_argument("--resolved", action="store_true", help="Print resolved tokens JSON")
     ap.add_argument("--check-contrast", action="store_true", help="Verify WCAG contrast matrix")
     ap.add_argument("--home", default=None, help="Override HOME directory")
@@ -960,8 +1073,13 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.check_contrast:
         return check_contrast()
+    if args.state_fields or args.studio_state:
+        print_choices(Path(args.home or Path.home()), Path(args.layer or LAYER), args.studio_state)
+        return 0
     if args.generate:
-        generate_all(home=args.home, layer=args.layer)
+        t = generate_all(home=args.home, layer=args.layer, desktop_assets=args.desktop_assets)
+        if args.desktop_assets:
+            print(t["accent"])
         return 0
     if args.resolved:
         print(json.dumps(load_tokens(home=args.home, layer=args.layer), indent=2))

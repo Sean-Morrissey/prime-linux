@@ -31,6 +31,7 @@ import fcntl
 import glob
 import json
 import os
+from pathlib import Path
 import pwd
 import re
 import shlex
@@ -177,17 +178,7 @@ def load_tools():
 
 def read_theme():
     t = {"WALL": os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "ACCENT": "60a5fa"}
-    try:
-        for line in open(THEME):
-            if "=" in line:
-                k, v = line.rstrip("\n").split("=", 1)
-                try:
-                    v = shlex.split(v)[0] if v else ""
-                except ValueError:
-                    pass
-                t[k] = v
-    except OSError:
-        pass
+    t.update(_theme_conf())
     return t
 
 
@@ -195,7 +186,8 @@ def read_theme():
 def settings_lock():
     os.makedirs(CFG, exist_ok=True)
     lock_path = os.path.join(CFG, ".settings.lock")
-    with open(lock_path, "w", encoding="utf-8") as lf:
+    fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "w") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         yield
 
@@ -894,13 +886,12 @@ def apply_night_light(value, temp=None, settings=None):
     run(["pkill", "-RTMIN+10", "-x", "waybar"])
 
 
-def sync_layout(state):
+def sync_layout(state, previous):
     """Regenerate theme tokens when layout or theme-coupled settings change."""
     s = state["settings"]
     want_free = s.get("window_layout", "tidy") != "tidy"
     theme_hypr = os.path.join(CFG, "theme/hyprland.conf")
     th = read_theme()
-    need_apply = False
     if "appearance_mode" in s and th.get("MODE", "dark") != s["appearance_mode"]:
         run([os.path.join(BIN, "prime-theme"), "--set-mode", s["appearance_mode"]])
     if "reduce_motion" in s:
@@ -908,15 +899,13 @@ def sync_layout(state):
         if th.get("REDUCE_MOTION", "0") != want_rm:
             run([os.path.join(BIN, "prime-theme"), "--set-motion", s["reduce_motion"]])
     try:
-        content = open(theme_hypr, encoding="utf-8").read()
+        content = Path(theme_hypr).read_text(encoding="utf-8")
     except OSError:
         return                                  # no theme yet: prime-theme --apply writes it at install
     has_free = "windowrule = float on, match:class .*" in content
-    if has_free != want_free or any(k in s for k in (
+    if has_free != want_free or any(previous.get(k) != s.get(k) for k in (
             "look", "gaps", "gaps_in", "gaps_out",
             "rounding", "border_size", "blur", "blur_size", "animations", "cursor_size")):
-        need_apply = True
-    if need_apply:
         run([os.path.join(BIN, "prime-theme"), "--apply"])
         if live():
             run(["hyprctl", "reload"])
@@ -959,7 +948,7 @@ def apply_state(state):
         _apply_clock()
     elif any(previous.get(k) != s.get(k) for k in BAR_KEYS) and live():
         run([os.path.join(BIN, "prime-bar"), "reload"], timeout=30)
-    sync_layout(state)
+    sync_layout(state, previous)
     changed = [f for f, k in TIMER_KEYS if previous.get(k) != s.get(k)]
     if changed:
         sync_timers(*changed)
@@ -2033,16 +2022,9 @@ _SECTION_KEYS = {
 
 def _theme_conf() -> dict:
     """prime-theme's saved choices (~/.config/prime/theme.conf), as written."""
-    out = {}
-    try:
-        with open(os.path.join(CFG, "theme.conf"), encoding="utf-8") as f:
-            for line in f:
-                k, _, v = line.rstrip("\n").partition("=")
-                if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION"):
-                    out[k] = shlex.split(v)[0] if v.strip() else ""
-    except (OSError, ValueError):
-        return {}
-    return out
+    from prime_tokens import parse_theme_conf
+    return {k: v for k, v in parse_theme_conf(Path(THEME)).items()
+            if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION")}
 
 
 def _restore_theme(t: dict) -> list:

@@ -124,10 +124,13 @@ class Desktop(unittest.TestCase):
         self.assertEqual(target.read_text(), "personal file")
 
     def test_single_line_wallpaper(self):
-        bad = self.home / "one\ntwo.jpg"
+        bad = self.layer / "wallpapers/one\ntwo.jpg"
         bad.touch()
         self.theme("--set-wall", bad, ok=False)
         self.assertFalse(self.state.exists())
+        self.stub("prime-rofi", 'cat > "$HOME/rows"; exit 1')
+        self.theme("--wallpaper")
+        self.assertNotIn("two.jpg", (self.home / "rows").read_text())
         good = self.home / "an owner's, photo.jpg"
         good.touch()
         self.theme("--set-wall", good)

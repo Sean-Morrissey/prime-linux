@@ -288,9 +288,11 @@ if best:
 pick_wall() {
   local -a files=() names=()
   local f n i choice
-  mapfile -t files < <(for d in "${WALLDIRS[@]}"; do
-            find "$d" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null
-          done | sort)
+  # Rofi uses newlines and control characters to separate rows and fields.
+  while IFS= read -r -d '' f; do
+    [[ "$f" != *[[:cntrl:]]* ]] && files+=("$f")
+  done < <(find "${WALLDIRS[@]}" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) -print0 2>/dev/null | sort -z)
   [ ${#files[@]} -gt 0 ] || { notify "No wallpapers found — put images in ~/Pictures/Wallpapers"; return 1; }
   # a name to read ("Aurora", "Beach trip"), not a file name ("prime-aurora.jpg")
   for f in "${files[@]}"; do

@@ -200,7 +200,7 @@ def main(argv: list[str]) -> int:
             else:
                 try:
                     seconds = float(v)
-                    if not math.isfinite(seconds) or not 0 <= seconds <= 86400:
+                    if not math.isfinite(seconds) or seconds < 0:
                         raise ValueError
                 except ValueError:
                     print(f"prime-bar-watch: invalid interval for {a}", file=sys.stderr)
@@ -289,7 +289,8 @@ def main(argv: list[str]) -> int:
                     waits.append(max(0.0, last_run + every_shown - now))
             if any(s.down_since is not None for s in streams):
                 waits.append(min(FALLBACK, RETRY))
-            timeout = min(waits) if waits else None
+            # Long intervals are valid. Bound each sleep to fit epoll's millisecond timeout.
+            timeout = min(min(waits), 86400) if waits else None
             check_files = len(watched) < len(files)
             for key, _ in sel.select(timeout):
                 s: Source = key.data

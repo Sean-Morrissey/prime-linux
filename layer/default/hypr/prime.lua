@@ -903,6 +903,9 @@ function M.load_conf(path)
     if fh then
       fh:close()
       try("window-dnd.lua", dofile, dnd)
+      if hl.get_config and hl.timer and hl.get_windows then
+        try("workarea.lua", dofile, M.home .. "/.local/share/prime-linux/layer/default/hypr/workarea.lua")
+      end
     end
   end
   if hl and hl.timer and hl.get_layers and hl.get_cursor_pos then

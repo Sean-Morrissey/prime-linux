@@ -145,6 +145,10 @@ if [ "$WHAT" = "drop" ]; then
     fi
 fi
 
+# A floating client's reported y is below its compositor title bar. Account
+# for that decoration in each slot, including the lower half of the screen.
+TITLE="$(hyprctl getoption plugin:hyprbars:bar_height -j 2>/dev/null | jq -r '.int // 0' 2>/dev/null)" || TITLE=0
+[[ "$TITLE" =~ ^[0-9]{1,3}$ ]] || TITLE=0
 half_w=$(( (MW - GAP * 3) / 2 ))
 half_h=$(( (MH - GAP * 3) / 2 ))
 full_w=$(( MW - GAP * 2 ))
@@ -160,6 +164,9 @@ case "$WHAT" in
     *) echo "prime-snap: use left, right, up, tl, tr, bl, br or drop" >&2; exit 2 ;;
 esac
 
+Y=$((Y + TITLE))
+H=$((H - TITLE))
+(( W > 0 && H > 0 )) || exit 1
 if [ "$DRY" = 1 ]; then
     echo "cursor ${CX:-0},${CY:-0} on monitor ${MX},${MY} ${MW}x${MH} -> $WHAT ${W}x${H} at ${X},${Y}"
     exit 0

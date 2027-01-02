@@ -377,6 +377,7 @@ pick_theme() {
 case "${1:-}" in
   --desktop)    live || exit 0
                 read_theme || exit 1
+                python3 -IB "$LAYER/lib/prime_workarea.py" || true
                 exec pcmanfm-qt --desktop --set-wallpaper "$WALL" --wallpaper-mode zoom ;;
   --apply)      with_theme_lock regenerate ;;
   --studio-state) exec python3 "$LAYER/lib/prime_tokens.py" --studio-state ;;

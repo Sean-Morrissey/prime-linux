@@ -106,35 +106,32 @@ def _installed(program):
     return shutil.which(program) or (os.path.isabs(program) and os.access(program, os.X_OK))
 
 
-def _desktop_file(app_id):
-    for folder in prime_apps._data_dirs():
-        candidate = Path(folder) / "applications" / app_id
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def command(role, path=None):
     if path is not None and role != "files":
         raise CoreError("Only the files role opens a path.")
     if path is not None:
-        path = Path(path).expanduser()
-        if not path.exists():
-            raise CoreError(f"{path} does not exist.", MISSING)
-        path = path.resolve()
+        try:
+            path = Path(path).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            raise CoreError(f"{path} does not exist or cannot be accessed.", MISSING)
+        if not (path.is_dir() or path.is_file()):
+            raise CoreError("Choose a regular file or folder.", MISSING)
+        if path.is_file() and (path.suffix.lower() == ".desktop" or os.access(path, os.X_OK)):
+            raise CoreError("Use your file manager to inspect a launcher or executable.", MISSING)
     if role in prime_apps.KINDS:
         app = prime_apps.resolve(role)
         if not app:
             raise CoreError(f"No {prime_apps.KINDS[role]['label'].lower()} app is installed. Install "
                             "one with your app store.", MISSING)
-        if shutil.which("gtk-launch"):
-            return ["gtk-launch", app]
-        entry = _desktop_file(app)
-        if entry and shutil.which("gio"):
-            return ["gio", "launch", entry]
+        launch = prime_apps.launch_command(app)
+        if launch:
+            return launch
         raise CoreError(f"{app} is installed but neither gtk-launch nor gio is available to open it.",
                         MISSING)
     options = choices(role, path)
+    if role == "files" and path is not None and path.is_file():
+        # Only the MIME-aware openers can handle a document.
+        options = options[:2]
     for argv in options:
         if _installed(argv[0]):
             return argv

@@ -34,11 +34,19 @@ def main(argv: list) -> int:
         if app:
             print(app)
         return 0 if app else 1
-    if app:
-        subprocess.Popen(["gtk-launch", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-        return 0
     label = prime_apps.KINDS[kind]["label"].lower()
+    if app:
+        cmd = prime_apps.launch_command(app)
+        try:
+            if cmd and subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      start_new_session=True).returncode == 0:
+                return 0
+        except OSError:
+            pass
+        subprocess.Popen([os.path.join(BIN, "prime-notify"), "-t", f"Couldn't open the {label} app",
+                          "-b", "Choose another app in Settings → Apps → Shortcut apps.",
+                          "-a", "prime-system-settings --page apps"], start_new_session=True)
+        return 1
     a = "an" if label[0] in "aeiou" else "a"
     subprocess.Popen([os.path.join(BIN, "prime-notify"), "-t", f"No {label} app yet",
                       "-b", f"Get {a} {label} app from the App Store, then this shortcut opens it.",

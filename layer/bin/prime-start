@@ -40,7 +40,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 try:
     gi.require_version("GtkLayerShell", "0.1")
@@ -213,20 +213,16 @@ def _menu_pins() -> list:
     return []
 
 
-def default_browser() -> str:
-    try:
-        r = subprocess.run(["xdg-settings", "get", "default-web-browser"],
-                           capture_output=True, text=True, timeout=3)
-        return r.stdout.strip().removesuffix(".desktop")
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
+def default_app(mime):
+    app = Gio.AppInfo.get_default_for_type(mime, False)
+    return ((app.get_id() or "") if app else "").removesuffix(".desktop")
 
 
-def sensible_defaults(installed: set) -> list:
+def sensible_defaults(installed: set, files: str, browser: str) -> list:
     """Files, browser, terminal, App Store, Settings — whichever of each is installed."""
     groups = [
-        ["nemo", "org.gnome.Nautilus", "thunar", "org.kde.dolphin"],
-        [default_browser(), "firefox", "chromium", "google-chrome", "brave-browser"],
+        [files, "nemo", "org.gnome.Nautilus", "thunar", "org.kde.dolphin"],
+        [browser, "firefox", "chromium", "google-chrome", "brave-browser"],
         # the terminal is a pinned app the person chooses to open, like "Open a terminal"
         ["kitty", "org.gnome.Console", "org.gnome.Terminal", "org.kde.konsole"],  # prime-allow-terminal
         ["org.gnome.Software", "org.kde.discover"],
@@ -253,8 +249,12 @@ def read_pins(installed: set) -> list:
     if pins is None:
         # nobody has pinned anything yet: Prime's suggestions, topped up to a full row
         # with the everyday apps (files, browser, terminal, store, settings)
-        pins = [p for p in _menu_pins() if p in installed]
-        pins += [p for p in sensible_defaults(installed) if p not in pins]
+        files = default_app("inode/directory")
+        browser = default_app("x-scheme-handler/https")
+        roles = {"nemo": files, "firefox": browser}
+        pins = list(dict.fromkeys(roles.get(p) if roles.get(p) in installed else p for p in _menu_pins()))
+        pins = [p for p in pins if p in installed]
+        pins += [p for p in sensible_defaults(installed, files, browser) if p not in pins]
         pins = pins[:COLUMNS]
     seen, out = set(), []
     for p in pins:
@@ -697,7 +697,7 @@ class Start:
         self.run(["gtk-launch", did])
 
     def open_path(self, path: str):
-        self.run(["xdg-open", path])
+        self.run([os.path.join(BIN, "prime-open"), "--", path])
 
     def on_enter(self):
         action, payload = enter_action(self.entry.get_text(), self.apps, self.settings)

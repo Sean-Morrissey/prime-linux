@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+# prime:summary=open a local file, choose an app or show the item in its folder
+"""Desktop file actions. Use the host application registry and pass file objects, never shell text."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+
+from gi.repository import Gio, GLib
+
+
+def desktop_folder():
+    path = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
+    return Path(path) if path and os.path.isabs(path) else Path.home() / "Desktop"
+
+
+def create(folder, directory):
+    """Reserve a fresh name, including when an unseen file or a link already owns it."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for i in range(1, 1001):
+        suffix = "" if i == 1 else f" {i}"
+        target = folder / (("New folder" + suffix) if directory else ("Untitled" + suffix + ".txt"))
+        try:
+            if directory:
+                target.mkdir(mode=0o700)
+            else:
+                target.touch(mode=0o600, exist_ok=False)
+            return target
+        except FileExistsError:
+            continue
+    raise OSError("Please choose a name in the file manager.")
+
+
+def notify(title, text):
+    if shutil.which("notify-send"):
+        try:
+            subprocess.run(["notify-send", "-a", "Prime", "--", title, GLib.markup_escape_text(text)],
+                           timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def choose_app(mime, name):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    if not Gtk.init_check()[0]:
+        raise OSError("Open the desktop to choose an app.")
+    dialog = Gtk.AppChooserDialog.new_for_content_type(None, Gtk.DialogFlags.MODAL, mime)
+    dialog.set_title("Open with")
+    dialog.set_heading("Choose an app for " + GLib.markup_escape_text(name))
+    dialog.get_widget().set_show_other(True)
+    remember = Gtk.CheckButton.new_with_label("Always use this app for this file type")
+    dialog.get_content_area().pack_end(remember, False, False, 8)
+    remember.show()
+    try:
+        if dialog.run() != Gtk.ResponseType.OK:
+            return None, False
+        return dialog.get_app_info(), remember.get_active()
+    finally:
+        dialog.destroy()
+
+
+def show_item(item):
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                      "org.freedesktop.FileManager1", "ShowItems",
+                      GLib.Variant("(ass)", ([item.get_uri()], "")), None, Gio.DBusCallFlags.NONE, 1800, None)
+        return True
+    except GLib.Error:
+        return False
+
+
+def open_item(path, *, choose=False, reveal=False, preview=False):
+    # Preserve the location of a link for ShowItems, but check the target for opening.
+    path = path.expanduser().absolute()
+    item = Gio.File.new_for_path(str(path))
+    if reveal:
+        path.lstat()
+        if show_item(item):
+            return
+        path = path.parent
+        item = Gio.File.new_for_path(str(path))
+    mode = path.stat().st_mode
+    if stat.S_ISDIR(mode):
+        mime = "inode/directory"
+    elif stat.S_ISREG(mode):
+        info = item.query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None)
+        mime = info.get_content_type() or "application/octet-stream"
+    else:
+        raise OSError("Choose a regular file or folder.")
+    inspect = mime in ("application/x-desktop", "application/x-executable", "application/x-pie-executable",
+                       "application/x-sharedlib", "application/x-appimage") or (
+        stat.S_ISREG(mode) and (os.access(path, os.X_OK) or
+                                ".desktop" in (path.suffix.lower(), path.resolve().suffix.lower())))
+    app = Gio.AppInfo.get_default_for_type(mime, False)
+    fallback = shutil.which("nemo") if not app and mime == "inode/directory" else None
+    if preview:
+        print(json.dumps({"path": str(path), "type": mime,
+                          "app": None if inspect else (app.get_id() if app else fallback),
+                          "action": "reveal" if inspect else ("open" if app or fallback else "choose")}))
+        return
+    if inspect and not choose:
+        notify("Review this file in Files", path.name)
+        return open_item(path, reveal=True)
+    if fallback and not choose:
+        subprocess.Popen([fallback, str(path)], start_new_session=True)
+        return
+    remember = False
+    if choose or not app:
+        app, remember = choose_app(mime, path.name)
+        if app is None:
+            return
+    if not app.launch([item], None):
+        raise OSError("The selected app could not open this item.")
+    if remember and not app.set_as_default_for_type(mime):
+        raise OSError("The app opened, but the default could not be saved.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group()
+    for flag in ("choose", "reveal", "preview", "desktop", "new-folder", "new-text", "terminal-here"):
+        action.add_argument("--" + flag, action="store_true")
+    parser.add_argument("path", nargs="?", type=Path)
+    args = parser.parse_args()
+    on_desktop = args.desktop or args.new_folder or args.new_text or args.terminal_here
+    if on_desktop and args.path:
+        parser.error("Desktop actions use your configured Desktop folder.")
+    if (args.choose or args.reveal) and not args.path:
+        parser.error("Select a file or folder.")
+    path = desktop_folder() if on_desktop else (args.path or Path.home())
+    if args.new_folder or args.new_text:
+        target = create(path, args.new_folder)
+        notify("Folder created" if args.new_folder else "File created", str(target))
+    elif args.terminal_here:
+        subprocess.Popen(["xdg-terminal-exec"] if shutil.which("xdg-terminal-exec") else ["kitty"],  # prime-allow-terminal (Open a terminal here)
+                         cwd=path, start_new_session=True)
+    else:
+        open_item(path, choose=args.choose, reveal=args.reveal, preview=args.preview)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (GLib.Error, OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"Files — {error}", file=sys.stderr)
+        if "--preview" not in sys.argv:
+            notify("Couldn't finish the file action", str(error))
+        sys.exit(1)

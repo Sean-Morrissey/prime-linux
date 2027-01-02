@@ -318,19 +318,19 @@
       "items": [
         {
           "label": "󰈔  New text file",
-          "cmd": "f=\"$HOME/Desktop/untitled-$(date +%H%M%S).txt\"; touch \"$f\" && notify-send -a Prime 'New file' \"$(basename \"$f\") on the Desktop\""
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-open --new-text"
         },
         {
           "label": "󰉋  New folder",
-          "cmd": "mkdir -p \"$HOME/Desktop/New folder\" && notify-send -a Prime 'New folder' 'Created on the Desktop'"
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-open --new-folder"
         },
         {
           "label": "󰉖  Open the file manager",
-          "cmd": "nemo \"$HOME/Desktop\""
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-open --desktop"
         },
         {
           "label": "󰆍  Open a terminal here",
-          "cmd": "kitty --directory \"$HOME/Desktop\""
+          "cmd": "~/.local/share/prime-linux/layer/bin/prime-open --terminal-here"
         },
         {
           "label": "󰅌  Open the clipboard",

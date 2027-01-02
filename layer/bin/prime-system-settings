@@ -142,7 +142,7 @@ def launch(*args):
 
 
 # What "default app" means, kind by kind: the first type is the one read back and
-# shown; every type in the list is set together, so a browser opens links and pages.
+# shown. Group related formats only when the app advertises support for them.
 DEFAULT_KINDS = (
     ("Web browser", ("x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml")),
     ("Email", ("x-scheme-handler/mailto",)),
@@ -152,6 +152,15 @@ DEFAULT_KINDS = (
     ("Music", ("audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav")),
     ("Videos", ("video/mp4", "video/x-matroska", "video/webm")),
     ("PDFs", ("application/pdf",)),
+    ("Documents", ("application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                   "application/vnd.oasis.opendocument.text", "application/msword")),
+    ("Spreadsheets", ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      "application/vnd.oasis.opendocument.spreadsheet", "application/vnd.ms-excel")),
+    ("Presentations", ("application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                       "application/vnd.oasis.opendocument.presentation", "application/vnd.ms-powerpoint")),
+    ("Archives", ("application/zip", "application/x-7z-compressed", "application/x-tar",
+                  "application/x-compressed-tar", "application/vnd.rar")),
+    ("Calendar", ("text/calendar",)),
 )
 LOGIN_MARK = "X-Prime-Login-Item"
 
@@ -170,17 +179,6 @@ def config_home() -> str:
     return os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 
 
-def mimeapps_default(mime: str) -> str:
-    """The desktop id the user's mimeapps.list names for a type, even if that app
-    is gone — Gio quietly skips a missing one, which is exactly what has to be shown."""
-    text = read(os.path.join(config_home(), "mimeapps.list"))
-    section = re.search(r"^\[Default Applications\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
-    if not section:
-        return ""
-    m = re.search(rf"^{re.escape(mime)}=([^;\n]*)", section.group(1), re.M)
-    return m.group(1).strip() if m else ""
-
-
 def autostart_dir() -> str:
     return os.path.join(config_home(), "autostart")
 
@@ -197,8 +195,11 @@ def login_items() -> list:
         if "hidden by Prime" in text:
             continue
         get = lambda k: (re.search(rf"^{k}=(.*)$", text, re.M) or [None, ""])[1].strip()
-        exe = get("TryExec") or (shlex.split(get("Exec"))[0] if get("Exec") else "")
-        missing = bool(exe) and not (shutil.which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK)))
+        try:
+            exe = get("TryExec") or (shlex.split(get("Exec")) or [""])[0]
+        except ValueError:
+            exe = ""
+        missing = not exe or not (shutil.which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK)))
         out.append({"id": f, "path": path, "name": get("Name") or f[:-8], "on": get("Hidden").lower() != "true",
                     "missing": missing, "ours": get(LOGIN_MARK).lower() == "true"})
     return out
@@ -5819,14 +5820,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         a = desktop_app(app_id)
         if a is None:
             return False, "That app isn't installed any more"
+        supported = set(a.get_supported_types() or ())
+        targets = [m for m in mimes if m in supported]
+        if not targets or mimes[0] not in targets:
+            return False, "That app doesn't list support for this file type."
         try:
-            for m in mimes:
-                a.set_as_default_for_type(m)
+            for mime in targets:
+                if not a.set_as_default_for_type(mime):
+                    return False, f"Couldn’t save the default for {mime}. Check your other defaults."
+            for mime in targets:
+                now = Gio.AppInfo.get_default_for_type(mime, False)
+                if not now or now.get_id() != app_id:
+                    return False, f"Another setting controls {mime}. Check your other defaults."
         except GLib.Error as e:
-            return False, "Couldn't save that — " + e.message[:80]
-        # Read it back the way any app will ask.
-        now = Gio.AppInfo.get_default_for_type(mimes[0], False)
-        return done(now is not None and now.get_id() == app_id, f"{a.get_display_name()} opens these now")
+            return False, "Couldn’t save every default. " + e.message[:80]
+        return True, f"{a.get_display_name()} opens these now"
 
     def login_item_picker(win):
         """Choose an installed app to open at login."""
@@ -5894,9 +5902,10 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         opener(g, "Make a website into an app", "WhatsApp, YouTube, Gmail… in their own windows", ["prime-webapp"], "Create…")
 
         g2 = group(page, "Default apps", "What opens each kind of thing")
+        defaults = prime_apps.user_defaults()
         for label, mimes in DEFAULT_KINDS:
-            choices = apps_for(mimes[0])
-            named = mimeapps_default(mimes[0])
+            choices = [a for a in apps_for(mimes[0]) if mimes[0] in (a.get_supported_types() or ())]
+            named = defaults.get(mimes[0], [""])[0]
             now = Gio.AppInfo.get_default_for_type(mimes[0], False)
             gone = bool(named) and desktop_app(named) is None
             if not choices:
@@ -5924,13 +5933,13 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                 return done(read(tl).splitlines()[0] == app_id, "Terminal changed")
             choice(win, g2, "Terminal", "", [(a.get_display_name(), a.get_id()) for a in terms], first, set_terminal)
 
-        gs = group(page, "Shortcut apps", "What each app shortcut opens. Automatic picks the best one you have installed")
+        gs = group(page, "Shortcut apps", "Automatic uses your matching default app first, then an installed alternative.")
         have = prime_apps.installed()
         picked = prime_apps.chosen()
         for kind, spec in prime_apps.KINDS.items():
             found = prime_apps.choices(kind, have)
             label = f"{spec['label']}  ·  {spec['keys']}"
-            auto = prime_apps.resolve(kind, have, use_choice=False)
+            auto = prime_apps.resolve(kind, have, use_choice=False, defaults=defaults)
             if not found and not auto:
                 opener(gs, label, "None installed yet", ["gnome-software", "--mode=overview"], "Find one")
                 continue

@@ -80,7 +80,7 @@ phase2-gate	tests/check-row-text.py	30
 phase2-gate	tests/check-settings-display.sh	27
 phase2-gate	tests/check-settings-notifications.sh	27
 phase2-gate	tests/check-settings-accounts.sh	28
-phase2-gate	tests/check-settings-apps.sh	24
+phase2-gate	tests/check-settings-apps.sh	26
 phase2-gate	tests/check-settings-datetime.sh	36
 phase2-gate	tests/check-lock-clock.sh	4
 phase2-gate	tests/check-settings-region.sh	21
@@ -145,6 +145,7 @@ rc6-backfill	tests/check-plain-fixes.sh	14
 rc6-backfill	tests/check-welcome.py	11
 rc6-backfill	tests/check-setup-window.py	successful exit
 rc6-backfill	tests/check-text-size.py	successful exit
-desktop-foundation	tests/check-desktop-foundation.py	20
+desktop-foundation	tests/check-desktop-foundation.py	21
 desktop-foundation	tests/check-profiles.py	14
 desktop-foundation	tests/check-media-stream.py	4
+desktop-foundation	tests/check-files.py	8

@@ -62,12 +62,6 @@ BACKUPS = os.path.join(HOME, ".config-backups/desktop")
 TOOLS_FILE = os.path.join(LAYER, "default/prime-tools.json")
 LADDER_TEMPLATE = os.path.join(REPO, "templates/capability-ladder.yaml")
 WALLDIRS = [os.path.join(LAYER, "wallpapers"), os.path.join(HOME, "Pictures/Wallpapers")]
-APPDIRS = [os.path.join(d, "applications") for d in
-           os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")] + [
-    os.path.join(HOME, ".local/share/applications"),
-    "/var/lib/flatpak/exports/share/applications",
-    os.path.join(HOME, ".local/share/flatpak/exports/share/applications")]
-
 BEGIN = "# >>> Prime settings >>>"
 END = "# <<< Prime settings <<<"
 
@@ -1123,28 +1117,9 @@ def shortcut_rows(st=None):
 
 
 def desktop_apps(category=None):
-    apps, seen = [], set()
-    for d in APPDIRS:
-        for f in sorted(glob.glob(os.path.join(d, "*.desktop"))):
-            did = os.path.basename(f)
-            if did in seen:
-                continue
-            try:
-                txt = open(f, errors="ignore").read()
-            except OSError:
-                continue
-            sec = txt.split("[Desktop Action")[0]
-            if re.search(r"^(NoDisplay|Hidden)=true", sec, re.M):
-                continue
-            name = re.search(r"^Name=(.*)$", sec, re.M)
-            cats = re.search(r"^Categories=(.*)$", sec, re.M)
-            if not name:
-                continue
-            if category and not (cats and category in cats.group(1).split(";")):
-                continue
-            seen.add(did)
-            apps.append({"id": did, "name": name.group(1).strip()})
-    return apps
+    import prime_apps
+    return [{"id": did, "name": entry["name"]} for did, entry in prime_apps.installed().items()
+            if not category or category in entry["cats"]]
 
 
 def resolve_app(target, category=None):

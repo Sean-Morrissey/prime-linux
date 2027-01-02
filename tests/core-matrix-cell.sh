@@ -26,6 +26,27 @@ expect() {
 }
 
 if [ "$phase" = offline ]; then
+    preview=/usr/local/share/prime-core.pyz
+    if python3 -I "$preview" check --json >"$out" 2>"$err" &&
+       python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+sys.exit(0 if d["distribution"]==sys.argv[2] and not d["display_environment"]
+         and bool(d["native_apps"])==bool(sys.argv[3]) else 1)' "$out" "$EXPECT_ID" "$EXPECT_FAMILY"; then
+        row preview_check pass "Core preview detected $EXPECT_ID offline without a display"
+    else
+        row preview_check fail "Core preview did not identify $EXPECT_ID"
+    fi
+    if python3 -I "$preview" plan --flatpak blender >"$out" 2>"$err" &&
+       grep -qx 'flatpak install --user flathub org.blender.Blender' "$out" && ! grep -q sudo "$out"; then
+        row preview_flatpak pass "per-user Flatpak preview offline"
+    else
+        row preview_flatpak fail "Flatpak planning failed"
+    fi
+    if python3 -I "$preview" open files --preview >"$out" 2>"$err" && grep -qx "xdg-open $HOME" "$out"; then
+        row preview_files pass "file manager command preview"
+    else
+        row preview_files fail "could not plan the folder action"
+    fi
     if [ -z "$EXPECT_FAMILY" ]; then
         row offline_install "not tested" "no package adapter on this distribution"
     else

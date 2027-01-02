@@ -118,6 +118,27 @@ class Base(unittest.TestCase):
         return [line for line in self.log.read_text().splitlines() if line]
 
 
+class Coverage(unittest.TestCase):
+    def test_incomplete_matrix_cannot_pass(self):
+        import runpy
+        tools = runpy.run_path(str(ROOT / "tools/core-compatibility.py"))
+        verify = tools["verify"]
+        checks = ["container", *(c for group in tools["COLUMNS"].values() for c in group)]
+        lines = [f"arch\timage\t{c}\tpass\tok\n" for c in checks]
+        header = "distro\timage\tcheck\tresult\tdetail\n"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "result.tsv"
+            path.write_text(header + "".join(lines))
+            verify(path, ["arch"])
+            with self.assertRaises(ValueError):
+                verify(path, ["arch", "fedora"])
+            for changed in ([], lines[:-1], lines + [lines[-1]], lines + ["broken\n"],
+                            [line.replace("pass", "not tested") for line in lines]):
+                path.write_text(header + "".join(changed))
+                with self.assertRaises(ValueError):
+                    verify(path, ["arch"])
+
+
 class Detection(Base):
     def test_families(self):
         for key, (_, family, manager, immutable) in RELEASES.items():

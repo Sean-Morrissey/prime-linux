@@ -7,8 +7,10 @@
 #   bash tests/check-settings-accounts.sh [screenshot-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/run" && chmod 700 "$tmp/run"
 env -i PATH="$PWD/layer/bin:/usr/bin:/bin" HOME="$tmp" USER=tester XDG_RUNTIME_DIR="$tmp/run" \
     PRIME_ACCOUNTS_BUS=session FAKE_ACCOUNTS_LOG="$tmp/accounts.log" \

@@ -5,8 +5,10 @@
 #   bash tests/check-settings-bluetooth.sh [screenshot-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp"/{bin,run}
 for f in systemctl systemd-run pacman snapper sudo pkexec blueman-manager bluetoothctl; do
     printf '#!/bin/sh\necho "%s $*" >> "$HOME/launched"\nexit 98\n' "$f" > "$tmp/bin/$f"; chmod +x "$tmp/bin/$f"

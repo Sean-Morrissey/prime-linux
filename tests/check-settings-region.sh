@@ -9,8 +9,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/run" "$tmp/bin" "$tmp/root/usr/share/i18n" "$tmp/root/etc" "$tmp/.config/hypr" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"
 cp /usr/share/i18n/SUPPORTED "$tmp/root/usr/share/i18n/"

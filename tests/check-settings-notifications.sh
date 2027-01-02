@@ -14,10 +14,12 @@ cd "$(dirname "$0")/.."
 for need in sway swaync swaync-client grim notify-send xvfb-run dbus-run-session; do
     command -v "$need" >/dev/null || { echo "SKIP: $need is not installed"; exit 0; }
 done
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
 cleanup() {
     [ -f "$tmp/pids" ] && while read -r p; do kill "$p" 2>/dev/null || true; done < "$tmp/pids"
-    rm -rf "$tmp"
+    remove_test_dir "$tmp"
 }
 trap cleanup EXIT
 mkdir -p "$tmp"/{home/.config/hypr,run,shots}

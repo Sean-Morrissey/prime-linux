@@ -11,8 +11,10 @@
 #   bash tests/check-settings-bar.sh [screenshot-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'fusermount3 -uz "$tmp/run/doc" 2>/dev/null || fusermount -uz "$tmp/run/doc" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || { sleep 1; rm -rf "$tmp" 2>/dev/null; } || true' EXIT   # the document portal's mount can outlive the session
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }

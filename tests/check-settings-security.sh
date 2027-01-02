@@ -13,8 +13,10 @@
 #   bash tests/check-settings-security.sh [screenshot-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'fusermount3 -uz "$tmp/run/doc" 2>/dev/null || fusermount -uz "$tmp/run/doc" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || { sleep 1; rm -rf "$tmp" 2>/dev/null; } || true' EXIT   # the document portal's mount can outlive the session
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" "$tmp/usr" "$tmp/sys" "$tmp/ufw" "$tmp/ssh" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"
 # /usr/bin without this desktop's own firewall tools, so "not installed" can be tested

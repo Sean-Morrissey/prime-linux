@@ -7,7 +7,9 @@
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"; fail=0
 APP="$REPO/layer/bin/prime-system-settings"
-T="$(mktemp -d)"; trap 'chmod -R u+rwX "$T" 2>/dev/null; rm -rf "$T"' EXIT
+# shellcheck source=cleanup.sh
+. "$REPO/tests/cleanup.sh"
+T="$(mktemp -d)"; trap 'chmod -R u+rwX "$T" 2>/dev/null; remove_test_dir "$T"' EXIT
 ck() { if ( eval "$2" ) >/dev/null 2>&1; then echo "  PASS  $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
 
 # ── what it opens exists ────────────────────────────────────────────────────

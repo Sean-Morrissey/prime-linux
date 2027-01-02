@@ -12,8 +12,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v xdotool >/dev/null || { echo "needs xdotool"; exit 1; }
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"   # the toolbox edits its own block in this file
 printf '#!/bin/bash\n:\n' > "$tmp/bin/notify-send"

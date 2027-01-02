@@ -9,8 +9,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v rsync >/dev/null || { echo "SKIP: rsync isn't installed"; exit 0; }
 unshare -rm true 2>/dev/null || { echo "SKIP: user namespaces aren't available"; exit 0; }
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp" 2>/dev/null || true' EXIT
+trap 'remove_test_dir "$tmp"' EXIT
 mkdir -p "$tmp/home/.config/hypr" "$tmp/home/Documents" "$tmp/run" "$tmp/media/USB" "$tmp/media/Locked" && chmod 700 "$tmp/run"
 : > "$tmp/home/.config/hypr/hyprland.conf"
 # rsync at a steady 300 kB/s, so Stop always lands while a backup is still copying

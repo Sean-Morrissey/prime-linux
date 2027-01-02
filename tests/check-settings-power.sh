@@ -12,8 +12,10 @@
 #   bash tests/check-settings-power.sh [screenshot-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=cleanup.sh
+. tests/cleanup.sh
 tmp=$(mktemp -d)
-cleanup() { local f; for f in "$tmp"/units/*; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done; rm -rf "$tmp"; }
+cleanup() { local f; for f in "$tmp"/units/*; do [ -f "$f" ] && { kill "$(cat "$f")" 2>/dev/null || true; }; done; remove_test_dir "$tmp"; }
 trap cleanup EXIT
 mkdir -p "$tmp/run" "$tmp/.config/hypr" "$tmp/bin" "$tmp/root" "$tmp/units" && chmod 700 "$tmp/run"
 : > "$tmp/.config/hypr/hyprland.conf"   # the toolbox edits its own block in this file

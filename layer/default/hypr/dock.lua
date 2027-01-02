@@ -70,12 +70,12 @@ end
 -- Start on the first layer, not at load: --verify-config loads this file with
 -- no compositor running, and a timer firing there segfaults Hyprland (rc 139)
 -- inside hl.get_layers(). Any layer opening in a real session starts it; a
--- config reload also re-arms it for layers that are already mapped.
+-- focus change after a reload re-arms it for layers that are already mapped.
 local function start()
   if prime.dock_timer then prime.dock_timer:set_enabled(true)
   else prime.dock_timer = hl.timer(check, { timeout = 45, type = "repeat" }) end
 end
 if hl.on then
   hl.on("layer.opened", start)
-  hl.on("config.reloaded", start)
+  hl.on("window.active", start)
 else start() end

@@ -117,3 +117,13 @@ bindings["SUPER + Home"]()
 window.floating, window.visible = true, false
 bindings["SUPER + Home"]()
 assert(not moved, "skip fullscreen, tiled and invisible windows")
+
+-- Hyprland also fires config.reloaded in --verify-config, where get_layers
+-- can crash the verifier. Arm the listener on real session events only.
+local events = {}
+hl.on = function(name, fn) events[name] = fn end
+prime.dock_timer = nil
+hl.timer = function() error("timer started before a session event") end
+dofile(layer.."/dock.lua")
+assert(events["window.active"] and events["layer.opened"])
+assert(not events["config.reloaded"])

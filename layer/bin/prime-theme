@@ -20,11 +20,12 @@
 #   prime-theme --set-wall <file>   set a wallpaper without asking
 #   prime-theme --set-accent <hex>  set an accent without asking (e.g. 60a5fa)
 #   prime-theme --set-text <size>   small | default | large | larger
+#   prime-theme --set-adaptive on|off  follow the wallpaper or restore the manual accent
 #   prime-theme --set-mode <mode>   dark | light | high-contrast
 #   prime-theme --set-density <d>   standard | compact | sharp | spacious
 #   prime-theme --set-motion <v>    on | off (reduce motion)
 #   prime-theme --studio-state      read appearance and recovery availability
-#   prime-theme --studio-apply <wallpaper> <hex> <size> [mode] [density]
+#   prime-theme --studio-apply <wallpaper> <hex> <size> [mode] [density] [adaptive: 0|1]
 #   prime-theme --studio-restore    restore the previous appearance
 #   prime-theme --apply             regenerate the theme files (installer, update)
 #
@@ -41,9 +42,9 @@ WALLDIRS=("$LAYER/wallpapers" "$HOME/Pictures/Wallpapers")
 read_theme() {
   local -a fields
   mapfile -d '' -t fields < <(python3 "$LAYER/lib/prime_tokens.py" --state-fields)
-  [ "${#fields[@]}" -eq 6 ] || { echo "Could not read the current appearance." >&2; return 1; }
+  [ "${#fields[@]}" -eq 7 ] || { echo "Could not read the current appearance." >&2; return 1; }
   WALL="${fields[0]}"; ACCENT="${fields[1]}"; TEXT="${fields[2]}"
-  MODE="${fields[3]}"; DENSITY="${fields[4]}"; REDUCE_MOTION="${fields[5]}"
+  MODE="${fields[3]}"; DENSITY="${fields[4]}"; REDUCE_MOTION="${fields[5]}"; ADAPTIVE="${fields[6]}"
 }
 theme_lock() {
   mkdir -p "$(dirname "$STATE")" || return 1
@@ -69,8 +70,8 @@ save() {
   local tmp
   mkdir -p "$(dirname "$STATE")" || return 1
   tmp="$(mktemp "$STATE.XXXXXX")" || return 1
-  if printf 'WALL=%q\nACCENT=%s\nTEXT=%s\nMODE=%s\nDENSITY=%s\nREDUCE_MOTION=%s\n' \
-       "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$REDUCE_MOTION" > "$tmp"; then
+  if printf 'WALL=%q\nACCENT=%s\nTEXT=%s\nMODE=%s\nDENSITY=%s\nREDUCE_MOTION=%s\nADAPTIVE=%s\n' \
+       "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$REDUCE_MOTION" "$ADAPTIVE" > "$tmp"; then
     if [[ -f "$STATE" && ! -L "$STATE" ]] && cmp -s -- "$tmp" "$STATE"; then
       rm -f -- "$tmp"
       return 0
@@ -168,14 +169,15 @@ write_wall() {
   [ -f "$1" ] || { echo "no such file: $1" >&2; return 1; }
   IFS= read -r -d '' WALL < <(readlink -fz -- "$1") || return 1
   [[ "$WALL" != *[[:cntrl:]]* ]] || { echo "Choose an image with a simpler file name." >&2; return 1; }
-  save && generate && apply_wall
+  save && generate && apply_wall || return 1
+  if [ "$ADAPTIVE" = 1 ]; then reload_live 9>&-; fi
 }
 write_text() { local t="${1,,}" n
                for n in "${TEXT_NAMES[@]}"; do [ "$n" = "$t" ] && { TEXT="$t"; save && generate && reload_live 9>&-; return $?; }; done
                echo "not a text size: $1 (small, default, large or larger)" >&2; return 1; }
 write_accent() { local n="${1#\#}"; n="${n,,}"
                [[ "$n" =~ ^[0-9a-f]{6}$ ]] || { echo "not a colour: $1 (use 6 hex digits)" >&2; return 1; }
-               ACCENT="$n"; save && generate && reload_live 9>&-; }
+               ACCENT="$n"; ADAPTIVE=0; save && generate && reload_live 9>&-; }
 write_mode() { local m="${1,,}"
                case "$m" in dark|light|high-contrast) MODE="$m"; save && generate && reload_live 9>&- ;;
                  *) echo "not an appearance mode: $1 (dark, light or high-contrast)" >&2; return 1 ;; esac; }
@@ -188,13 +190,18 @@ write_motion() { local v="${1,,}"
                    *) echo "use on or off for reduce motion" >&2; return 1 ;; esac
                  save && generate && reload_live 9>&-; }
 
+write_adaptive() {
+  case "$1" in on) ADAPTIVE=1 ;; off) ADAPTIVE=0 ;; *) return 2 ;; esac
+  save && generate && reload_live 9>&-
+}
+
 regenerate()  { save && generate; }
 
 studio_apply() (
   local wallpaper="${1:-}" accent="${2:-}" text="${3:-}"
-  local old_wall old_accent old_text old_mode old_density previous_tmp
+  local old_wall old_accent old_text old_mode old_density old_adaptive previous_tmp
   theme_lock || return 1
-  local mode="${4:-$MODE}" density="${5:-$DENSITY}"
+  local mode="${4:-$MODE}" density="${5:-$DENSITY}" adaptive="${6:-$ADAPTIVE}"
   if [ "$wallpaper" = --restore ]; then
     local -a previous
     mapfile -d '' -t previous < <(studio_previous)
@@ -202,10 +209,11 @@ studio_apply() (
     wallpaper="${previous[0]}"; accent="${previous[1]}"; text="${previous[2]}"
     [ "${#previous[@]}" -ge 4 ] && mode="${previous[3]}"
     [ "${#previous[@]}" -ge 5 ] && density="${previous[4]}"
+    adaptive="${previous[5]:-0}"
   fi
   [[ -f "$wallpaper" && -r "$wallpaper" ]] || { echo "Choose a wallpaper that still exists." >&2; return 1; }
   IFS= read -r -d '' wallpaper < <(readlink -fz -- "$wallpaper") || return 1
-  case "$wallpaper" in *[[:cntrl:]]*|*,*|*'#'*|*'$'*) echo "Choose an image with a simpler file name." >&2; return 1 ;; esac
+  case "$wallpaper" in *[[:cntrl:]]*|*'#'*|*'$'*) echo "Choose an image with a simpler file name." >&2; return 1 ;; esac
   accent="${accent#\#}"; accent="${accent,,}"
   [[ "$accent" =~ ^[0-9a-f]{6}$ ]] || { echo "Choose a six-digit accent colour." >&2; return 1; }
   case "$text" in small|default|large|larger) ;; *) echo "Choose one of the four text sizes." >&2; return 1 ;; esac
@@ -214,11 +222,12 @@ studio_apply() (
   density="${density,,}"
   case "$density" in rounded) density="standard" ;; airy) density="spacious" ;; esac
   case "$density" in standard|compact|sharp|spacious) ;; *) echo "Choose standard, compact, sharp or spacious." >&2; return 1 ;; esac
-  [ "$WALL" != "$wallpaper" ] || [ "$ACCENT" != "$accent" ] || [ "$TEXT" != "$text" ] || [ "$MODE" != "$mode" ] || [ "$DENSITY" != "$density" ] || return 0
-  old_wall="$WALL"; old_accent="$ACCENT"; old_text="$TEXT"; old_mode="$MODE"; old_density="$DENSITY"
+  [[ "$adaptive" = 0 || "$adaptive" = 1 ]] || return 2
+  [ "$ADAPTIVE" != "$adaptive" ] || [ "$WALL" != "$wallpaper" ] || [ "$ACCENT" != "$accent" ] || [ "$TEXT" != "$text" ] || [ "$MODE" != "$mode" ] || [ "$DENSITY" != "$density" ] || return 0
+  old_wall="$WALL"; old_accent="$ACCENT"; old_text="$TEXT"; old_mode="$MODE"; old_density="$DENSITY"; old_adaptive="$ADAPTIVE"
   previous_tmp="$(mktemp "$PREVIOUS.XXXXXX")" || return 1
   trap 'rm -f -- "$previous_tmp"' EXIT
-  python3 - "$PREVIOUS" "$old_wall" "$old_accent" "$old_text" "$old_mode" "$old_density" > "$previous_tmp" <<'PYTHON' || return 1
+  python3 - "$PREVIOUS" "$old_wall" "$old_accent" "$old_text" "$old_mode" "$old_density" "$old_adaptive" > "$previous_tmp" <<'PYTHON' || return 1
 import json
 import sys
 
@@ -233,9 +242,9 @@ except (AttributeError, OSError, ValueError):
     pass
 print(json.dumps({"original": original, "previous": previous}))
 PYTHON
-  WALL="$wallpaper"; ACCENT="$accent"; TEXT="$text"; MODE="$mode"; DENSITY="$density"
+  WALL="$wallpaper"; ACCENT="$accent"; TEXT="$text"; MODE="$mode"; DENSITY="$density"; ADAPTIVE="$adaptive"
   if ! save || ! generate || ! mv -fT -- "$previous_tmp" "$PREVIOUS"; then
-    WALL="$old_wall"; ACCENT="$old_accent"; TEXT="$old_text"; MODE="$old_mode"; DENSITY="$old_density"
+    WALL="$old_wall"; ACCENT="$old_accent"; TEXT="$old_text"; MODE="$old_mode"; DENSITY="$old_density"; ADAPTIVE="$old_adaptive"
     if save && generate; then
       echo "Prime could not save that look. The previous settings were restored." >&2
     else
@@ -353,7 +362,9 @@ pick_theme() {
   # Stage the whole choice. Escape at any step leaves the previous desktop intact.
   pick_wall && pick_accent && pick_text || return 0
   if [[ $WALL != "$before_wall" || $ACCENT != "$before_accent" || $TEXT != "$before_text" ]]; then
-    studio_apply "$WALL" "$ACCENT" "$TEXT" || { notify "Could not apply the theme"; return 1; }
+    local adaptive="$ADAPTIVE"
+    [ "$ACCENT" = "$before_accent" ] || adaptive=0
+    studio_apply "$WALL" "$ACCENT" "$TEXT" "$MODE" "$DENSITY" "$adaptive" || { notify "Could not apply the theme"; return 1; }
     notify "Theme applied"
   fi
   return 0
@@ -365,8 +376,9 @@ case "${1:-}" in
                 exec pcmanfm-qt --desktop --set-wallpaper "$WALL" --wallpaper-mode zoom ;;
   --apply)      with_theme_lock regenerate ;;
   --studio-state) exec python3 "$LAYER/lib/prime_tokens.py" --studio-state ;;
-  --studio-apply)   [ "$#" -ge 4 ] && [ "$#" -le 6 ] && studio_apply "$2" "$3" "$4" "${5:-}" "${6:-}" ;;
+  --studio-apply)   [ "$#" -ge 4 ] && [ "$#" -le 7 ] && studio_apply "$2" "$3" "$4" "${5:-}" "${6:-}" "${7:-}" ;;
   --studio-restore) studio_apply --restore ;;
+  --set-adaptive) with_theme_lock write_adaptive "${2:-}" ;;
   --set-text)   with_theme_lock write_text "${2:?size}" ;;
   --set-mode)   with_theme_lock write_mode "${2:?mode}" ;;
   --set-density) with_theme_lock write_density "${2:?density}" ;;

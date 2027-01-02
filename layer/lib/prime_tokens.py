@@ -187,6 +187,7 @@ def theme_choices(home: Path, layer: Path) -> dict[str, Any]:
     density = conf.get("DENSITY", "").lower()
     density = {"rounded": "standard", "airy": "spacious"}.get(density, density)
     return dict(wallpaper=wall,
+                adaptive=conf.get("ADAPTIVE") == "1",
                 accent=accent if re.fullmatch("[0-9a-f]{6}", accent) else "60a5fa",
                 text=text if text in ("small", "default", "large", "larger") else "default",
                 mode=mode if mode in ("dark", "light", "high-contrast") else "",
@@ -202,6 +203,7 @@ def print_choices(home: Path, layer: Path, studio: bool) -> None:
         # Fixed order, never interpreted as shell code. Paths may contain spaces.
         fields = [choices[k] for k in ("wallpaper", "accent", "text", "mode", "density")]
         fields.append("1" if choices["reduce_motion"] else "0")
+        fields.append("1" if choices["adaptive"] else "0")
         sys.stdout.write("\0".join(fields) + "\0")
         return
     try:
@@ -259,7 +261,66 @@ def _cursor_theme(home: Path) -> str:
     return themes.pop() if len(themes) == 1 else fallback
 
 
-def load_tokens(home: str | Path | None = None, layer: str | Path | None = None) -> dict[str, Any]:
+def wallpaper_accent(wall: Path, cache: Path, *, store: bool = False) -> str | None:
+    """Sample a bounded raster thumbnail. Cache one result, including neutral images."""
+    try:
+        st = wall.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 64 * 1024 * 1024:
+            return None
+        key = [1, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        if cache.is_file() and cache.stat().st_size < 1024:
+            try:
+                data = json.loads(cache.read_bytes())
+                if isinstance(data, dict) and data.get("key") == key:
+                    value = data.get("color")
+                    if value is None or (isinstance(value, str) and re.fullmatch("[0-9a-f]{6}", value)):
+                        return value
+            except (OSError, ValueError, RecursionError):
+                pass
+        from PIL import Image
+        with Image.open(wall, formats=("JPEG", "PNG", "WEBP")) as source:
+            if source.width * source.height > 40_000_000:
+                return None
+            source.draft("RGB", (96, 96))
+            source.thumbnail((96, 96))
+            image = source.convert("RGB").quantize(16).convert("RGB")
+        best, color = 0.0, None
+        for count, rgb in image.getcolors() or []:
+            hue, sat, val = colorsys.rgb_to_hsv(*(v / 255 for v in rgb))
+            if sat < .15 or val < .12:
+                continue
+            score = count ** .45 * sat * val ** .5
+            if score > best:
+                best = score
+                color = _rgb_to_hex(*(round(255 * v) for v in
+                                      colorsys.hsv_to_rgb(hue, max(sat, .45), max(val, .85))))
+    except (ImportError, OSError, ValueError, SyntaxError):
+        return None
+    except Image.DecompressionBombError:
+        return None
+    if store:
+        try:
+            _atomic_write(cache, json.dumps(dict(key=key, color=color)), mode=0o600)
+        except OSError:
+            pass
+    return color
+
+
+def tint_surfaces(palette: dict, accent: str, light: bool) -> None:
+    """Keep surface order and readable foregrounds when introducing a little hue."""
+    rgb = _hex_to_rgb(accent)
+    for n in range(4):
+        key = f"surface_{n}"
+        base = _hex_to_rgb(palette[key])
+        weight = (.04 if light else .055) + n * .009
+        tinted = "#" + _rgb_to_hex(*(round(a * (1 - weight) + b * weight) for a, b in zip(base, rgb)))
+        if all(contrast_ratio(palette[ink], tinted) >= min(4.5, contrast_ratio(palette[ink], palette[key]))
+               for ink in ("ink_1", "ink_2")):
+            palette[key] = tinted
+
+
+def load_tokens(home: str | Path | None = None, layer: str | Path | None = None,
+                *, cache_palette: bool = False) -> dict[str, Any]:
     """Return the full resolved design token dictionary for the active desktop state."""
     home_p = Path(home or os.path.expanduser("~"))
     layer_p = Path(layer or LAYER)
@@ -290,6 +351,12 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
     if mode not in raw["modes"]:
         mode = "dark"
     palette = dict(raw["modes"][mode])
+    sample = None
+    if choices["adaptive"] and mode != "high-contrast":
+        sample = wallpaper_accent(Path(wall), home_p / ".cache/prime/palette.json", store=cache_palette)
+        if sample:
+            raw_accent = sample
+            tint_surfaces(palette, sample, mode == "light")
 
     aliases = raw["meta"].get("density_aliases", {})
     density_req = str(choices["density"] or settings.get("look") or "standard").lower()
@@ -334,6 +401,8 @@ def load_tokens(home: str | Path | None = None, layer: str | Path | None = None)
         "home": str(home_p),
         "wallpaper": wall,
         "raw_accent": raw_accent,
+        "adaptive": choices["adaptive"],
+        "wallpaper_accent": sample,
         "accent": accent,
         "accent_rgb": [r, g, b],
         "on_accent": on_accent,
@@ -876,7 +945,7 @@ def generate_all(home: str | Path | None = None, layer: str | Path | None = None
     fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "w") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-        t = load_tokens(home=home_p, layer=layer)
+        t = load_tokens(home=home_p, layer=layer, cache_palette=True)
         css_changed = _atomic_write(out / "tokens.css", _render_tokens_css(t))
         _atomic_write(out / "colors.css", _render_colors_css(t))
         _atomic_write(out / "gtk3.css", _render_gtk3_css(t))

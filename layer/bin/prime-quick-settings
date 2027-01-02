@@ -21,6 +21,8 @@ import prime_tokens  # noqa: E402
 SINK = "@DEFAULT_AUDIO_SINK@"
 SOURCE = "@DEFAULT_AUDIO_SOURCE@"
 POWER = {"power-saver": "Battery saver", "balanced": "Balanced", "performance": "Performance"}
+APPEARANCE = {"dark": "Dark", "light": "Light", "high-contrast": "High contrast"}
+GAMING = os.path.join(LAYER, "addons/gaming/bin/prime-gaming")
 
 
 def command(*args, timeout=3):
@@ -38,8 +40,7 @@ def command(*args, timeout=3):
 
 
 def gaming_enabled():
-    gaming_bin = os.path.join(LAYER, "addons/gaming/bin/prime-gaming")
-    if not os.path.isfile(gaming_bin):
+    if not os.path.isfile(GAMING):
         return False
     addons_file = Path(os.path.expanduser("~/.config/prime/addons"))
     try:
@@ -65,27 +66,6 @@ def parse_brightness(output):
     return int(pct) if pct.isdigit() else None
 
 
-def parse_reduce_motion(hypr_out):
-    if hypr_out:
-        try:
-            data = json.loads(hypr_out)
-            if "int" in data:
-                return int(data["int"]) == 0
-            if "bool" in data:
-                return not bool(data["bool"])
-        except ValueError:
-            pass
-    settings_path = Path(os.path.expanduser("~/.config/prime/settings.json"))
-    try:
-        data = json.loads(settings_path.read_text(encoding="utf-8"))
-        val = (data.get("settings") or {}).get("reduce_motion")
-        if val in ("on", "off"):
-            return val == "on"
-    except (OSError, ValueError):
-        pass
-    return False
-
-
 def parse_recording(output):
     if not output:
         return False
@@ -108,8 +88,9 @@ def read_state(run=command):
         "idle": lambda: run(os.path.join(BIN, "prime-toggle"), "status", "idle"),
         "record": lambda: run(os.path.join(BIN, "prime-record"), "status"),
         "brightness": lambda: run("brightnessctl", "-m", "-c", "backlight"),
-        "hypr_anim": lambda: run("hyprctl", "getoption", "animations:enabled", "-j"),
     }
+    if gaming_enabled():
+        probes["gaming"] = lambda: run(GAMING, "perf", "status")
     with ThreadPoolExecutor(max_workers=8) as pool:
         futs = {k: pool.submit(fn) for k, fn in probes.items()}
         res = {k: fut.result() for k, fut in futs.items()}
@@ -125,9 +106,9 @@ def read_state(run=command):
     profiles = [key for key in POWER if re.search(rf"^\s*\*?\s*{key}:\s*$", available, re.MULTILINE)]
     nl = res["nightlight"]
     idle = res["idle"]
-    theme_conf = prime_tokens.parse_theme_conf(Path(os.path.expanduser("~/.config/prime/theme.conf")))
-    light_mode = (theme_conf.get("MODE") or "dark").lower() == "light"
-    performance = (profile == "performance") if ("performance" in profiles or profile == "performance") else None
+    # Temporary gaming effects do not change the saved accessibility setting.
+    theme = prime_tokens.load_tokens()
+    gaming = res.get("gaming")
 
     return {
         "wifi": wifi == "enabled" if wifi in ("enabled", "disabled") else None,
@@ -139,9 +120,9 @@ def read_state(run=command):
         "brightness": parse_brightness(res["brightness"]),
         "nightlight": nl == "on" if nl in ("on", "off") else None,
         "idle": idle == "on" if idle in ("on", "off") else None,
-        "reduce_motion": parse_reduce_motion(res["hypr_anim"]),
-        "light_mode": light_mode,
-        "performance": performance,
+        "reduce_motion": theme["reduce_motion"],
+        "appearance": theme["mode"],
+        "gaming": gaming == "performance" if gaming in ("performance", "off") else None,
         "record": parse_recording(res["record"]),
         "power": profile,
         "profiles": profiles,
@@ -160,16 +141,19 @@ def change_command(key, value):
     if key == "power":
         if value not in POWER:
             raise ValueError("Invalid power mode")
-        return ("powerprofilesctl", "set", value)
+        return (os.path.join(BIN, "prime-power-profile"), value)
+    if key == "appearance":
+        if value not in APPEARANCE:
+            raise ValueError("Invalid appearance mode")
+        return (os.path.join(BIN, "prime-settings"), "run", "change_setting",
+                json.dumps({"setting": "appearance_mode", "value": value}))
     if type(value) is not bool:
         raise ValueError("Expected an on/off value")
     on_off = "on" if value else "off"
-    if key == "performance":
+    if key == "gaming":
         if gaming_enabled():
-            return (os.path.join(LAYER, "addons/gaming/bin/prime-gaming"), "perf", on_off)
-        return (os.path.join(BIN, "prime-power-profile"), "performance" if value else "balanced")
-    if key == "light_mode":
-        return (os.path.join(BIN, "prime-theme"), "--set-mode", "light" if value else "dark")
+            return (GAMING, "perf", on_off)
+        raise ValueError("Gaming pack is unavailable")
     if key == "reduce_motion":
         return (os.path.join(BIN, "prime-toggle-animations"), on_off)
     if key == "record":
@@ -187,18 +171,20 @@ def change_command(key, value):
 
 def change_state(key, value, run=command):
     cmd = change_command(key, value)
-    result = run(*cmd) if run is not command else run(*cmd, timeout=5)
+    timeout = 60 if key in ("appearance", "reduce_motion") else 10
+    result = run(*cmd) if run is not command else run(*cmd, timeout=timeout)
     if run is command and key in ("volume", "mute", "microphone"):
         try:
             subprocess.run(["pkill", "-RTMIN+8", "-x", "waybar"], capture_output=True, timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             pass
     state = read_state(run)
-    if key == "performance":
-        ok = result is not None and (
-            (state.get("power") == "performance") if value else (state.get("power") != "performance")
-        )
-        return state, ok
+    if key == "appearance":
+        try:
+            if not json.loads(result or "{}").get("ok"):
+                return state, False
+        except (ValueError, AttributeError):
+            return state, False
     return state, result is not None and state.get(key) == value
 
 
@@ -217,11 +203,11 @@ def gtk_app(selftest=False):
         ("dnd", "Do not disturb", "notifications-disabled-symbolic", "notifications"),
         ("nightlight", "Night light", "night-light-symbolic", "display"),
         ("idle", "Keep awake", "preferences-desktop-screensaver-symbolic", "power"),
-        ("performance", "Performance mode", "power-profile-performance-symbolic", "power"),
         ("reduce_motion", "Reduce motion", "preferences-desktop-accessibility-symbolic", "accessibility"),
-        ("light_mode", "Light mode", "weather-clear-symbolic", "appearance"),
         ("record", "Screen record", "media-record-symbolic", "display"),
     )
+    if gaming_enabled():
+        tiles += (("gaming", "Gaming mode", "power-profile-performance-symbolic", "gaming"),)
 
     class Panel(Adw.ApplicationWindow):
         def __init__(self, app, read_pool, action_pool):
@@ -317,7 +303,15 @@ def gtk_app(selftest=False):
             bright.append(self.brightness_label)
             self.brightness_group.set_visible(False)
 
-            _, power = self.control_row(content, "Power mode", "power")
+            modes = Gtk.Box(spacing=8, homogeneous=True)
+            content.append(modes)
+            _, appearance = self.control_row(modes, "Appearance", "appearance")
+            self.appearance = Gtk.DropDown(hexpand=True, model=Gtk.StringList.new(list(APPEARANCE.values())))
+            self.appearance.update_property([Gtk.AccessibleProperty.LABEL], ["Appearance"])
+            self.appearance.connect("notify::selected", self.appearance_changed)
+            appearance.append(self.appearance)
+
+            _, power = self.control_row(modes, "Power mode", "power")
             self.profile_ids = []
             self.profiles = Gtk.DropDown(hexpand=True)
             self.profiles.update_property([Gtk.AccessibleProperty.LABEL], ["Power mode"])
@@ -405,6 +399,9 @@ def gtk_app(selftest=False):
                 self.brightness_label.set_text(f"{brightness}%")
             self.brightness.set_sensitive(brightness is not None)
 
+            mode = state.get("appearance")
+            self.appearance.set_selected(list(APPEARANCE).index(mode) if mode in APPEARANCE else Gtk.INVALID_LIST_POSITION)
+            self.appearance.set_sensitive("appearance" not in self.busy_keys and mode in APPEARANCE)
             profiles = state.get("profiles", [])
             if profiles != self.profile_ids or self.profiles.get_model() is None:
                 self.profile_ids = profiles
@@ -483,6 +480,11 @@ def gtk_app(selftest=False):
             if not self.painting and index < len(self.profile_ids):
                 self.enqueue_action("power", self.profile_ids[index])
 
+        def appearance_changed(self, dropdown, _property):
+            index = dropdown.get_selected()
+            if not self.painting and index < len(APPEARANCE):
+                self.enqueue_action("appearance", list(APPEARANCE)[index])
+
         def volume_changed(self, scale):
             if self.painting:
                 return
@@ -549,6 +551,10 @@ def gtk_app(selftest=False):
                     assert panel.brightness_group.get_visible()
                     assert panel.brightness.get_value() == 65
                     assert panel.profiles.get_selected_item().get_string() == "Balanced"
+                    for mode, label in APPEARANCE.items():
+                        panel.paint(dict(fixture_state(), appearance=mode))
+                        assert panel.appearance.get_selected_item().get_string() == label
+                    assert not panel.queue and panel.action_job is None
                     print("Quick Settings controls reflect active, unavailable and current values.")
                 except Exception as exc:
                     print(f"Quick Settings UI check failed: {exc}", file=sys.stderr)
@@ -577,7 +583,6 @@ def fixture_state():
             (os.path.join(BIN, "prime-toggle"), "status", "idle"): "off",
             (os.path.join(BIN, "prime-record"), "status"): '{"text":""}',
             ("brightnessctl", "-m", "-c", "backlight"): "amdgpu_bl1,backlight,166,65%,255",
-            ("hyprctl", "getoption", "animations:enabled", "-j"): '{"int": 1}',
         }.get(args)
     return read_state(fake)
 
@@ -588,7 +593,7 @@ if __name__ == "__main__":
         assert state["wifi"] is True and state["bluetooth"] is None and state["dnd"] is False
         assert state["microphone"] is True and state["mute"] is False and state["volume"] == 37
         assert state["nightlight"] is True and state["idle"] is False and state["brightness"] == 65
-        assert state["record"] is False and state["reduce_motion"] is False
+        assert state["record"] is False and type(state["reduce_motion"]) is bool
         assert state["profiles"] == ["power-saver", "balanced"]
         assert change_command("microphone", True) == ("wpctl", "set-mute", SOURCE, "1")
         assert change_command("volume", 37) == ("wpctl", "set-volume", SINK, "0.37")

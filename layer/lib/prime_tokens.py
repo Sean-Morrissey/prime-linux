@@ -217,9 +217,15 @@ def _read_settings(home: Path) -> dict[str, Any]:
     p = home / ".config/prime/settings.json"
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return data.get("settings", {}) if isinstance(data.get("settings"), dict) else {}
-    except (OSError, ValueError):
+        if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+            s = data["settings"]
+            # Keep a broken field from taking down the whole panel. Older
+            # releases also stored numbers as strings.
+            for key in ("gaps", "gaps_in", "gaps_out", "rounding", "border_size", "blur_size", "cursor_size"):
+                if key in s and not re.fullmatch(r"[0-9]{1,4}", str(s[key])):
+                    del s[key]
+            return s
+    except (OSError, ValueError, RecursionError):
         pass
     return {}
 

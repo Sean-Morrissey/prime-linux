@@ -527,7 +527,7 @@ def render_block(state):
     if "rounding" in s:
         dec.append(f"    rounding = {int(s['rounding'])}")
     blur_on = None
-    if s.get("reduce_motion") == "on":
+    if s.get("reduce_motion") == "on" or s.get("appearance_mode") == "high-contrast":
         blur_on = "false"
     elif "blur" in s:
         blur_on = "true" if s["blur"] == "on" else "false"
@@ -661,7 +661,7 @@ def write_hypr(state):
     """Render the block, check the whole config with Hyprland, then swap it in."""
     if not os.path.exists(HYPR):
         raise Refuse("your window-manager settings file (~/.config/hypr/hyprland.conf) is missing — run the health check")
-    old = open(HYPR).read()
+    old = Path(HYPR).read_text()
     new = with_block(old, render_block(state))
     if new == old:
         return
@@ -1466,8 +1466,9 @@ def t_change_setting(a):
             st["settings"].setdefault("mouse_natural_scroll", st["settings"]["natural_scroll"])
         st["settings"][name] = val
         if name == "reduce_motion":
+            # Reduced motion suppresses blur in render_block and the theme.
+            # Leave the independent blur preference intact when switching back.
             st["settings"]["animations"] = "off" if val == "on" else "on"
-            st["settings"]["blur"] = "off" if val == "on" else "on"
         elif name == "night_light_temp" and str(st["settings"].get("night_light", "off")).isdigit():
             # Night light "on" is stored as its temperature, so changing the
             # warmth has to move with it. A schedule keeps its own value.

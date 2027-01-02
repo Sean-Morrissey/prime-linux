@@ -291,6 +291,65 @@ esac""")
         self.assertEqual(self.dnd.read_text().strip(), "false")
         self.assertEqual(self.power.read_text().strip(), "power-saver")
 
+    def test_quick_settings(self):
+        self.state.write_text("MODE=high-contrast\n")
+        with patch.dict(os.environ, self.env, clear=True):
+            quick = runpy.run_path(str(self.bin / "prime-quick-settings"))
+            change = quick["change_command"]
+            self.assertEqual(quick["read_state"](lambda *_: None)["appearance"], "high-contrast")
+            for mode in ("dark", "light", "high-contrast"):
+                args = change("appearance", mode)
+                self.assertEqual(args[:-1], (str(self.bin / "prime-settings"), "run", "change_setting"))
+                self.assertEqual(json.loads(args[-1]), {"setting": "appearance_mode", "value": mode})
+            with self.assertRaises(ValueError):
+                change("appearance", "invalid")
+            self.assertEqual(change("power", "performance"), (str(self.bin / "prime-power-profile"), "performance"))
+            with self.assertRaises(ValueError):
+                change("gaming", True)
+            self.gaming()
+            (self.cfg / "addons").write_text("gaming\n")
+            self.assertEqual(change("gaming", True)[1:], ("perf", "on"))
+            run = lambda *cmd: {("powerprofilesctl", "get"): "performance",
+                                (quick["GAMING"], "perf", "status"): "off"}.get(cmd)
+            current = quick["read_state"](run)
+            self.assertFalse(current["gaming"])
+            self.assertFalse(current["reduce_motion"])
+            self.assertEqual(current["power"], "performance")
+
+    def test_quick_panel(self):
+        env = dict(self.env, GDK_BACKEND="x11", GSK_RENDERER="cairo", GTK_A11Y="none",
+                   GSETTINGS_BACKEND="memory")
+        result = subprocess.run(["dbus-run-session", "--", "xvfb-run", "-a",
+                                 self.bin / "prime-quick-settings", "--selftest"],
+                                env=env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Quick Settings controls reflect", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_motion_preserves_blur(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            settings = runpy.run_path(str(LAYER / "bin/prime-settings"))
+            change = settings["t_change_setting"]
+            state = {"settings": {"blur": "off"}}
+            with patch.dict(change.__globals__, _state_change=lambda _, mutate, msg: mutate(state)):
+                for value in ("on", "off"):
+                    change({"setting": "reduce_motion", "value": value})
+            self.assertEqual(state["settings"]["blur"], "off")
+        self.state.write_text("MODE=high-contrast\n")
+        self.stub("prime-hypr", 'echo "$*" >> "$HOME/effects"')
+        self.stub("prime-notify", ":")
+        shutil.copy2(LAYER / "bin/prime-toggle-animations", self.bin)
+        subprocess.run([self.bin / "prime-toggle-animations", "off"], env=self.env, check=True, timeout=5)
+        self.assertIn("decoration:blur:enabled false", (self.home / "effects").read_text())
+
+    def test_bad_settings_do_not_break_panel(self):
+        (self.cfg / "settings.json").write_text(json.dumps({"settings": {
+            "appearance_mode": [1], "gaps": "wrong", "border_size": 2, "cursor_size": None,
+            "look": 42, "blur_size": {}, "gaps_in": -10}}))
+        t = tokens.load_tokens(home=self.home)
+        self.assertEqual((t["mode"], t["gaps_in"], t["border_size"], t["cursor_size"]),
+                         ("dark", 4, 2, 24))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

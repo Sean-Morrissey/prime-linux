@@ -154,6 +154,12 @@ def transport_item(m: dict) -> dict:
         return item("\U000f040a", "paused", f"Play\n<b>{escape(clip(label, 70))}</b>")
 
 
+def button(which, active):
+    glyph, name = {"prev": ("\U000f04ae", "Previous track"),
+                   "next": ("\U000f04ad", "Next track")}.get(which, ("", ""))
+    return item(glyph if active else "", "button", name if active else "")
+
+
 def snapshot() -> dict:
     player = pick_player()
     data = meta(player) if player else {}
@@ -161,8 +167,7 @@ def snapshot() -> dict:
         return {key: item("", "button" if key in ("prev", "next") else "stopped", "")
                 for key in ("prev", "transport", "next", "title")}
     return {"title": title_item(data), "transport": transport_item(data),
-            "prev": item("\U000f04ae", "button", "Previous track"),
-            "next": item("\U000f04ad", "button", "Next track")}
+            "prev": button("prev", True), "next": button("next", True)}
 
 
 def do_action(action: str) -> int:
@@ -189,18 +194,15 @@ def do_action(action: str) -> int:
 
 def main() -> int:
     action = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
-    if action in {"", "status", "snapshot", "transport", "button"}:
+    if action == "button":
+        result = button(sys.argv[2] if len(sys.argv) > 2 else "", bool(pick_player()))
+    elif action in {"", "status", "snapshot", "transport"}:
         items = snapshot()
-        if action == "button":
-            key = sys.argv[2] if len(sys.argv) > 2 else ""
-            result = items[key] if key in ("prev", "next") else item("", "button", "")
-        elif action == "snapshot":
-            result = items
-        else:
-            result = items["transport" if action == "transport" else "title"]
-        print(json.dumps(result, ensure_ascii=False))
-        return 0
-    return do_action(action)
+        result = items if action == "snapshot" else items["transport" if action == "transport" else "title"]
+    else:
+        return do_action(action)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":

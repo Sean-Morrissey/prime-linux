@@ -234,6 +234,13 @@ def main(argv: list[str]) -> int:
     sel = selectors.DefaultSelector()
     if media:
         media.join(sel)
+        if media.listener is None:
+            # Sandboxed sessions may prohibit Unix sockets. Keep the independent
+            # controls, without paying for metadata on next and previous.
+            part = media.part
+            cmd = cmd[:-1] + (["button", part] if part in ("prev", "next")
+                              else ["transport" if part == "transport" else "status"])
+            media = None
     sources = [Source(s) for s in specs]
     streams = [s for s in sources if s.kind != "file"]
     files = [s for s in sources if s.kind == "file"]

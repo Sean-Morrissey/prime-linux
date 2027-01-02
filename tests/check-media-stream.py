@@ -61,11 +61,15 @@ esac
     def write(self, name, value):
         (self.root / name).write_text(value)
 
-    def spawn(self, module):
+    def spawn(self, module, *, restricted=False):
         raw = (LAYER / "default/waybar/config.jsonc").read_text()
         cfg = json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
         command = cfg["custom/media" + module]["exec"]
         argv = [s.replace("~/.local/share/prime-linux/layer", str(LAYER)) for s in shlex.split(command)]
+        if restricted:
+            argv = [sys.executable, "-c", "import runpy,socket,sys; from unittest.mock import patch; "
+                    "patch.object(socket.socket,'bind',side_effect=PermissionError()).start(); "
+                    "sys.argv.pop(0); runpy.run_path(sys.argv[0],run_name='__main__')", *argv]
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env)
         self.procs[module] = p
         return p
@@ -118,6 +122,12 @@ esac
         self.write("players", "playerctld\n")
         self.write("playerctld", "Paused")
         self.assertEqual(media()["class"], "paused")
+
+    def test_restricted_session(self):
+        for control in ("Play", "Prev", "Next", ""):
+            self.assertTrue(self.read(self.spawn(control, restricted=True))["text"])
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 10)
+        self.assertEqual((self.root / "calls").read_text().count("metadata"), 2)
 
     def test_peer_credentials(self):
         with mock.patch.object(stream.os, "geteuid", return_value=42):

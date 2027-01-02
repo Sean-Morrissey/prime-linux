@@ -147,4 +147,4 @@ rc6-backfill	tests/check-setup-window.py	successful exit
 rc6-backfill	tests/check-text-size.py	successful exit
 desktop-foundation	tests/check-desktop-foundation.py	20
 desktop-foundation	tests/check-profiles.py	12
-desktop-foundation	tests/check-media-stream.py	3
+desktop-foundation	tests/check-media-stream.py	4

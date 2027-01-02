@@ -1434,7 +1434,7 @@ PAGES = [
     ("bluetooth", "Bluetooth", "bluetooth-symbolic", "headphones mouse speaker pair devices scan connect forget"),
     ("sound", "Sound", "audio-volume-high-symbolic", "volume speakers headphones microphone mute output input hdmi headset mode per app mixer"),
     ("display", "Displays", "video-display-symbolic", "screen monitor resolution scale brightness night light warmth temperature vrr adaptive sync refresh rate hz screenshot snip print capture"),
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
+    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic", "theme studio profiles gallery adaptive import export wallpaper background accent hex colour color dark light high contrast text size corners animations blur gaps border rounding focus follows mouse window layout tiling tile float floating tidy window rules"),
     ("dock", "Dock", "go-bottom-symbolic", "dock taskbar launcher pinned apps hide autohide size position bottom left right"),
     ("bar", "Top Bar", "view-continuous-symbolic", "top bar menu bar panel status bar clock seconds date weekday day tray icons system tray status network bluetooth battery percentage stats cpu memory workspaces media now playing restart bar missing bar"),
     ("notifications", "Notifications", "preferences-system-notifications-symbolic", "do not disturb alerts banners"),
@@ -3906,6 +3906,8 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             win.toast("Couldn't read the current appearance")
             return False
         args = (theme_tool, "--studio-apply", wallpaper or now["wallpaper"], accent or now["accent"], now["text"])
+        if accent is not None:
+            args += (now["mode"], now["density"], "0")
 
         def then(good, why):
             if good:
@@ -3946,7 +3948,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         state = {"value": current}
 
         def take(hx):
-            if hx == state["value"]:
+            if hx == state["value"] and not (studio_state() or {}).get("adaptive"):
                 return
             state["value"] = hx
             r.set_subtitle(GLib.markup_escape_text(dict((v, n) for n, v in ACCENTS).get(hx, f"Custom · #{hx}")))
@@ -4025,6 +4027,7 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         return g
 
     def p_appearance(win):
+        import prime_profile_ui as profile_ui
         page = Adw.PreferencesPage()
         tok = prime_tokens.load_tokens()
         st = managed()
@@ -4053,6 +4056,29 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
         ga = group(page)
         accent_hex = accent
         accent = accent_row(win, ga, accent_hex)
+        def toggle_adaptive(want):
+            background(win, lambda: act(os.path.join(BIN, "prime-theme"), "--set-adaptive", "on" if want else "off"),
+                       "Wallpaper colours on" if want else "Manual accent restored", "Couldn't change colours")
+            return True, ""
+
+        adaptive = switch(win, ga, "Adaptive colours",
+                          "Match the wallpaper. High contrast keeps its own palette.",
+                          tok["adaptive"], toggle_adaptive)
+        profile_tool = os.path.join(BIN, "prime-settings")
+
+        def save_profile():
+            form_dialog(win, "Save desktop profile", "Save the wallpaper, colours, text size, window style and bar layout.",
+                        [("Profile name", False)], "Save", lambda values: background(
+                            win, lambda: act(profile_tool, "profile", "save", values[0].strip()),
+                            "Desktop profile saved", "Couldn't save the profile"))
+
+        buttons_row(ga, "Desktop profiles", "Preview a look, import a theme or share your own.",
+                    [("Save…", save_profile, ""), ("Browse", lambda: profile_ui.browse(
+                        win, act, quietly, pick_file, confirm), "")])
+        if any((Path(CFG) / f).is_file() for f in ("profile-previous.json", "profile-pending.json")):
+            buttons_row(ga, "Previous desktop", "Restore the look and layout from before the last profile change.",
+                        [("Restore", lambda: background(win, lambda: act(profile_tool, "profile", "undo"),
+                                                       "Previous desktop restored", "Couldn't restore the profile"), "")])
         wall = wallpaper_group(win, page, now)
 
         layout = tile_picker([("free", "Free", draw_layout("free", accent_hex)), ("tidy", "Side by side", draw_layout("tidy", accent_hex))],
@@ -4101,6 +4127,9 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
             if page.get_root() is None:
                 return False
             now2 = studio_state() or {}
+            if "adaptive" in now2:
+                adaptive.prime_value = now2["adaptive"]
+                adaptive.set_active(adaptive.prime_value)
             mode_now = prime_tokens.load_tokens().get("mode", tok["mode"])
             tok["mode"] = mode_now
             for fb, value in ((modes, mode_now),):
@@ -4431,10 +4460,21 @@ def gui(page: str = "", screenshots: str = "", selftest: bool = False) -> int:
                                                        win.toast("Starting the top bar…")), "suggested")],
                         "dialog-warning-symbolic")
 
-        gc = group(page, "Clock", "In the middle of the bar. Click it for the full date, right-click for its menu.")
+        gc = group(page, "Clock", "Click the clock for the full date or right-click for its menu.")
         prev = Adw.ActionRow(title="", subtitle="On the top bar now")
         prev.add_prefix(Gtk.Image.new_from_icon_name("preferences-system-time-symbolic"))
         gc.add(prev)
+        import prime_profile_ui as profile_ui
+        from prime_profiles import LAYOUTS
+        if (Path(HOME) / ".config/waybar/config.jsonc").exists():
+            info(gc, "Bar layout", "Your own Waybar configuration controls the layout.")
+        else:
+            layout = Adw.ComboRow(title="Bar layout", model=Gtk.StringList.new(list(LAYOUTS.values())))
+            current = st.get("bar_layout", "classic")
+            layout.set_selected(list(LAYOUTS).index(current) if current in LAYOUTS else 0)
+            layout.connect("notify::selected", lambda row, _p: profile_ui.preview(
+                win, list(LAYOUTS)[row.get_selected()], layout=True) if row.get_selected() < len(LAYOUTS) else None)
+            gc.add(layout)
         fmt = cfg["clock"].get("format", "") if isinstance(cfg.get("clock"), dict) else ""
         # prime-bar only composes the clock while it is one of its own formats
         custom = bool(fmt) and not re.fullmatch(r"\{:((%a|%b %e|%a %b %e)   )?%[IH]:%M(:%S)?( %p)?\}", fmt)

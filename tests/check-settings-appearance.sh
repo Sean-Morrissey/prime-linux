@@ -166,6 +166,47 @@ def audit(win):
     # ── what's there ─────────────────────────────────────────────────────
     G["prime_tokens"].generate_all()
     show()
+    # Exercise the real preview pipe and the modal dialog. No desktop services
+    # are reachable from this test session.
+    def press(widget, label):
+        next(w for w in walk(widget) if isinstance(w, Gtk.Button) and w.get_label() == label).emit("clicked")
+
+    def saved_profile():
+        return json.loads(subprocess.check_output(["prime-settings", "profile", "current"]))
+
+    original = saved_profile()
+    for response in ("cancel", "keep"):
+        press(row("Desktop profiles"), "Browse")
+        wait(lambda: win.get_visible_dialog() is not None)
+        browser = win.get_visible_dialog()
+        assert browser.get_title() == "Desktop profiles"
+        settle()
+        if response == "cancel":
+            capture(win, "profiles")
+        press(row("Dusk", browser), "Preview")
+        wait(lambda: isinstance(win.get_visible_dialog(), Adw.AlertDialog), 15)
+        prompt = win.get_visible_dialog()
+        assert prompt.get_heading() == "Keep this desktop?"
+        assert state()["bar_layout"] == "workspaces"
+        assert G["prime_tokens"].load_tokens()["adaptive"]
+        prompt.set_close_response(response)
+        prompt.close()
+        wait(lambda: not win.profile_busy, 15)
+        settle()
+        if response == "keep":
+            assert saved_profile()["layout"] == "workspaces"
+            press(row("Previous desktop"), "Restore")
+            wait(lambda: state().get("bar_layout", "classic") == "classic"
+                 and not (home / ".config/prime/profile-previous.json").exists(), 15)
+            settle()
+        assert saved_profile() == original
+    passed("The gallery previews the Dusk profile and its layout, reverts, keeps and restores it")
+    for want in (True, False):
+        row("Adaptive colours").set_active(want)
+        wait(lambda: G["prime_tokens"].load_tokens()["adaptive"] is want)
+        settle(.8)
+    passed("Adaptive colours switch on and off without losing the manual accent")
+    show()
     names = list(groups())
     assert names[:4] == ["Appearance", "Wallpaper", "Window layout", "Window style"] and \
         names[4:] == ["Effects", "Rules for one app", "Advanced"], names
@@ -270,7 +311,7 @@ def audit(win):
     wp = tiles("Wallpaper")
     assert os.path.basename(chosen(wp)[0]) == "my-photo.jpg" and list(wp.prime_children)[0].endswith("my-photo.jpg")
     passed("Add a picture…: a text file is refused, a photo becomes the wallpaper and leads the grid, chosen")
-    import shutil, subprocess
+    import shutil
     # the wallpaper saved from another copy of Prime (an older install, Welcome's own copy):
     # it's that shipped wallpaper, not a second "prime-tide" tile next to Tide
     other = home / "elsewhere/wallpapers"

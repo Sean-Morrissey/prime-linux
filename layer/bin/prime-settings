@@ -9,6 +9,7 @@ needed, preceded by a desktop backup, written to the audit log, and undoable.
   prime-settings run <tool> ['{"arg": …}']    do one thing yourself (no permission check)
   prime-settings undo                         undo the last change
   prime-settings log [N]                      what was changed, in plain words
+  prime-settings profile list                 saved looks and layouts (see docs/PROFILES.md)
   prime-settings autonomy [LEVEL]             show / set how much Prime may do on its own:
                                                 suggest (ask me first) · auto-user · auto-all
   prime-settings status                       current settings as JSON
@@ -800,7 +801,7 @@ def _apply_notifications(previous, s):
         run([tool, "--quiet-hours-tick"])
 
 
-BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items")
+BAR_KEYS = ("clock_weekday", "clock_date", "clock_seconds", "bar_items", "bar_layout")
 
 
 def bar_catalogue():
@@ -898,6 +899,9 @@ def sync_layout(state, previous):
         want_rm = "1" if s["reduce_motion"] == "on" else "0"
         if th.get("REDUCE_MOTION", "0") != want_rm:
             run([os.path.join(BIN, "prime-theme"), "--set-motion", s["reduce_motion"]])
+    density = s.get("look", "standard")
+    if previous.get("look") != s.get("look") and th.get("DENSITY", "standard") != density:
+        run([os.path.join(BIN, "prime-theme"), "--set-density", density])
     try:
         content = Path(theme_hypr).read_text(encoding="utf-8")
     except OSError:
@@ -1201,11 +1205,13 @@ def t_set_accent(a):
     label = f"{c} (#{hexv})" if c in COLORS else f"#{hexv}"
 
     def do():
-        old = read_theme().get("ACCENT", "60a5fa")
+        choices = read_theme()
+        old = choices.get("ACCENT", "60a5fa")
         r = run([os.path.join(BIN, "prime-theme"), "--set-accent", hexv])
         if r.returncode != 0:
             raise Refuse(r.stderr.strip() or "the theme switcher failed")
-        return f"The accent colour is now {label}.", {"op": "accent", "value": old}
+        return f"The accent colour is now {label}.", {"op": "accent", "value": old,
+                                                     "adaptive": choices.get("ADAPTIVE") == "1"}
     return Plan(f"switch the accent colour to {label}", do)
 
 
@@ -1882,7 +1888,10 @@ def do_undo(e):
     warning = ""
     op = u.get("op")
     if op == "accent":
-        run([os.path.join(BIN, "prime-theme"), "--set-accent", u["value"]])
+        theme = os.path.join(BIN, "prime-theme")
+        if run([theme, "--set-accent", u["value"]]).returncode or (
+                u.get("adaptive") and run([theme, "--set-adaptive", "on"]).returncode):
+            raise Refuse("Couldn't restore the previous colours.")
     elif op == "wall":
         if u.get("value") and os.path.exists(u["value"]):
             run([os.path.join(BIN, "prime-theme"), "--set-wall", u["value"]])
@@ -2025,7 +2034,7 @@ def _theme_conf() -> dict:
     """prime-theme's saved choices (~/.config/prime/theme.conf), as written."""
     from prime_tokens import parse_theme_conf
     return {k: v for k, v in parse_theme_conf(Path(THEME)).items()
-            if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION")}
+            if k in ("WALL", "ACCENT", "TEXT", "MODE", "DENSITY", "REDUCE_MOTION", "ADAPTIVE")}
 
 
 def _restore_theme(t: dict) -> list:
@@ -2037,7 +2046,7 @@ def _restore_theme(t: dict) -> list:
     # the colours and sizes first, over a wallpaper Studio always accepts; the wallpaper
     # itself afterwards through --set-wall, which takes any file name the person had
     if run([theme, "--studio-apply", tide, t.get("ACCENT") or "60a5fa", t.get("TEXT") or "default",
-            t.get("MODE") or "dark", t.get("DENSITY") or "standard"]).returncode != 0:
+            t.get("MODE") or "dark", t.get("DENSITY") or "standard", t.get("ADAPTIVE") or "0"]).returncode != 0:
         missed.append("the colours and sizes")
     wall = t.get("WALL", "")
     if wall and not os.path.isfile(wall):
@@ -2054,7 +2063,8 @@ def _restore_theme(t: dict) -> list:
         missed.append("showing it on screen now (it's saved, and shows once you sign out and back in)")
     now = _theme_conf()                    # what was written, not what was asked for
     for k, what in (("ACCENT", "the accent colour"), ("TEXT", "the text size"), ("MODE", "light or dark"),
-                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion")):
+                    ("DENSITY", "the window style"), ("REDUCE_MOTION", "reduced motion"),
+                    ("ADAPTIVE", "adaptive colours")):
         if k in t and t[k] != now.get(k, "") and what not in missed and \
                 not (what in ("the accent colour", "the text size", "light or dark", "the window style")
                      and "the colours and sizes" in missed):
@@ -2105,7 +2115,7 @@ def t_reset_settings(a):
                 except ValueError:
                     now = {}
                 run([theme, "--studio-apply", os.path.join(LAYER, "wallpapers/prime-tide.jpg"), "60a5fa",
-                     now.get("text", "default") if sec == "appearance" else "default"])
+                     now.get("text", "default") if sec == "appearance" else "default", "dark", "standard", "0"])
             for args in looks:
                 run([theme] + args)
             if looks:
@@ -2300,6 +2310,12 @@ def main(argv):
         print(__doc__)
         return 0 if argv else 2
     cmd = argv[0]
+    if cmd == "profile":
+        if os.environ.get("PRIME_ACTOR") == "ai":
+            print("Only you can manage desktop profiles.", file=sys.stderr)
+            return 1
+        from prime_profiles import command
+        return command(sys.modules[__name__], argv[1:])
     if cmd == "--tap-guard":
         print("blocked" if tap_guard() else "available")
         return 0

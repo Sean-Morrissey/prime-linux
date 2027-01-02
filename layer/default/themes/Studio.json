@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Studio",
+  "wallpaper": "prime-ember.jpg",
+  "accent": "fb923c",
+  "adaptive": false,
+  "mode": "dark",
+  "text": "default",
+  "density": "sharp",
+  "layout": "media"
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Prime",
+  "wallpaper": "prime-tide.jpg",
+  "accent": "60a5fa",
+  "adaptive": false,
+  "mode": "dark",
+  "text": "default",
+  "density": "standard",
+  "layout": "classic"
+}
